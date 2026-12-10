@@ -60,6 +60,12 @@ Its own commands are `patch.sample`, `patch.info`, `patch.set`,
 - Patches with holes are shown and edited as curved-domain patches only.
 - While a boundary point is dragged, the patch is shown at a coarse
   resolution; it is refined when the mouse is released.
+- Ribbons generated for a curve loop are generated anew each time the
+  curved-domain type is chosen, so edits of their inner rows last only until
+  the type is switched away and back.
+- "Blend of the selected control point" of a curved-domain patch shows the
+  blend of that one point; where two ribbons share a point near a corner, the
+  twin's blend is not added.
 
 ## Build
 

@@ -66,9 +66,10 @@ public:
       innerPoints_.set(inner);
       dirty_ = false;
     }
-    context.renderer.drawLines(net_, af::look::kNetColor, 2.0f);
-    context.renderer.drawPoints(boundaryPoints_, af::look::kControlPointColor, af::look::kControlPointSize);
-    context.renderer.drawPoints(innerPoints_, kInnerPointColor, af::look::kControlPointSize);
+    using namespace af::look;
+    context.renderer.drawLines(net_, kNetColor, 2.0f, kLineDepthBias);
+    context.renderer.drawPoints(boundaryPoints_, kControlPointColor, kControlPointSize, kPointDepthBias);
+    context.renderer.drawPoints(innerPoints_, kInnerPointColor, kControlPointSize, kPointDepthBias);
   }
 
 private:

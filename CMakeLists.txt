@@ -24,6 +24,7 @@ if(NOT EXISTS "${AF_FRAMEWORK_DIR}/CMakeLists.txt")
   message(FATAL_ERROR "extern/ is empty: run `git submodule update --init` (not --recursive).")
 endif()
 set(AF_BUILD_TESTS OFF CACHE BOOL "" FORCE)      # the framework tests itself in its own CI
+set(AF_FETCH_DOCTEST ${AMS_BUILD_TESTS} CACHE BOOL "" FORCE)   # ... but patchcore's tests need doctest
 set(AF_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 
 # The framework defines Eigen3::Eigen (the one Eigen of this build), doctest,

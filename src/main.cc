@@ -122,14 +122,16 @@ private:
   patch::Settings shown_;  // the settings evaluation_ was made with
   std::string error_;      // why the last evaluation failed
 
-  // What has to be re-evaluated before the next frame is drawn.
-  std::optional<patch::Change> pending_;
   // A drag showed a quick approximation; evaluate properly when it ends.
   bool refineAfterDrag_ = false;
+  // The inner rows of the sides were generated from the boundary curves
+  // (see setSettings); they are generated anew whenever the curved-domain
+  // type is chosen again, so that they follow edits of the curves.
+  bool generatedRibbons_ = false;
 
   // --- What is shown -------------------------------------------------------------------
 
-  af::Style display_;  // the user's display options for the surface
+  af::Style fieldStyle_;  // `style` with the inspected field in place of its shading
   std::shared_ptr<af::MeshObject> surface_;
   std::shared_ptr<ControlsObject> controls_;
   std::shared_ptr<af::LinesObject> surfaceTemplate_;
@@ -149,6 +151,7 @@ private:
   int isolines_ = 12;
   bool levelSurface_ = false;   // lift the domain by the field's value
   bool fieldOnSurface_ = true;  // colour the 3D surface by the field as well
+  bool fieldShown_ = false;     // the scenes carry the inspected field
   std::string inspectNote_;     // why no field is shown, if so
   af::Range fieldRange_;
   // The control point whose blend is shown, to notice when the selection changes.
@@ -165,6 +168,7 @@ private:
 
   // --- Loading ---------------------------------------------------------------------------
 
+  // Show a file.  Throws af::Error, changing nothing, if it cannot be shown.
   void load(const af::File& file) {
     const std::string format = af::formatOf(file.name);
     try {
@@ -178,13 +182,24 @@ private:
         throw af::Error("unsupported file type");
       }
     } catch (const std::exception& e) {
-      status("Could not open " + file.name + ": " + e.what());
+      throw af::Error("Could not open " + file.name + ": " + e.what());
     }
   }
 
-  void loadSample(const char* name) {
-    if (const auto file = af::platform::readData(AF_DATA_DIR, name)) load(*file);
-    else status(std::string("Missing sample ") + name);
+  // load() for the interface: a failure is shown instead of thrown.
+  void open(const af::File& file) {
+    try {
+      load(file);
+    } catch (const af::Error& e) {
+      status(e.what());
+    }
+  }
+
+  // The bundled sample of that name.  Throws af::Error if there is none.
+  static af::File sample(const std::string& name) {
+    auto file = af::platform::readData(AF_DATA_DIR, name);
+    if (!file) throw af::Error("no such sample: " + name);
+    return std::move(*file);
   }
 
   // Show something that is not a patch, with the standard display options only.
@@ -212,8 +227,8 @@ private:
     fileName_ = name;
     hasPatch_ = true;
     side_ = 0;
-    pending_.reset();
     refineAfterDrag_ = false;
+    generatedRibbons_ = false;
     editor.clear();
 
     scene.clear();
@@ -268,16 +283,31 @@ private:
     return ok;
   }
 
-  // Switch the patch type, with the library's default domain and
-  // parameterization for it.  Returns false, changing nothing, if the model
-  // cannot be shown as that type.
-  bool setType(patch::PatchType type) {
+  // The model was edited (a handle, a ribbon length).  While the mouse is
+  // down the patch follows as cheaply as possible: an interior change is
+  // quick to evaluate, a boundary change rebuilds everything and is therefore
+  // shown coarsely.  The final state is always evaluated in full, because a
+  // quick interior update of a curved-domain patch keeps the previous domain.
+  void edited(patch::Change change) {
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      evaluate(change, change != patch::Change::Interior);
+      refineAfterDrag_ = true;
+    } else {
+      evaluate(patch::Change::Everything);
+    }
+  }
+
+  // Show the patch with other settings.  Returns false, changing nothing, if
+  // the model cannot be evaluated with them (error_ says why).
+  bool setSettings(const patch::Settings& next) {
     patch::PatchModel previous;
     bool generated = false;
-    if (type == patch::PatchType::CurvedDomainGBS) {
-      // A curve loop gets the ribbons that the transfinite types use for it.
+    if (next.type == patch::PatchType::CurvedDomainGBS && settings_.type != next.type) {
+      // A curve loop gets the ribbons that the transfinite types use for it,
+      // from the curves as they are now.
       const auto available = patch::availableTypes(model_);
-      if (std::find(available.begin(), available.end(), type) == available.end()) {
+      const bool hasRibbons = std::find(available.begin(), available.end(), next.type) != available.end();
+      if (!hasRibbons || generatedRibbons_) {
         previous = model_;
         try {
           patch::generateRibbons(model_);
@@ -288,24 +318,38 @@ private:
         }
         generated = true;
       }
-    } else {
-      settings_.domain = patch::domains(type).front();
-      settings_.parameterization = patch::parameterizations(type).front();
     }
-    settings_.type = type;
-    fitDomain_ = true;
+    const bool hadGenerated = generatedRibbons_;
+    generatedRibbons_ = generatedRibbons_ || generated;
+    settings_ = next;
     if (modelChanged(patch::Change::Everything)) return true;
     if (generated) {
       model_ = std::move(previous);
+      generatedRibbons_ = hadGenerated;
       controls_->refresh(settings_.type);
     }
     return false;
   }
 
+  // `settings_` with another patch type and the library's default domain and
+  // parameterization for it.
+  patch::Settings withType(patch::PatchType type) const {
+    patch::Settings next = settings_;
+    next.type = type;
+    if (type != patch::PatchType::CurvedDomainGBS) {
+      next.domain = patch::domains(type).front();
+      next.parameterization = patch::parameterizations(type).front();
+    }
+    return next;
+  }
+
   // Bring the scenes up to date with evaluation_.
   void showEvaluation() {
     const patch::Evaluation& e = *evaluation_;
-    surface_->setMesh(e.surface);
+    // Moving the vertices of an unchanged triangulation is much cheaper than
+    // replacing the mesh, and is what happens on every step of a drag.
+    if (e.surface.triangles == surface_->mesh().triangles) surface_->setPoints(e.surface.points);
+    else surface_->setMesh(e.surface);
     side_ = std::clamp(side_, 0, std::max(e.sides() - 1, 0));
 
     outline_->clear();
@@ -378,8 +422,10 @@ private:
       const double height = 0.5 * domain.bounds().diagonal() / (span > 0 ? span : 1.0);
       for (std::size_t i = 0; i < values.size(); ++i) domain.points[i].z() = height * (values[i] - fieldRange_.min);
     }
-    domainMesh_->setMesh(std::move(domain));
+    if (domain.triangles == domainMesh_->mesh().triangles) domainMesh_->setPoints(std::move(domain.points));
+    else domainMesh_->setMesh(std::move(domain));
 
+    fieldShown_ = !values.empty();
     if (!values.empty()) {
       surface_->setField("inspect", values);
       domainMesh_->setField("inspect", values);
@@ -412,14 +458,24 @@ private:
   // --- Hooks -----------------------------------------------------------------------------------
 
   void setup() override {
-    display_ = style;
     domainView_.camera.orthographic = true;
     domainView_.camera.lookAlong({0, 0, -1}, {0, 1, 0});
-    registerCommands();
-    if (af::platform::startupFiles().empty()) loadSample(kSamples[0]);
+    addCommands();
+    if (af::platform::startupFiles().empty()) open(sample(kSamples[0]));
   }
 
+  // Throws if the file cannot be shown; the framework reports the message.
   void onFile(af::File file) override { load(file); }
+
+  void onEdit(af::Object& object, std::size_t) override {
+    if (&object != controls_.get()) return;
+    if (const auto change = controls_->takeChange()) edited(*change);
+  }
+
+  // The surface shows the inspected field, or what the display options say.
+  const af::Style& sceneStyle() const override {
+    return inspecting() && fieldOnSurface_ && fieldShown_ ? fieldStyle_ : style;
+  }
 
   void gui() override {
     update();
@@ -441,39 +497,22 @@ private:
     if (hasPatch_ && showDomain_) domainWindow();
   }
 
-  // Once per frame, before anything is drawn: react to what the user did to
-  // the model in the previous frame.
+  // Once per frame, before the interface is built.
   void update() {
-    if (!hasPatch_) {
-      style = display_;
-      return;
-    }
-    const bool dragging = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-    if (const auto change = controls_->takeChange()) {
-      // A handle was dragged.  Interior changes are cheap to evaluate; a
-      // boundary change rebuilds everything, so do it coarsely until the
-      // drag ends.  Either way the final state is evaluated in full then.
-      evaluate(*change, dragging && *change != patch::Change::Interior);
-      refineAfterDrag_ = dragging;
-    } else if (pending_) {
-      evaluate(*pending_);
-    }
-    pending_.reset();
-    if (refineAfterDrag_ && !dragging) {
+    if (!hasPatch_) return;
+    // A drag has ended: replace the quick approximation by the real thing.
+    if (refineAfterDrag_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
       refineAfterDrag_ = false;
       evaluate(patch::Change::Everything);
     }
-
     // The blend of the selected control point follows the selection.
     if (inspect_ == Inspect::ControlBlend) {
       const auto selection = std::pair<const af::Object*, std::size_t>(editor.selectedObject().get(), editor.selectedHandle());
       if (selection != lastSelection_) showField();
       lastSelection_ = selection;
     }
-
-    // The surface shows the inspected field, or what the display options say.
-    style = display_;
-    if (inspecting() && fieldOnSurface_ && inspectNote_.empty() && !surface_->field("inspect").empty()) fieldStyle(style);
+    fieldStyle_ = style;
+    fieldStyle(fieldStyle_);
   }
 
   // --- Interface ---------------------------------------------------------------------------------
@@ -483,15 +522,16 @@ private:
     if (ImGui::BeginMenu("File")) {
       const bool dialog = af::platform::hasFileDialog();
       if (ImGui::MenuItem("Open...", nullptr, false, dialog))
-        af::platform::openFile(std::string(kPatchFiles) + "," + kOtherFiles, [this](af::File file) { load(file); });
+        af::platform::openFile(std::string(kPatchFiles) + "," + kOtherFiles, [this](af::File file) { open(file); });
       if (!dialog) ImGui::TextDisabled("(drop files onto the window)");
       if (ImGui::BeginMenu("Samples")) {
         for (const char* sample : kSamples)
-          if (ImGui::MenuItem(sample)) loadSample(sample);
+          if (ImGui::MenuItem(sample)) open(this->sample(sample));
         ImGui::EndMenu();
       }
       ImGui::Separator();
-      if (ImGui::MenuItem("Save picture")) af::platform::saveFile("patch.png", screenshot());
+      // The picture is taken when this frame is complete.
+      if (ImGui::MenuItem("Save picture")) capture([](std::string png) { af::platform::saveFile("patch.png", png); });
       ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
@@ -535,17 +575,20 @@ private:
     if (curveLoop && std::find(types.begin(), types.end(), patch::PatchType::CurvedDomainGBS) == types.end())
       types.push_back(patch::PatchType::CurvedDomainGBS);
     patch::PatchType type = settings_.type;
-    if (combo("Type", type, types, kTypeNames)) setType(type);
+    if (combo("Type", type, types, kTypeNames)) {
+      setSettings(withType(type));
+      fitDomain_ = true;
+    }
 
     if (!isCurvedDomain()) {
       if (combo("Domain", settings_.domain, patch::domains(settings_.type), kDomainNames)) {
         fitDomain_ = true;
-        pending_ = patch::Change::Everything;
+        evaluate(patch::Change::Everything);
       }
       if (combo("Parameters", settings_.parameterization, patch::parameterizations(settings_.type), kParamNames))
-        pending_ = patch::Change::Everything;
+        evaluate(patch::Change::Everything);
     }
-    if (ImGui::SliderInt("Resolution", &settings_.resolution, 4, 80)) pending_ = patch::Change::Everything;
+    if (ImGui::SliderInt("Resolution", &settings_.resolution, 4, 80)) evaluate(patch::Change::Everything);
 
     if (isCurvedDomain()) {
       bool changed = ImGui::Checkbox("Limit h near long sides", &settings_.useHWidths);
@@ -559,7 +602,7 @@ private:
         settings_.templateDepth = depth < 2 ? 0 : depth;
         changed = true;
       }
-      if (changed) pending_ = patch::Change::Everything;
+      if (changed) evaluate(patch::Change::Everything);
     }
 
     if (isTransfinite()) {
@@ -570,7 +613,7 @@ private:
           const std::string label = "Side " + std::to_string(i);
           static constexpr double kMin = 0.0, kMax = 3.0;
           if (ImGui::SliderScalar(label.c_str(), ImGuiDataType_Double, &sides[i].multiplier, &kMin, &kMax, "%.2f"))
-            pending_ = patch::Change::Interior;
+            edited(patch::Change::Interior);
         }
         ImGui::TreePop();
       }
@@ -605,7 +648,7 @@ private:
       const bool perSide = inspect_ == Inspect::S || inspect_ == Inspect::H || inspect_ == Inspect::SideBlend;
       if (perSide) changed |= ImGui::SliderInt("Side", &side_, 0, std::max(evaluation_->sides() - 1, 0));
       changed |= ImGui::SliderInt("Iso-lines", &isolines_, 0, 40);
-      changed |= ImGui::Checkbox("Level surface", &levelSurface_);
+      if (ImGui::Checkbox("Level surface", &levelSurface_)) changed = fitDomain_ = true;
       ImGui::SetItemTooltip("Show the field as a height over the domain");
       ImGui::SameLine();
       ImGui::Checkbox("On the surface", &fieldOnSurface_);
@@ -615,15 +658,17 @@ private:
     ImGui::Checkbox("Domain window", &showDomain_);
     ImGui::PopID();
     if (changed) {
+      // The view of the domain is kept, unless it goes flat or becomes a height field.
+      const bool wasLifted = levelSurface_ && fieldShown_;
       showField();
-      fitDomain_ = true;
+      if (wasLifted != (levelSurface_ && fieldShown_)) fitDomain_ = true;
     }
   }
 
   void displaySection() {
     ImGui::SeparatorText("Display");
     if (inspecting() && fieldOnSurface_) ImGui::TextDisabled("(the surface shows the inspected field)");
-    af::panels::display(display_);
+    af::panels::display(style);
   }
 
   void editingSection() {
@@ -638,8 +683,10 @@ private:
       else if (model_.loops.size() > 1) ImGui::Text("Loop %d, side %d, row %d, point %d", h.loop, h.side, h.row, h.column);
       else ImGui::Text("Side %d, row %d, point %d", h.side, h.row, h.column);
       af::Vec3 p = patch::position(model_, h);
-      if (ImGui::InputScalarN("Position", ImGuiDataType_Double, p.data(), 3, nullptr, nullptr, "%.5g"))
+      if (ImGui::InputScalarN("Position", ImGuiDataType_Double, p.data(), 3, nullptr, nullptr, "%.5g")) {
         controls_->moveHandle(index, p);
+        if (const auto change = controls_->takeChange()) edited(*change);
+      }
     } else {
       ImGui::TextDisabled("Shift-click a control point.");
     }
@@ -678,7 +725,7 @@ private:
   // Look straight down at the flat domain, or from an angle at a level surface.
   void setDomainCamera() {
     af::Camera& camera = domainView_.camera;
-    const bool lifted = levelSurface_ && inspecting() && inspectNote_.empty();
+    const bool lifted = levelSurface_ && inspecting() && fieldShown_;
     camera.orthographic = !lifted;
     // Steeper than any field surface rises (its height is half the domain's
     // size), so that the view never looks along it.
@@ -693,9 +740,10 @@ private:
     if (!hasPatch_) throw af::Error("no patch is loaded");
   }
 
-  void registerCommands() {
+  // The applet's own script commands, on top of the framework's.
+  void addCommands() {
     af::commands().add("patch.sample", "Load a bundled sample: {name}.", [this](const af::Json& args, const af::Arrays&) {
-      loadSample(args.at("name").get<std::string>().c_str());
+      load(sample(args.at("name").get<std::string>()));
       requestRedraw();
       return af::Reply{};
     });
@@ -729,19 +777,21 @@ private:
         "mergeSmoothCorners}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
-          if (args.contains("type") && !setType(parse<patch::PatchType>(args["type"], kTypeNames, "patch type")))
-            throw af::Error(error_);
-          if (args.contains("domain")) settings_.domain = parse<patch::DomainType>(args["domain"], kDomainNames, "domain");
+          // Read everything first: a bad request must change nothing.
+          patch::Settings next = settings_;
+          if (args.contains("type")) next = withType(parse<patch::PatchType>(args["type"], kTypeNames, "patch type"));
+          if (args.contains("domain")) next.domain = parse<patch::DomainType>(args["domain"], kDomainNames, "domain");
           if (args.contains("parameterization"))
-            settings_.parameterization = parse<patch::ParamType>(args["parameterization"], kParamNames, "parameterization");
-          settings_.resolution = args.value("resolution", settings_.resolution);
-          settings_.templateDepth = args.value("templateDepth", settings_.templateDepth);
-          settings_.useHWidths = args.value("useHWidths", settings_.useHWidths);
-          settings_.baseRefinedMu = args.value("baseRefinedMu", settings_.baseRefinedMu);
-          settings_.displacement = args.value("displacement", settings_.displacement);
-          settings_.mergeSmoothCorners = args.value("mergeSmoothCorners", settings_.mergeSmoothCorners);
-          if (!evaluate(patch::Change::Everything)) throw af::Error(error_);
+            next.parameterization = parse<patch::ParamType>(args["parameterization"], kParamNames, "parameterization");
+          next.resolution = args.value("resolution", next.resolution);
+          next.templateDepth = args.value("templateDepth", next.templateDepth);
+          next.useHWidths = args.value("useHWidths", next.useHWidths);
+          next.baseRefinedMu = args.value("baseRefinedMu", next.baseRefinedMu);
+          next.displacement = args.value("displacement", next.displacement);
+          next.mergeSmoothCorners = args.value("mergeSmoothCorners", next.mergeSmoothCorners);
+          if (!setSettings(next)) throw af::Error(error_);
           fitDomain_ = true;
+          requestRedraw();
           return af::Reply{};
         });
 
@@ -750,13 +800,18 @@ private:
         "Show a field: {field: none|s|h|sideBlend|controlBlend|deficiency, side, isolines, levelSurface, onSurface}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
-          if (args.contains("field")) inspect_ = parse<Inspect>(args["field"], kInspectNames, "field");
-          side_ = args.value("side", side_);
-          isolines_ = args.value("isolines", isolines_);
+          const Inspect field = args.contains("field") ? parse<Inspect>(args["field"], kInspectNames, "field") : inspect_;
+          const int side = args.value("side", side_);
+          if (side < 0 || side >= evaluation_->sides()) throw af::Error("the patch has no such side");
+          const int isolines = args.value("isolines", isolines_);
+          const bool wasLifted = levelSurface_ && fieldShown_;
+          inspect_ = field;
+          side_ = side;
+          isolines_ = std::max(isolines, 0);
           levelSurface_ = args.value("levelSurface", levelSurface_);
           fieldOnSurface_ = args.value("onSurface", fieldOnSurface_);
           showField();
-          fitDomain_ = true;
+          if (wasLifted != (levelSurface_ && fieldShown_)) fitDomain_ = true;
           return af::Reply{};
         });
 

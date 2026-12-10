@@ -4,7 +4,6 @@ name: Pages
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -13,10 +12,9 @@ concurrency:
 
 jobs:
   applet:
-    uses: VaitkusM/applet-framework/.github/workflows/build-applet.yml@main
+    uses: VaitkusM/applet-framework/.github/workflows/build-applet.yml@v0.1.0
     with:
       applet: applet-multisided
-      deploy: ${{ github.event_name != 'pull_request' }}
     permissions:
       contents: read
       pages: write

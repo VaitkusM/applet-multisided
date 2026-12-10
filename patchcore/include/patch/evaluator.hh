@@ -47,7 +47,7 @@ struct Settings {
   /// a joint the merged side has the control points of the earlier side, so
   /// rows >= 1 of the later side's column 0 have no effect.
   bool mergeSmoothCorners = true;
-  /// > 0: also build libcdgbs's medial-axis template of this depth (>= 2).
+  /// > 0: also build libcdgbs's medial-axis template of this depth.
   int templateDepth = 0;
 
   bool operator==(const Settings&) const = default;
@@ -99,8 +99,11 @@ struct FieldId {
 
 class FieldSource;  // internal: what an Evaluation computes its fields from
 
-/// The result of Evaluator::evaluate().  Immutable, and independent of later
-/// evaluations.
+/// The result of Evaluator::evaluate().  The meshes, outline and template are
+/// plain data and stay valid for good.  field() reads the state of the
+/// Evaluator that made the result: ask for fields before evaluating again
+/// with that Evaluator (a later Change::Interior update overwrites the
+/// control points they are computed from).
 struct Evaluation {
   /// The patch.  Triangles are counter-clockwise in the domain; their normals
   /// are then on the side from which the boundary loop runs counter-clockwise.

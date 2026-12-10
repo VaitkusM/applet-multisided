@@ -18,7 +18,9 @@ namespace {
 
 // Bounds on the counts in a file, so that a corrupt header is reported
 // instead of driving an allocation.
-constexpr int kMaxSides = 1000, kMaxDegree = 100, kMaxLayers = 100, kMaxKnots = 100000;
+// Generous for real patches, and small enough that a few bytes of a bogus
+// file cannot make a reader allocate more than a few megabytes.
+constexpr int kMaxSides = 64, kMaxDegree = 50, kMaxLayers = 25, kMaxKnots = 100000;
 
 // A cursor over whitespace-separated numbers that knows its line, for messages.
 class Reader {
