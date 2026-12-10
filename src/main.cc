@@ -724,6 +724,7 @@ private:
     if (!ImGui::CollapsingHeader("Appearance")) return;
     ImGui::PushID("appearance");
     af::panels::markers(style);
+    af::panels::opacity("Surface opacity", style.surfaceOpacity);
     af::panels::color("Surface", style.color);
     ImGui::SameLine();
     af::panels::color("Background", config.background);

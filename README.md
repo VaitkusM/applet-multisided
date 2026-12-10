@@ -47,8 +47,9 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   and in the medial template, whose points are shared between the sides, the
   colour shows the role of a point: corner blocks red, the outer two rows
   green, the interior yellow, the middle row blue; an edge takes the colour
-  of its higher-ranking end (red < green < yellow < blue). Sizes and all of
-  these colours can be changed under *Appearance*.
+  of its higher-ranking end (red < green < yellow < blue). Sizes, all of
+  these colours, and the opacity of the surface and of the control structure
+  can be changed under *Appearance*.
 
 **Mouse:** drag rotates, right-drag pans, the wheel zooms — in the main view
 and in the Domain window. **Editing:** Shift-click a control point, then
