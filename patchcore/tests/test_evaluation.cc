@@ -78,6 +78,17 @@ void checkEvaluation(const PatchModel& model, const Settings& settings, const Ev
   CHECK(notFinite == 0);
   CHECK(clockwise == 0);
 
+  // The patch faces the side from which its outer loop runs counter-clockwise:
+  // the vector area of the mesh agrees with that of the loop (same for all types).
+  af::Vec3 meshArea = af::Vec3::Zero(), loopArea = af::Vec3::Zero();
+  for (const auto& t : mesh.triangles)
+    meshArea += (mesh.points[t[1]] - mesh.points[t[0]]).cross(mesh.points[t[2]] - mesh.points[t[0]]);
+  for (const Side& side : model.loops[0]) {
+    const auto curve = sampleBoundary(side, 50);
+    for (std::size_t i = 0; i + 1 < curve.size(); ++i) loopArea += curve[i].cross(curve[i + 1]);
+  }
+  CHECK(meshArea.normalized().dot(loopArea.normalized()) > 0.9);
+
   // The outline: one polyline per side, joined around each loop.
   const std::size_t loops = settings.type == PatchType::CurvedDomainGBS ? model.loops.size() : 1;
   REQUIRE(e.loops() == int(loops));

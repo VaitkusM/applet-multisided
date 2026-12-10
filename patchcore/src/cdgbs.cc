@@ -293,6 +293,14 @@ private:
     if (!input.load(*surf)) throw af::Error("a closed side of the patch is not a valid periodic ribbon");
     surf->compute_domain_boundary();
     checkDomainBoundary(*surf);
+    // Triangle's refinement is discontinuous in its input: the last-bit
+    // differences between the math libraries of two platforms are enough for
+    // meshes with different vertices.  libcdgbs keeps the mesh vertices in
+    // single precision anyway, so the boundary is rounded to that before
+    // meshing, which makes the input, and with it the mesh, reproducible.
+    for (auto& loop : surf->domain_boundary_curves)
+      for (auto& side : loop)
+        for (Eigen::Vector3d& p : side) p = p.cast<float>().cast<double>();
     surf->compute_domain_mesh();  // Triangle; throws std::runtime_error when it gives up
     if (surf->meshDomain.n_faces() == 0) throw af::Error("the domain of the patch could not be meshed");
     if (!surf->compute_local_parameters())

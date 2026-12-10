@@ -34,7 +34,10 @@ std::vector<af::Vec3> transfiniteReference(const char* file, int resolution) {
 }
 
 // libcdgbs's own way from a ribbon file to a mesh (Example.cpp), with the
-// target edge length that Settings::resolution stands for.
+// target edge length that Settings::resolution stands for and the one step
+// patchcore adds: the domain boundary is rounded to single precision before
+// meshing (see CdgbsBackend::rebuild).  Without that step Triangle places
+// some vertices elsewhere, on this as on any other change in the last bits.
 std::vector<af::Vec3> cdgbsReference(const std::string& file, int resolution) {
   using libcdgbs::SurfGBS;
   const auto read = [&](SurfGBS& surf, const SurfGBS::InputParams& params) {
@@ -65,6 +68,9 @@ std::vector<af::Vec3> cdgbsReference(const std::string& file, int resolution) {
   SurfGBS surf;
   REQUIRE(read(surf, params));
   surf.compute_domain_boundary();
+  for (auto& loop : surf.domain_boundary_curves)
+      for (auto& side : loop)
+        for (Eigen::Vector3d& p : side) p = p.cast<float>().cast<double>();
   surf.compute_domain_mesh();
   REQUIRE(surf.compute_local_parameters());
   surf.compute_blend_functions();
@@ -127,7 +133,6 @@ TEST_CASE("GB nets evaluate exactly as transfinite evaluates them") {
 }
 
 TEST_CASE("ribbon files evaluate as libcdgbs evaluates them") {
-  const QuietStdout quiet;
   for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs", "Pocket.cgb", "Pocket6.gbp",
                            "cagd86.gbp", "threeloops.mlp", "VShape_hole.mgbs"}) {
     INFO(std::string(file));
@@ -135,6 +140,87 @@ TEST_CASE("ribbon files evaluate as libcdgbs evaluates them") {
     const auto evaluation =
         Evaluator().evaluate(samples::load(file), samples::settingsFor(PatchType::CurvedDomainGBS, resolution));
     const double size = evaluation->surface.bounds().diagonal();
-    CHECK(samples::distance(evaluation->surface.points, cdgbsReference(file, resolution)) < 1e-9 * size);
+    std::vector<af::Vec3> reference;
+    {
+      const QuietStdout quiet;
+      reference = cdgbsReference(file, resolution);
+    }
+    CHECK(samples::distance(evaluation->surface.points, reference) < 1e-9 * size);
   }
+}
+
+// --- Desktop build = WebAssembly build -----------------------------------------
+//
+// Both builds must reproduce the vertex positions below (computed by the
+// desktop build on arm64 macOS) to 1e-9 of the patch size.  A digest stands
+// for the positions: sum_i cos(i) p_i, which is sensitive to their order.
+// To regenerate the table after a deliberate change:
+//   patchcore_tests --no-skip -tc="print the digests"
+
+namespace {
+
+struct Digest {
+  const char* file;
+  PatchType type;
+  std::size_t vertices;
+  af::Vec3 sum;
+};
+
+Digest digestOf(const char* file, PatchType type) {
+  const auto evaluation = Evaluator().evaluate(samples::load(file), samples::settingsFor(type));
+  af::Vec3 sum = af::Vec3::Zero();
+  const auto& points = evaluation->surface.points;
+  for (std::size_t i = 0; i < points.size(); ++i) sum += std::cos(double(i)) * points[i];
+  return {file, type, points.size(), sum};
+}
+
+// Every sample as every type, except where the result is not reproducible:
+//  - domains with holes (libcdgbs places the holes with closest-point searches,
+//    whose outcome flips with the last bits of the platform's math library,
+//    and the domain mesh follows);
+//  - the transfinite types on pd-pocket.mgbs, which are ill-defined at its
+//    smooth corners.
+template <class Visit>
+void forEachReproducible(Visit visit) {
+  for (const auto& sample : samples::kSamples)
+    for (PatchType type : sample.types) {
+      if (sample.loops > 1) continue;
+      if (std::string(sample.file) == "pd-pocket.mgbs" && type != PatchType::CurvedDomainGBS) continue;
+      visit(sample.file, type);
+    }
+}
+
+const PatchType SB = PatchType::SideBased, GC = PatchType::GeneralizedCoons, MP = PatchType::Midpoint,
+                GB = PatchType::GeneralizedBezier, CD = PatchType::CurvedDomainGBS;
+const std::vector<Digest> kDigests{
+#include "digests.inc"
+};
+
+}  // namespace
+
+TEST_CASE("print the digests" * doctest::skip()) {
+  const char* names[] = {"SB", "GC", "MP", "GB", "CD"};
+  forEachReproducible([&](const char* file, PatchType type) {
+    const Digest d = digestOf(file, type);
+    std::printf("    {\"%s\", %s, %zu, {%.15g, %.15g, %.15g}},\n", file, names[int(type)], d.vertices, d.sum.x(),
+                d.sum.y(), d.sum.z());
+  });
+}
+
+TEST_CASE("the desktop and the WebAssembly build give the same vertices") {
+  std::size_t checked = 0;
+  forEachReproducible([&](const char* file, PatchType type) {
+    INFO(std::string(file));
+    CAPTURE(int(type));
+    const auto expected = std::find_if(kDigests.begin(), kDigests.end(), [&](const Digest& d) {
+      return std::string(d.file) == file && d.type == type;
+    });
+    REQUIRE(expected != kDigests.end());
+    const Digest actual = digestOf(file, type);
+    CHECK(actual.vertices == expected->vertices);
+    const double size = samples::load(file).loops[0][0].rows[0][0].norm() + 1;  // scale of the coordinates
+    CHECK((actual.sum - expected->sum).norm() < 1e-9 * size);
+    ++checked;
+  });
+  CHECK(checked == kDigests.size());
 }

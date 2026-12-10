@@ -27,7 +27,7 @@ endforeach()
 add_library(ams_thirdparty_flags INTERFACE)
 target_compile_options(ams_thirdparty_flags INTERFACE
   $<TARGET_PROPERTY:af_flags,INTERFACE_COMPILE_OPTIONS>
-  $<IF:$<BOOL:${MSVC}>,/w,-w>)
+  $<IF:$<BOOL:${MSVC}>,/w,-w;-ffp-contract=off>)
 target_link_options(ams_thirdparty_flags INTERFACE
   $<TARGET_PROPERTY:af_flags,INTERFACE_LINK_OPTIONS>)
 target_compile_definitions(ams_thirdparty_flags INTERFACE
