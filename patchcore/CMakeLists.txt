@@ -12,6 +12,11 @@ add_library(patchcore STATIC
 target_include_directories(patchcore PUBLIC include)
 target_link_libraries(patchcore PUBLIC af_geom PRIVATE ams_transfinite ams_libcdgbs)
 af_enable_warnings(patchcore)
+if(NOT MSVC)
+  # As for the libraries (cmake/ThirdParty.cmake): no fused multiply-add, so
+  # that all platforms compute the same numbers.
+  target_compile_options(patchcore PRIVATE -ffp-contract=off)
+endif()
 
 if(NOT AMS_BUILD_TESTS)
   return()
@@ -39,7 +44,7 @@ patchcore_program(patchcore_tests
   tests/test_evaluation.cc
   tests/test_reference.cc)
 target_link_libraries(patchcore_tests PRIVATE
-  doctest::doctest ams_transfinite ams_transfinite_utils ams_libcdgbs)
+  doctest::doctest ams_transfinite_utils ams_libcdgbs)
 target_compile_definitions(patchcore_tests PRIVATE
   PATCH_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
 add_test(NAME patchcore COMMAND patchcore_tests)

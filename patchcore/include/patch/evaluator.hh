@@ -42,7 +42,11 @@ struct Settings {
   bool useHWidths = true;          ///< limit a side's distance parameter to a window of long or strongly turning neighbours
   bool baseRefinedMu = true;       ///< corner weights refined from the base patch (false: on the ribbon's own columns)
   bool displacement = false;       ///< Displacement GBS: base patch plus the displacements of the ribbons
-  bool mergeSmoothCorners = true;  ///< treat Bezier sides that join smoothly as one side
+  /// Treat sides of loop 0 that join smoothly as one side.  Only if all its
+  /// sides are Bezier ribbons of one degree and one number of rows.  At such
+  /// a joint the merged side has the control points of the earlier side, so
+  /// rows >= 1 of the later side's column 0 have no effect.
+  bool mergeSmoothCorners = true;
   /// > 0: also build libcdgbs's medial-axis template of this depth (>= 2).
   int templateDepth = 0;
 

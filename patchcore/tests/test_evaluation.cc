@@ -530,6 +530,27 @@ TEST_CASE("errors are af::Error and leave the evaluator usable") {
   for (auto& side : collapsed.loops[0])
     for (auto& row : side.rows) std::fill(row.begin(), row.end(), af::Vec3(1, 1, 1));
   CHECK_THROWS_AS(evaluator.evaluate(collapsed, samples::settingsFor(PatchType::CurvedDomainGBS)), af::Error);
+  // A planar bow-tie: its domain, the loop developed into the plane, crosses itself.
+  PatchModel bowTie;
+  const af::Vec3 corners[] = {{0, 0, 0}, {10, 10, 0}, {10, 0, 0}, {0, 10, 0}};
+  for (int i = 0; i < 4; ++i) {
+    const af::Vec3 a = corners[i], b = corners[(i + 1) % 4], inward = af::Vec3(0, 0, 1).cross(b - a) / 3;
+    Side side;
+    side.degree = 3;
+    side.knots = {0, 0, 0, 0, 1, 1, 1, 1};
+    for (const af::Vec3& offset : {af::Vec3(0, 0, 0), inward}) {
+      auto& row = side.rows.emplace_back();
+      for (int j = 0; j < 4; ++j) row.push_back(a + (b - a) * j / 3 + offset);
+    }
+    bowTie.loops.resize(1);
+    bowTie.loops[0].push_back(side);
+  }
+  try {
+    evaluator.evaluate(bowTie, samples::settingsFor(PatchType::CurvedDomainGBS));
+    FAIL("a self-intersecting domain was accepted");
+  } catch (const af::Error& e) {
+    CHECK(std::string(e.what()).find("intersects itself") != std::string::npos);
+  }
   // A non-finite control point.
   PatchModel broken = curves;
   broken.loops[0][0].rows[0][1].x() = std::nan("");

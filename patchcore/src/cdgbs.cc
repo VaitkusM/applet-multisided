@@ -280,8 +280,8 @@ public:
     std::ostringstream notes;
     if (undefined > 0) notes << "The blend sum is zero at " << undefined << " vertices.\n";
     if (settings.templateDepth > 0) result.medialTemplate = medialTemplate(result, settings.templateDepth, notes);
-    notes << quiet.messages();
-    result.warning = notes.str();
+    result.warning = notes.str() + quiet.messages();
+    while (!result.warning.empty() && result.warning.back() == '\n') result.warning.pop_back();
     result.source = std::make_shared<CdgbsFields>(surf_, frame_);
     return result;
   }

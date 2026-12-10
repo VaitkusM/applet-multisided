@@ -7,7 +7,10 @@
 #   * compile as C++17 with warnings off — it is not our code;
 #   * use the framework's Eigen (`Eigen3::Eigen`), the only Eigen in the build;
 #   * get the framework's exception and SIMD flags, which under Emscripten must
-#     be the same in every translation unit (see AfFlags.cmake).
+#     be the same in every translation unit (see AfFlags.cmake);
+#   * are compiled without floating-point contraction (fused multiply-add), so
+#     that arm64, x86-64 and WebAssembly builds compute the same numbers — the
+#     meshes of the curved domains depend on the last bit.
 #
 # Targets: ams_libgeom, ams_transfinite, ams_transfinite_utils, ams_openmesh,
 #          ams_triangle, ams_libcdgbs.
