@@ -169,10 +169,11 @@ void rememberNormals(Surface& surface, std::size_t sides) {
 // The surface is shared with the backend, which may go on to change its
 // curves, ribbons and control points; the fields depend on the domain and the
 // parameterization only, and those are never changed once an Evaluation
-// refers to them (see TransfiniteBackend::evaluate).
-class TransfiniteFields final : public FieldSource {
+// refers to them (see TransfiniteBackend::evaluate).  The ribbon surfaces are
+// those of the surface as it is when they are asked for.
+class TransfiniteSource final : public Source {
 public:
-  TransfiniteFields(std::shared_ptr<const Surface> surface, Point2DVector uvs)
+  TransfiniteSource(std::shared_ptr<const Surface> surface, Point2DVector uvs)
       : surface_(std::move(surface)), uvs_(std::move(uvs)),
         blends_(dynamic_cast<const Blends&>(*surface_)),
         bezier_(dynamic_cast<const SurfaceGeneralizedBezier*>(surface_.get())),
@@ -229,6 +230,24 @@ public:
     values.reserve(uvs_.size());
     for (const Point2D& uv : uvs_) values.push_back(value(uv));
     return values;
+  }
+
+  std::vector<af::TriMesh> ribbonSurfaces(double length, int along, int across) const override {
+    std::vector<af::TriMesh> strips;
+    if (bezier_) return strips;  // a GB patch is its control net; the library's ribbons are not part of it
+    for (std::size_t side = 0; side < surface_->domain()->size(); ++side) {
+      const Ribbon& ribbon = *surface_->ribbon(side);
+      af::TriMesh& strip = strips.emplace_back(ribbonStrip(along, across));
+      for (int i = 0; i < along; ++i) {
+        // As Ribbon::eval(), with the cross-derivative — a frame along the
+        // curve — computed once per column.
+        const double s = double(i) / (along - 1);
+        const af::Vec3 point = fromGeom(ribbon.curve()->eval(s)), tangent = fromGeom(ribbon.crossDerivative(s));
+        for (int j = 0; j < across; ++j)
+          strip.points[std::size_t(j * along + i)] = point + (length / 3 * j / (across - 1)) * tangent;
+      }
+    }
+    return strips;
   }
 
 private:
@@ -299,7 +318,7 @@ public:
     const Point2DVector& corners = domain.vertices();
     for (std::size_t i = 0; i < corners.size(); ++i)
       result.outline.push_back({fromGeom(corners[(i + corners.size() - 1) % corners.size()]), fromGeom(corners[i])});
-    result.source = std::make_shared<TransfiniteFields>(surface_, uvs);
+    result.source = std::make_shared<TransfiniteSource>(surface_, uvs);
     return result;
   }
 

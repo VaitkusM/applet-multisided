@@ -212,6 +212,13 @@ int group(const PatchModel& model, PatchType type, const Handle& handle);
 /// same order: the ribbonIndex() of its side, or the edgeClass() of its ends.
 std::vector<int> controlNetGroups(const PatchModel& model, PatchType type);
 
+/// For every segment of controlNet(model, type), in the same order: the
+/// higher row of its two ends — 0 for an edge of a boundary control polygon,
+/// >= 1 for an edge that involves an inner row of a ribbon / net (so hiding
+/// the segments above row r hides the rows beyond r together with the edges
+/// that lead to them).
+std::vector<int> controlNetRows(const PatchModel& model, PatchType type);
+
 /// The boundary curve of every side (all loops, in ribbonIndex() order) as a
 /// polyline of `samples` points, uniform in the curve's parameter; a closed
 /// side's polyline ends where it starts.  Throws af::Error for a malformed model.

@@ -189,3 +189,56 @@ TEST_CASE("controlNet: segments of the shown structure") {
   CHECK(controlNet(holed, PatchType::CurvedDomainGBS).size() - controlNet(outer, PatchType::CurvedDomainGBS).size() ==
         2 * std::size_t(hole.columns()) * (2 * hole.rows.size() - 1));
 }
+
+TEST_CASE("controlNetRows: the higher row of every segment") {
+  // With every control point replaced by its indices (side, row, column), the
+  // segments of the net tell where they are.  Returns the segments per row.
+  const auto check = [](PatchModel model, PatchType type) {
+    const std::vector<int> rows = controlNetRows(model, type);
+    for (std::size_t l = 0; l < model.loops.size(); ++l)
+      for (std::size_t s = 0; s < model.loops[l].size(); ++s)
+        for (std::size_t r = 0; r < model.loops[l][s].rows.size(); ++r)
+          for (std::size_t c = 0; c < model.loops[l][s].rows[r].size(); ++c)
+            model.loops[l][s].rows[r][c] = af::Vec3(ribbonIndex(model, int(l), int(s)), double(r), double(c));
+    const std::vector<af::Vec3> net = controlNet(model, type);
+    REQUIRE(rows.size() * 2 == net.size());
+    std::vector<std::size_t> count;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      const af::Vec3 &a = net[2 * i], &b = net[2 * i + 1];
+      CHECK(a.x() == b.x());  // one side
+      // Row 0 is exactly the edges of the boundary polygon, both ends in row 0.
+      CHECK(rows[i] == int(std::max(a.y(), b.y())));
+      CHECK(std::abs(a.y() - b.y()) == (a.z() == b.z() ? 1 : 0));  // across the ribbon, or along a row
+      count.resize(std::max(count.size(), std::size_t(rows[i]) + 1));
+      ++count[std::size_t(rows[i])];
+    }
+    return count;
+  };
+  using Counts = std::vector<std::size_t>;
+
+  // Ribbons of two rows.
+  const PatchModel ribbons = samples::load("patch-1.mgbs");
+  std::size_t polygons = 0, columns = 0;
+  for (const Side& side : ribbons.loops[0]) {
+    REQUIRE(side.rows.size() == 2);
+    polygons += std::size_t(side.columns()) - 1;
+    columns += std::size_t(side.columns());
+  }
+  // Row 0: the boundary polygons; row 1: the inner polygons and the edges across.
+  CHECK(check(ribbons, PatchType::CurvedDomainGBS) == Counts{polygons, polygons + columns});
+  CHECK(check(ribbons, PatchType::SideBased) == Counts{polygons});  // only the boundary is shown
+
+  // A quintic GB net of five sides: three rows of six points per side.
+  const PatchModel net = samples::load("cagd86.gbp");
+  CHECK(check(net, PatchType::GeneralizedBezier) == Counts{5 * 5, 5 * (5 + 6), 5 * (5 + 6)});
+
+  // A closed side: its polygons are closed.
+  const PatchModel holed = samples::load("VShape_hole.mgbs");
+  PatchModel outer = holed;
+  outer.loops.resize(1);
+  const auto all = check(holed, PatchType::CurvedDomainGBS), outside = check(outer, PatchType::CurvedDomainGBS);
+  const auto holeColumns = std::size_t(holed.loops[1][0].columns());
+  REQUIRE(holed.loops[1][0].rows.size() == 2);
+  CHECK(all[0] - outside[0] == holeColumns);
+  CHECK(all[1] - outside[1] == 2 * holeColumns);
+}

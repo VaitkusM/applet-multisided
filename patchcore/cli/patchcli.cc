@@ -22,6 +22,7 @@ const char* const kUsage =
     "                       cdgbs on a curve loop generates its ribbons first)\n"
     "  --res <n>            resolution (default 30)\n"
     "  --template <depth>   cdgbs: also build the medial template\n"
+    "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
     "  --out <mesh.obj>     write the surface mesh\n"
     "  --domain-out <d.obj> write the domain mesh, with the field (if any) as height\n"
     "  --field <f>          s<i> | h<i> | blend<i> for side i of loop 0, or deficiency:\n"
@@ -62,7 +63,7 @@ void writeFile(const std::string& path, const std::string& data) {
 }
 
 int run(int argc, char** argv) {
-  std::string file, out, domainOut, field, type;
+  std::string file, out, domainOut, field, type, hWidths = "auto";
   int resolution = 30, repeat = 1, templateDepth = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -73,6 +74,7 @@ int run(int argc, char** argv) {
     if (arg == "--type") type = value();
     else if (arg == "--res") resolution = std::atoi(value().c_str());
     else if (arg == "--template") templateDepth = std::atoi(value().c_str());
+    else if (arg == "--hwidths") hWidths = value();
     else if (arg == "--out") out = value();
     else if (arg == "--domain-out") domainOut = value();
     else if (arg == "--field") field = value();
@@ -105,6 +107,8 @@ int run(int argc, char** argv) {
   }
   settings.resolution = resolution;
   settings.templateDepth = templateDepth;
+  if (hWidths != "off" && hWidths != "auto") throw af::Error("unknown h-widths '" + hWidths + "'");
+  settings.hWidths = hWidths == "off" ? patch::HWidths::Off : patch::HWidths::Automatic;
 
   // Full evaluations from scratch, then updates as after an interior edit.
   std::shared_ptr<const patch::Evaluation> evaluation;

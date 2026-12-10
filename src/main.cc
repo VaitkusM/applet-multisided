@@ -6,17 +6,23 @@
 // picking and the standard display modes come from applet-framework.  This
 // file is the glue: it keeps a patch::PatchModel, re-evaluates it when the
 // user changes something, and shows the result twice — the surface in the
-// main view and its parametric domain in a second view — with an optional
-// scalar field (local parameters, blend functions) drawn on both.
+// main view and its parametric domain in a second view — with the iso-lines
+// of its local parameters and blend functions drawn on both.
+//
+//   look.hh      colours and sizes; drawing of points and lines in colour groups
+//   controls.hh  the control points as draggable scene object
+//   inspect.hh   which fields are shown as iso-lines, and at which levels
 #include <af/af.hh>
 
 #include <patch/evaluator.hh>
 
 #include "controls.hh"
+#include "inspect.hh"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <string>
 
@@ -50,20 +56,19 @@ constexpr std::array kParamNames{
     Name{"Parallel", "parallel"},
     Name{"Constrained barycentric", "constrainedBarycentric"},
 };
-
-// What the inspector shows: nothing, or one of the patch's scalar fields.
-enum class Inspect { None, S, H, SideBlend, ControlBlend, Deficiency };
-constexpr std::array kInspectNames{
-    Name{"None", "none"},
-    Name{"Side parameter s", "s"},
-    Name{"Distance parameter h", "h"},
-    Name{"Blend of a side", "sideBlend"},
-    Name{"Blend of the selected control point", "controlBlend"},
-    Name{"Deficiency (1 - sum of blends)", "deficiency"},
+constexpr std::array kHWidthNames{
+    Name{"Off", "off"},
+    Name{"Automatic", "automatic"},
+    Name{"Manual", "manual"},
 };
-constexpr patch::FieldId::Kind fieldKind(Inspect inspect) {
-  return patch::FieldId::Kind(int(inspect) - 1);  // the enums run in parallel after None
-}
+// Indexed by FieldType.
+constexpr std::array kFieldNames{
+    Name{"h-lines", "h"},
+    Name{"s-lines", "s"},
+    Name{"Side blends", "sideBlend"},
+    Name{"Blend of the selected control point", "controlBlend"},
+    Name{"Weight deficiency", "deficiency"},
+};
 
 template <class E, std::size_t N>
 E parse(const af::Json& value, const std::array<Name, N>& names, const char* what) {
@@ -86,11 +91,20 @@ constexpr const char* kSamples[] = {
 // every mouse move: do that at a mesh density that keeps the drag fluid.
 constexpr int kDragResolution = 12;
 
-// Points per boundary curve as drawn.
+// Points per boundary curve as drawn; vertices along and across a ribbon surface.
 constexpr int kCurveSamples = 96;
+constexpr int kRibbonAlong = 48, kRibbonAcross = 6;
+
+// Limits of the h-width controls.
+constexpr double kMinHWidth = 0.05, kMaxHWidth = 1.0;
+constexpr double kMinHWidthAngle = 15.0, kMaxHWidthAngle = 90.0;
+constexpr double kMinHWidthRatio = 0.25, kMaxHWidthRatio = 3.0;
+constexpr int kMaxIsolines = 30;
 
 const af::Vec3 kDomainBackground{0.13, 0.14, 0.17};
-const af::Vec3 kSideColor{1.0, 0.45, 0.7};      // the side being inspected
+const af::Vec3 kDomainColor{0.55, 0.6, 0.7};
+const af::Vec3 kNeutralColor{0.85, 0.85, 0.85};  // sides of a patch whose colours mean something else
+const af::Vec3 kSideColor{1.0, 0.45, 0.7};       // the selected side, in the domain
 
 constexpr const char* kHelp =
     "Views: drag rotates, right-drag pans, the wheel zooms - in the main view "
@@ -99,11 +113,17 @@ constexpr const char* kHelp =
     "to move it along an axis, or Ctrl-drag (Cmd-drag on macOS) to move it in "
     "the screen plane. Shift-click empty space to deselect. On touch screens "
     "turn on \"Tap selects\".\n\n"
+    "Inspecting: tick what to see as iso-lines, on the surface and in the "
+    "Domain window: the distance parameter h and the side parameter s of the "
+    "selected side, of its neighbours (-1, +1) or of all sides, the blend "
+    "functions and the deficiency of their sum. Lines of the selected side "
+    "are drawn in the full colour, those of other sides lighter. The levels "
+    "are evenly spaced, or the values you list.\n\n"
     "Colours: every side has its own colour for its control points, control "
-    "net and boundary curve. In a Generalized Bezier net and in the medial "
-    "template, where the sides share points, the colour tells the role: "
-    "corner blocks red, the outer two rows green, the interior yellow, the "
-    "middle row blue. Sizes and colours can be changed under Appearance.\n\n"
+    "net, ribbon and boundary curve. In a Generalized Bezier net and in the "
+    "medial template, where the sides share points, the colour tells the "
+    "role: corner blocks red, the outer two rows green, the interior yellow, "
+    "the middle row blue. Sizes and colours can be changed under Appearance.\n\n"
     "Files: curve loops (.lop), Generalized Bezier nets (.gbp), ribbon files "
     "(.mgbs .gbs .cgb .mlp); meshes (.obj .ply .stl .off) and Bezier surfaces "
     "(.bzr) are shown as in a plain viewer. Drop a file onto the page or use "
@@ -136,12 +156,14 @@ private:
 
   // --- What is shown -------------------------------------------------------------------
 
-  af::Style fieldStyle_;  // `style` with the inspected field in place of its shading
+  Look look_;  // colours and sizes
+
+  // On the surface, in the main view.
   std::shared_ptr<af::MeshObject> surface_;
-  Look look_;  // colours and sizes of the control structure
-  std::shared_ptr<ControlsObject> controls_;
   std::shared_ptr<GroupedLinesObject> curves_;  // the boundary curve of every side
-  std::shared_ptr<GroupedLinesObject> surfaceTemplate_;
+  std::shared_ptr<GroupedLinesObject> surfaceTemplate_, surfaceIso_;
+  std::shared_ptr<ControlsObject> controls_;
+  std::shared_ptr<RibbonsObject> ribbons_;
 
   // The parametric domain, in its own scene and view.
   bool showDomain_ = true;
@@ -150,20 +172,27 @@ private:
   af::View domainView_;
   af::Style domainStyle_;
   std::shared_ptr<af::MeshObject> domainMesh_;
-  std::shared_ptr<GroupedLinesObject> outline_, domainTemplate_;
+  std::shared_ptr<GroupedLinesObject> outline_, domainTemplate_, domainIso_;
   std::shared_ptr<af::LinesObject> sideMark_;
 
-  // The inspector.
-  Inspect inspect_ = Inspect::None;
-  int side_ = 0;                // of the evaluated patch's loop 0
-  int isolines_ = 12;
-  bool levelSurface_ = false;   // lift the domain by the field's value
-  bool fieldOnSurface_ = true;  // colour the 3D surface by the field as well
-  bool fieldShown_ = false;     // the scenes carry the inspected field
-  std::string inspectNote_;     // why no field is shown, if so
-  af::Range fieldRange_;
+  // What the "Show" section switches.
+  bool showRibbonNets_ = true;       // the inner rows of the control nets
+  bool showRibbonSurfaces_ = false;
+  double ribbonLength_ = 1.0;        // of the ribbon surfaces; see Evaluation::ribbonSurfaces()
+  bool showCurves_ = true;           // boundary curves
+  bool showSurfaceTemplate_ = false, showDomainTemplate_ = false;
+  int templateDepth_ = 4;
+  bool showDomainMesh_ = true;       // the triangles of the domain
+
+  // The inspector: which fields are drawn as iso-lines.
+  Inspector inspector_;
+  bool lifted_ = false;                          // the domain is a height field right now
+  std::array<int, kFieldTypes> isoSegments_{};   // segments drawn per field type
+  std::string inspectNote_;                      // what could not be shown, and why
+  // Text of the level lists as edited (Inspector::Levels::list holds the same).
+  std::array<std::array<char, 128>, 4> levelText_{};
   // The control point whose blend is shown, to notice when the selection changes.
-  std::pair<const af::Object*, std::size_t> lastSelection_{nullptr, 0};
+  std::optional<patch::Handle> lastControlPoint_;
 
   bool showHelp_ = false;
 
@@ -172,7 +201,14 @@ private:
            settings_.type == patch::PatchType::Midpoint;
   }
   bool isCurvedDomain() const { return settings_.type == patch::PatchType::CurvedDomainGBS; }
-  bool inspecting() const { return hasPatch_ && inspect_ != Inspect::None; }
+
+  // The control point selected for editing, if one is.
+  std::optional<patch::Handle> selectedControlPoint() const {
+    if (!controls_ || editor.selectedObject() != controls_) return std::nullopt;
+    const auto& handles = controls_->patchHandles();
+    if (editor.selectedHandle() >= handles.size()) return std::nullopt;
+    return handles[editor.selectedHandle()];
+  }
 
   // --- Loading ---------------------------------------------------------------------------
 
@@ -223,10 +259,18 @@ private:
     status("Loaded " + name);
   }
 
+  // The settings a freshly loaded model starts with: the library's defaults,
+  // and the template if the user has it switched on.
+  patch::Settings initialSettings(const patch::PatchModel& model) const {
+    patch::Settings settings = patch::defaults(model);
+    settings.templateDepth = wantedTemplateDepth();
+    return settings;
+  }
+
   void showPatch(patch::PatchModel model, const std::string& name) {
     // Evaluate before replacing anything, so that a file that cannot be
     // evaluated leaves the current patch in place.
-    const patch::Settings settings = patch::defaults(model);
+    const patch::Settings settings = initialSettings(model);
     auto evaluation = evaluator_.evaluate(model, settings);
 
     model_ = std::move(model);
@@ -234,27 +278,34 @@ private:
     evaluation_ = std::move(evaluation);
     fileName_ = name;
     hasPatch_ = true;
-    side_ = 0;
+    inspector_.side = 0;
     refineAfterDrag_ = false;
     generatedRibbons_ = false;
     editor.clear();
 
+    const auto sideColor = [this](int group) { return look_.color(patch::Grouping::Ribbon, group, kNeutralColor); };
+    const auto classColor = [this](int group) { return look_.color(patch::Grouping::Class, group, kNeutralColor); };
+    // Iso-line groups: two per field type, the selected side's and the others'.
+    const auto isoColor = [this](int group) { return look_.fieldColor(group / 2, group % 2 == 0); };
+
     scene.clear();
     surface_ = scene.add<af::MeshObject>("patch");
-    curves_ = scene.add<GroupedLinesObject>("boundary curves", look_);
-    surfaceTemplate_ = scene.add<GroupedLinesObject>("medial template", look_);
-    surfaceTemplate_->grouping = patch::Grouping::Class;
+    curves_ = scene.add<GroupedLinesObject>("boundary curves", sideColor);
+    surfaceIso_ = scene.add<GroupedLinesObject>("iso-lines", isoColor);
+    surfaceTemplate_ = scene.add<GroupedLinesObject>("medial template", classColor);
     controls_ = scene.add<ControlsObject>(model_, look_);
+    ribbons_ = scene.add<RibbonsObject>(look_);  // translucent: last
 
     domainScene_.clear();
     domainMesh_ = domainScene_.add<af::MeshObject>("domain");
-    outline_ = domainScene_.add<GroupedLinesObject>("outline", look_);
+    outline_ = domainScene_.add<GroupedLinesObject>("outline", sideColor);
     sideMark_ = domainScene_.add<af::LinesObject>("side");
     sideMark_->color = kSideColor;
     sideMark_->width = 6.0f;
-    domainTemplate_ = domainScene_.add<GroupedLinesObject>("medial template", look_);
-    domainTemplate_->grouping = patch::Grouping::Class;
+    domainIso_ = domainScene_.add<GroupedLinesObject>("iso-lines", isoColor);
+    domainTemplate_ = domainScene_.add<GroupedLinesObject>("medial template", classColor);
 
+    controls_->innerRows = showRibbonNets_;
     controls_->refresh(settings_.type);
     showEvaluation();
     fitView();
@@ -283,9 +334,11 @@ private:
     return true;
   }
 
-  // The model was changed other than by dragging a handle.
+  // The model was changed other than by dragging a handle, or what counts as
+  // a handle changed.
   bool modelChanged(patch::Change change) {
     const bool ok = evaluate(change);
+    controls_->innerRows = showRibbonNets_;
     controls_->refresh(settings_.type);
     editor.clear();  // the handles may be different ones now
     return ok;
@@ -351,6 +404,20 @@ private:
     return next;
   }
 
+  // The template depth to evaluate with: the chosen one while a template is
+  // shown somewhere, none otherwise (building it takes time).
+  int wantedTemplateDepth() const { return showSurfaceTemplate_ || showDomainTemplate_ ? templateDepth_ : 0; }
+
+  // --- From the evaluation to the scenes ---------------------------------------------------------
+
+  // Domain points as 3D points in the plane z = 0.
+  static std::vector<af::Vec3> flat(const std::vector<af::Vec2>& points) {
+    std::vector<af::Vec3> out;
+    out.reserve(points.size());
+    for (const af::Vec2& p : points) out.emplace_back(p.x(), p.y(), 0.0);
+    return out;
+  }
+
   // Bring the scenes up to date with evaluation_.
   void showEvaluation() {
     const patch::Evaluation& e = *evaluation_;
@@ -358,7 +425,7 @@ private:
     // replacing the mesh, and is what happens on every step of a drag.
     if (e.surface.triangles == surface_->mesh().triangles) surface_->setPoints(e.surface.points);
     else surface_->setMesh(e.surface);
-    side_ = std::clamp(side_, 0, std::max(e.sides() - 1, 0));
+    inspector_.side = std::clamp(inspector_.side, 0, std::max(sideCount(e) - 1, 0));
 
     // Sides in their ribbon colours, on the patch and around the domain.
     // Where the sides share their control points (a GB net) the colours mean
@@ -375,119 +442,120 @@ private:
     }
     outline_->markers.clear();
     for (std::size_t i = 0; i < e.outline.size(); ++i)
-      outline_->markers.addPolyline(bySide ? int(i) : -1, lift(e.outline[i]));
+      outline_->markers.addPolyline(bySide ? int(i) : -1, flat(e.outline[i]));
 
     // The medial template in its class colours.
     surfaceTemplate_->markers.clear();
     domainTemplate_->markers.clear();
     if (const auto& t = e.medialTemplate) {
-      const std::vector<af::Vec3> flat = lift(t->domainSegments);
+      const std::vector<af::Vec3> segments = flat(t->domainSegments);
       for (std::size_t i = 0; i < t->segmentClasses.size(); ++i) {
         const int group = int(t->segmentClasses[i]);
         surfaceTemplate_->markers.addSegment(group, t->surfaceSegments[2 * i], t->surfaceSegments[2 * i + 1]);
-        domainTemplate_->markers.addSegment(group, flat[2 * i], flat[2 * i + 1]);
+        domainTemplate_->markers.addSegment(group, segments[2 * i], segments[2 * i + 1]);
       }
-      const std::vector<af::Vec3> flatVertices = lift(t->domainVertices);
+      const std::vector<af::Vec3> vertices = flat(t->domainVertices);
       for (std::size_t i = 0; i < t->vertexClasses.size(); ++i) {
         surfaceTemplate_->markers.addPoint(int(t->vertexClasses[i]), t->surfaceVertices[i]);
-        domainTemplate_->markers.addPoint(int(t->vertexClasses[i]), flatVertices[i]);
+        domainTemplate_->markers.addPoint(int(t->vertexClasses[i]), vertices[i]);
       }
     }
-    showField();
+    showRibbons();
+    showFields();
   }
 
-  // Domain points as 3D points in the plane z = 0.
-  static std::vector<af::Vec3> lift(const std::vector<af::Vec2>& points) {
-    std::vector<af::Vec3> out;
-    out.reserve(points.size());
-    for (const af::Vec2& p : points) out.emplace_back(p.x(), p.y(), 0.0);
-    return out;
-  }
-
-  // The field the inspector asks for, or nothing with a note saying why.
-  std::vector<double> inspectedField() {
-    inspectNote_.clear();
-    if (!inspecting()) return {};
-    const patch::Evaluation& e = *evaluation_;
-    patch::FieldId id{fieldKind(inspect_), 0, side_, 0, 0};
-    if (!e.has(id.kind)) {
-      inspectNote_ = "This patch type has no such field.";
-      return {};
-    }
-    if (inspect_ == Inspect::ControlBlend) {
-      // The control point is the one selected for editing.
-      const bool selected = editor.selectedObject() == controls_;
-      const patch::Handle* handle = selected ? &controls_->patchHandles()[editor.selectedHandle()] : nullptr;
-      if (!handle || handle->kind != patch::Handle::Control) {
-        inspectNote_ = "Shift-click a control point to see its blend function.";
-        return {};
+  // The ribbon surfaces, if they are switched on and the patch has ribbons.
+  void showRibbons() {
+    std::vector<af::TriMesh> ribbons;
+    if (showRibbonSurfaces_ && evaluation_) {
+      try {
+        ribbons = evaluation_->ribbonSurfaces(ribbonLength_, kRibbonAlong, kRibbonAcross);
+      } catch (const af::Error& e) {
+        status(e.what());
       }
-      id = {id.kind, handle->loop, handle->side, handle->row, handle->column};
     }
-    try {
-      return e.field(id);
-    } catch (const af::Error& error) {
-      inspectNote_ = error.what();
-      return {};
-    }
-  }
-
-  // Put the inspected field onto the surface and the domain, and rebuild the
-  // domain mesh (flat, or lifted by the field).
-  void showField() {
-    if (!evaluation_) return;
-    const patch::Evaluation& e = *evaluation_;
-    const std::vector<double> values = inspectedField();
-
-    fieldRange_ = {};
-    if (!values.empty()) {
-      const auto [lo, hi] = std::minmax_element(values.begin(), values.end());
-      fieldRange_ = {*lo, *hi};
-    }
-
-    // The domain mesh: same triangles as the surface.  As a "level surface"
-    // the field's value becomes the height, scaled to half the domain's size.
-    af::TriMesh domain;
-    domain.triangles = e.surface.triangles;
-    domain.points = lift(e.domain);
-    if (levelSurface_ && !values.empty()) {
-      const double span = fieldRange_.max - fieldRange_.min;
-      const double height = 0.5 * domain.bounds().diagonal() / (span > 0 ? span : 1.0);
-      for (std::size_t i = 0; i < values.size(); ++i) domain.points[i].z() = height * (values[i] - fieldRange_.min);
-    }
-    if (domain.triangles == domainMesh_->mesh().triangles) domainMesh_->setPoints(std::move(domain.points));
-    else domainMesh_->setMesh(std::move(domain));
-
-    fieldShown_ = !values.empty();
-    if (!values.empty()) {
-      surface_->setField("inspect", values);
-      domainMesh_->setField("inspect", values);
-    }
-
-    // Mark the side that the field belongs to.
-    sideMark_->clear();
-    const bool perSide = inspect_ == Inspect::S || inspect_ == Inspect::H || inspect_ == Inspect::SideBlend;
-    if (inspecting() && perSide && side_ < int(e.outline.size()))
-      sideMark_->addPolyline(lift(e.outline[std::size_t(side_)]));
-
-    // The field through a colour map with iso-lines; without a field, the
-    // domain shows its tessellation.
-    domainStyle_ = af::Style{};
-    domainStyle_.solidMarkers = style.solidMarkers;
-    domainStyle_.curveScale = style.curveScale;
-    domainStyle_.color = {0.55, 0.6, 0.7};
-    domainStyle_.wireframe = values.empty();
-    if (!values.empty()) fieldStyle(domainStyle_);
+    ribbons_->set(std::move(ribbons));
     requestRedraw();
   }
 
-  void fieldStyle(af::Style& s) const {
-    s.shading = af::Shading::Field;
-    s.field = "inspect";
-    s.colormap = af::Colormap::Viridis;
-    s.rangeMode = af::RangeMode::Manual;
-    s.range = fieldRange_;
-    s.isolines = isolines_;
+  // Draw what the inspector asks for: the iso-lines of every ticked field, on
+  // the surface and in the domain, and the domain itself — flat, or lifted to
+  // the height of one of the fields.
+  void showFields() {
+    if (!evaluation_) return;
+    const patch::Evaluation& e = *evaluation_;
+    inspectNote_.clear();
+    if (inspector_.controlBlend && e.has(patch::FieldId::ControlBlend) && !selectedControlPoint())
+      inspectNote_ = "Shift-click a control point to see its blend function.";
+
+    // The values of every requested field.
+    struct Shown {
+      Inspector::Request request;
+      std::vector<double> values;
+    };
+    std::vector<Shown> fields;
+    for (const Inspector::Request& request : inspector_.requests(e, selectedControlPoint())) {
+      try {
+        fields.push_back({request, e.field(request.id)});
+      } catch (const af::Error& error) {
+        inspectNote_ = error.what();
+      }
+    }
+
+    // The domain: same triangles as the surface.  As a "level surface" one
+    // field's value becomes the height, scaled to half the domain's size.
+    std::vector<af::Vec3> domain = flat(e.domain);
+    lifted_ = false;
+    if (inspector_.height) {
+      // The selected side's field of that type if it is shown, else the first.
+      const Shown* height = nullptr;
+      for (const Shown& f : fields)
+        if (f.request.type == *inspector_.height && (!height || (f.request.emphasized && !height->request.emphasized)))
+          height = &f;
+      if (height && !height->values.empty()) {
+        const auto [lo, hi] = std::minmax_element(height->values.begin(), height->values.end());
+        af::Box3 box;
+        for (const af::Vec3& p : domain) box.extend(p);
+        const double scale = 0.5 * box.diagonal() / (*hi > *lo ? *hi - *lo : 1.0);
+        for (std::size_t i = 0; i < domain.size(); ++i) domain[i].z() = scale * (height->values[i] - *lo);
+        lifted_ = true;
+      }
+    }
+
+    // Iso-lines are found once per field and placed on both embeddings.
+    surfaceIso_->markers.clear();
+    domainIso_->markers.clear();
+    isoSegments_.fill(0);
+    for (const Shown& f : fields) {
+      const std::vector<double> levels = inspector_.levelsFor(f.request.type, f.values);
+      const std::vector<af::EdgePoint> ends = af::isolines(e.surface.triangles, f.values, levels);
+      const std::vector<af::Vec3> onSurface = af::positions(ends, e.surface.points);
+      const std::vector<af::Vec3> onDomain = af::positions(ends, domain);
+      const int group = 2 * int(f.request.type) + (f.request.emphasized ? 0 : 1);
+      for (std::size_t i = 0; i + 1 < ends.size(); i += 2) {
+        surfaceIso_->markers.addSegment(group, onSurface[i], onSurface[i + 1]);
+        domainIso_->markers.addSegment(group, onDomain[i], onDomain[i + 1]);
+      }
+      isoSegments_[std::size_t(f.request.type)] += int(ends.size() / 2);
+    }
+
+    if (e.surface.triangles == domainMesh_->mesh().triangles) domainMesh_->setPoints(std::move(domain));
+    else domainMesh_->setMesh({std::move(domain), e.surface.triangles});
+
+    // Mark the selected side while something is shown for it.
+    sideMark_->clear();
+    const bool perSide = inspector_.h.any() || inspector_.s.any() || inspector_.sideBlend.any();
+    if (perSide && inspector_.side < int(e.outline.size()))
+      sideMark_->addPolyline(flat(e.outline[std::size_t(inspector_.side)]));
+    requestRedraw();
+  }
+
+  // After the inspector changed: redraw the fields; refit the domain view if
+  // it went flat or became a height field (its view is kept otherwise).
+  void inspectorChanged() {
+    const bool wasLifted = lifted_;
+    showFields();
+    if (lifted_ != wasLifted) fitDomain_ = true;
   }
 
   // --- Hooks -----------------------------------------------------------------------------------
@@ -507,11 +575,6 @@ private:
     if (const auto change = controls_->takeChange()) edited(*change);
   }
 
-  // The surface shows the inspected field, or what the display options say.
-  const af::Style& sceneStyle() const override {
-    return inspecting() && fieldOnSurface_ && fieldShown_ ? fieldStyle_ : style;
-  }
-
   void gui() override {
     update();
     menuBar();
@@ -523,6 +586,7 @@ private:
     if (beginSidebar("Patch")) {
       if (hasPatch_) {
         patchSection();
+        showSection();
         inspectSection();
       }
       displaySection();
@@ -542,23 +606,30 @@ private:
       evaluate(patch::Change::Everything);
     }
     // The blend of the selected control point follows the selection.
-    if (inspect_ == Inspect::ControlBlend) {
-      const auto selection = std::pair<const af::Object*, std::size_t>(editor.selectedObject().get(), editor.selectedHandle());
-      if (selection != lastSelection_) showField();
-      lastSelection_ = selection;
+    if (inspector_.controlBlend) {
+      const std::optional<patch::Handle> selected = selectedControlPoint();
+      if (selected != lastControlPoint_) showFields();
+      lastControlPoint_ = selected;
     }
-    fieldStyle_ = style;
-    fieldStyle(fieldStyle_);
 
-    // The look can change at any time (Appearance): apply it to the objects.
-    curves_->visible = look_.boundaryCurves;
+    // Visibility and look can change at any time: apply them to the objects.
+    curves_->visible = showCurves_;
     curves_->width = look_.curveWidth;
     outline_->width = 2.5f;
+    surfaceTemplate_->visible = showSurfaceTemplate_;
+    domainTemplate_->visible = showDomainTemplate_;
     for (const auto& t : {surfaceTemplate_, domainTemplate_}) {
       t->width = look_.templateWidth;
       t->pointSize = 0.75f * style.pointSize;
     }
-    // The domain view draws its lines the same way as the main view.
+    surfaceIso_->width = domainIso_->width = look_.isoWidth;
+    ribbons_->visible = showRibbonSurfaces_;
+
+    // The domain: plain, with its triangles if wanted, and lines drawn the
+    // same way as in the main view.
+    domainStyle_ = af::Style{};
+    domainStyle_.color = kDomainColor;
+    domainStyle_.wireframe = showDomainMesh_;
     domainStyle_.solidMarkers = style.solidMarkers;
     domainStyle_.curveScale = style.curveScale;
   }
@@ -610,7 +681,12 @@ private:
     return changed;
   }
 
+  static bool slider(const char* label, double& value, double min, double max, const char* format = "%.2f") {
+    return ImGui::SliderScalar(label, ImGuiDataType_Double, &value, &min, &max, format, ImGuiSliderFlags_AlwaysClamp);
+  }
+
   void patchSection() {
+    ImGui::PushID("patch");
     ImGui::TextUnformatted(fileName_.c_str());
     const patch::Evaluation& e = *evaluation_;
     ImGui::TextDisabled("%d sides, %zu triangles, %.0f ms", e.sides(), e.surface.triangles.size(), 1e3 * e.seconds);
@@ -639,29 +715,20 @@ private:
     if (ImGui::SliderInt("Resolution", &settings_.resolution, 4, 80)) evaluate(patch::Change::Everything);
 
     if (isCurvedDomain()) {
-      bool changed = ImGui::Checkbox("Limit h near long sides", &settings_.useHWidths);
-      ImGui::SetItemTooltip("Restrict a side's distance parameter to a window of long or strongly turning neighbours");
-      changed |= ImGui::Checkbox("Base-refined corner weights", &settings_.baseRefinedMu);
+      bool changed = ImGui::Checkbox("Base-refined corner weights", &settings_.baseRefinedMu);
       changed |= ImGui::Checkbox("Displacement patch", &settings_.displacement);
       changed |= ImGui::Checkbox("Merge smooth corners", &settings_.mergeSmoothCorners);
-      // Depth 1 on the slider means "no template": the smallest template has depth 2.
-      int depth = std::max(settings_.templateDepth, 1);
-      if (ImGui::SliderInt("Medial template", &depth, 1, 8, depth < 2 ? "off" : "depth %d")) {
-        settings_.templateDepth = depth < 2 ? 0 : depth;
-        changed = true;
-      }
       if (changed) evaluate(patch::Change::Everything);
+      hWidthControls();
     }
 
     if (isTransfinite()) {
-      if (ImGui::TreeNode("Ribbons")) {
+      if (ImGui::TreeNode("Ribbon lengths")) {
         ImGui::TextDisabled("Length of each side's cross-tangent");
         std::vector<patch::Side>& sides = model_.loops[0];
         for (std::size_t i = 0; i < sides.size(); ++i) {
           const std::string label = "Side " + std::to_string(i);
-          static constexpr double kMin = 0.0, kMax = 3.0;
-          if (ImGui::SliderScalar(label.c_str(), ImGuiDataType_Double, &sides[i].multiplier, &kMin, &kMax, "%.2f"))
-            edited(patch::Change::Interior);
+          if (slider(label.c_str(), sides[i].multiplier, 0.0, 3.0)) edited(patch::Change::Interior);
         }
         ImGui::TreePop();
       }
@@ -675,47 +742,198 @@ private:
         }
       }
     }
+    ImGui::PopID();
+  }
+
+  // The windows that limit a side's distance parameter h on its neighbours:
+  // off, computed by the library, or set per side by hand.
+  void hWidthControls() {
+    const patch::HWidths before = settings_.hWidths;
+    static const std::vector<patch::HWidths> kModes{patch::HWidths::Off, patch::HWidths::Automatic,
+                                                    patch::HWidths::Manual};
+    bool changed = combo("h-widths", settings_.hWidths, kModes, kHWidthNames);
+    ImGui::SetItemTooltip("How far a side's distance parameter h reaches along its two neighbouring sides,\n"
+                          "as a fraction of the neighbour (1 = all of it)");
+    // Manual widths start from the ones in effect.
+    if (changed && settings_.hWidths == patch::HWidths::Manual && before != patch::HWidths::Manual)
+      settings_.hWidthValues = evaluation_->hWidths;
+
+    if (settings_.hWidths == patch::HWidths::Automatic) {
+      changed |= slider("Turning angle", settings_.hWidthAngle, kMinHWidthAngle, kMaxHWidthAngle, "%.0f deg");
+      ImGui::SetItemTooltip("A neighbour is cut off where it has turned by this angle");
+      changed |= slider("Length ratio", settings_.hWidthRatio, kMinHWidthRatio, kMaxHWidthRatio);
+      ImGui::SetItemTooltip("... or where it is this many times as long as the side");
+    } else if (settings_.hWidths == patch::HWidths::Manual) {
+      // One row per side: the width towards the previous and towards the next side.
+      // Sides without a value of their own (the number of sides can change,
+      // e.g. with "Merge smooth corners") take the width in effect.
+      for (std::size_t i = settings_.hWidthValues.size(); i < evaluation_->hWidths.size(); ++i)
+        settings_.hWidthValues.push_back(evaluation_->hWidths[i]);
+      settings_.hWidthValues.resize(evaluation_->hWidths.size());
+      ImGui::TextDisabled("Per side: towards previous / next side");
+      for (std::size_t i = 0; i < settings_.hWidthValues.size(); ++i) {
+        const std::string label = "Side " + std::to_string(i);
+        static constexpr double kMin = kMinHWidth, kMax = kMaxHWidth;
+        changed |= ImGui::SliderScalarN(label.c_str(), ImGuiDataType_Double, settings_.hWidthValues[i].data(), 2, &kMin,
+                                        &kMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+      }
+      if (ImGui::Button("Set to automatic values")) {
+        // What the library computes with the current angle and ratio.
+        patch::Settings automatic = settings_;
+        automatic.hWidths = patch::HWidths::Automatic;
+        try {
+          settings_.hWidthValues = patch::Evaluator().evaluate(model_, automatic)->hWidths;
+          changed = true;
+        } catch (const af::Error& e) {
+          status(e.what());
+        }
+      }
+    }
+    if (changed) evaluate(patch::Change::Everything);
+  }
+
+  // What is drawn besides the surface.
+  void showSection() {
+    ImGui::SeparatorText("Show");
+    ImGui::PushID("show");
+    ImGui::Checkbox("Control points and nets", &style.handles);
+
+    // Inner rows exist unless the type works from the boundary curves alone.
+    ImGui::BeginDisabled(isTransfinite());
+    if (ImGui::Checkbox("Ribbon nets", &showRibbonNets_)) {
+      controls_->innerRows = showRibbonNets_;
+      controls_->refresh(settings_.type);
+      editor.clear();  // the handles are different ones now
+      showFields();    // ... so no control point is selected any more
+    }
+    ImGui::SetItemTooltip("The inner rows of the control nets");
+    ImGui::EndDisabled();
+
+    // A Generalized Bezier net has no ribbons of its own.
+    const bool hasRibbons = settings_.type != patch::PatchType::GeneralizedBezier;
+    ImGui::BeginDisabled(!hasRibbons);
+    bool ribbons = ImGui::Checkbox("Ribbon surfaces", &showRibbonSurfaces_);
+    if (showRibbonSurfaces_ && hasRibbons) ribbons |= slider("Ribbon length", ribbonLength_, 0.05, 1.0);
+    if (ribbons) showRibbons();
+    ImGui::EndDisabled();
+
+    ImGui::Checkbox("Boundary curves", &showCurves_);
+
+    // The medial template belongs to the curved domain.
+    ImGui::BeginDisabled(!isCurvedDomain());
+    ImGui::TextUnformatted("Medial template:");
+    ImGui::SameLine();
+    bool templates = ImGui::Checkbox("3D", &showSurfaceTemplate_);
+    ImGui::SetItemTooltip("On the surface");
+    ImGui::SameLine();
+    templates |= ImGui::Checkbox("2D", &showDomainTemplate_);
+    ImGui::SetItemTooltip("In the domain");
+    if (wantedTemplateDepth() > 0) templates |= ImGui::SliderInt("Template depth", &templateDepth_, 2, 8);
+    ImGui::EndDisabled();
+    if (templates) {
+      settings_.templateDepth = wantedTemplateDepth();
+      if (isCurvedDomain()) evaluate(patch::Change::Everything);
+    }
+
+    ImGui::Checkbox("Domain window", &showDomain_);
+    ImGui::SameLine();
+    ImGui::Checkbox("Domain mesh", &showDomainMesh_);
+    ImGui::PopID();
+  }
+
+  // One row of the scope table: a per-side field for the selected side, its
+  // neighbours, or all sides.
+  static bool scopeRow(const char* label, SideScope& scope) {
+    bool changed = false;
+    ImGui::PushID(label);
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    for (bool* flag : {&scope.selected, &scope.previous, &scope.next, &scope.all}) {
+      ImGui::TableNextColumn();
+      ImGui::PushID(flag);
+      changed |= ImGui::Checkbox("##on", flag);
+      ImGui::PopID();
+    }
+    ImGui::PopID();
+    return changed;
+  }
+
+  // Count and explicit list of the iso-line levels of one field type.
+  bool levelControls(const char* label, Levels& levels, std::array<char, 128>& text) {
+    ImGui::PushID(label);
+    bool changed = ImGui::SliderInt(label, &levels.count, 0, kMaxIsolines);
+    if (ImGui::InputTextWithHint("##list", "or values, e.g. 0.1 0.25 0.5", text.data(), text.size())) {
+      levels.list = text.data();
+      changed = true;
+    }
+    if (!levels.list.empty() && parseLevels(levels.list).empty()) ImGui::TextDisabled("(no numbers in the list)");
+    ImGui::PopID();
+    return changed;
   }
 
   void inspectSection() {
     ImGui::SeparatorText("Inspect");
-    ImGui::PushID("inspect");  // "Field" and "Iso-lines" also label widgets of the display panel
+    ImGui::PushID("inspect");
+    const patch::Evaluation& e = *evaluation_;
     bool changed = false;
-    if (ImGui::BeginCombo("Field", kInspectNames[std::size_t(inspect_)].label)) {
-      for (std::size_t i = 0; i < kInspectNames.size(); ++i) {
-        const bool available = i == 0 || evaluation_->has(fieldKind(Inspect(i)));
-        if (ImGui::Selectable(kInspectNames[i].label, inspect_ == Inspect(i),
-                              available ? 0 : ImGuiSelectableFlags_Disabled)) {
-          inspect_ = Inspect(i);
+
+    const int sides = sideCount(e);
+    changed |= ImGui::SliderInt("Side", &inspector_.side, 0, std::max(sides - 1, 0));
+
+    // Per-side fields: which sides, relative to the selected one.
+    if (ImGui::BeginTable("scopes", 5, ImGuiTableFlags_SizingFixedFit)) {
+      ImGui::TableSetupColumn("");
+      ImGui::TableSetupColumn("side");
+      ImGui::TableSetupColumn("-1");
+      ImGui::TableSetupColumn("+1");
+      ImGui::TableSetupColumn("all");
+      ImGui::TableHeadersRow();
+      if (e.has(patch::FieldId::H)) changed |= scopeRow(kFieldNames[int(FieldType::H)].label, inspector_.h);
+      if (e.has(patch::FieldId::S)) changed |= scopeRow(kFieldNames[int(FieldType::S)].label, inspector_.s);
+      if (e.has(patch::FieldId::SideBlend))
+        changed |= scopeRow(kFieldNames[int(FieldType::SideBlend)].label, inspector_.sideBlend);
+      ImGui::EndTable();
+    }
+    if (e.has(patch::FieldId::ControlBlend))
+      changed |= ImGui::Checkbox(kFieldNames[int(FieldType::ControlBlend)].label, &inspector_.controlBlend);
+    if (e.has(patch::FieldId::Deficiency))
+      changed |= ImGui::Checkbox(kFieldNames[int(FieldType::Deficiency)].label, &inspector_.deficiency);
+    if (!inspectNote_.empty()) ImGui::TextWrapped("%s", inspectNote_.c_str());
+
+    if (ImGui::TreeNode("Iso-line levels")) {
+      changed |= levelControls("h", inspector_.hLevels, levelText_[0]);
+      changed |= levelControls("s", inspector_.sLevels, levelText_[1]);
+      changed |= levelControls("Blends", inspector_.blendLevels, levelText_[2]);
+      changed |= levelControls("Deficiency", inspector_.deficiencyLevels, levelText_[3]);
+      ImGui::TreePop();
+    }
+
+    // The level surface: one of the shown fields as height over the domain.
+    const char* current = inspector_.height ? kFieldNames[std::size_t(*inspector_.height)].label : "None (flat)";
+    if (ImGui::BeginCombo("Height", current)) {
+      if (ImGui::Selectable("None (flat)", !inspector_.height)) {
+        inspector_.height.reset();
+        changed = true;
+      }
+      for (int i = 0; i < kFieldTypes; ++i) {
+        const FieldType type = FieldType(i);
+        if (!inspector_.shows(type) || !e.has(fieldKind(type))) continue;
+        if (ImGui::Selectable(kFieldNames[std::size_t(i)].label, inspector_.height == type)) {
+          inspector_.height = type;
           changed = true;
         }
       }
       ImGui::EndCombo();
     }
-    if (inspect_ != Inspect::None) {
-      const bool perSide = inspect_ == Inspect::S || inspect_ == Inspect::H || inspect_ == Inspect::SideBlend;
-      if (perSide) changed |= ImGui::SliderInt("Side", &side_, 0, std::max(evaluation_->sides() - 1, 0));
-      changed |= ImGui::SliderInt("Iso-lines", &isolines_, 0, 40);
-      if (ImGui::Checkbox("Level surface", &levelSurface_)) changed = fitDomain_ = true;
-      ImGui::SetItemTooltip("Show the field as a height over the domain");
-      ImGui::SameLine();
-      ImGui::Checkbox("On the surface", &fieldOnSurface_);
-      if (!inspectNote_.empty()) ImGui::TextWrapped("%s", inspectNote_.c_str());
-      else ImGui::TextDisabled("range %.4g ... %.4g", fieldRange_.min, fieldRange_.max);
-    }
-    ImGui::Checkbox("Domain window", &showDomain_);
+    ImGui::SetItemTooltip("Lift the domain to the height of one of the shown fields (a level surface)");
     ImGui::PopID();
-    if (changed) {
-      // The view of the domain is kept, unless it goes flat or becomes a height field.
-      const bool wasLifted = levelSurface_ && fieldShown_;
-      showField();
-      if (wasLifted != (levelSurface_ && fieldShown_)) fitDomain_ = true;
-    }
+    if (changed) inspectorChanged();
   }
 
   void displaySection() {
     ImGui::SeparatorText("Display");
-    if (inspecting() && fieldOnSurface_) ImGui::TextDisabled("(the surface shows the inspected field)");
     af::panels::display(style);
   }
 
@@ -729,11 +947,25 @@ private:
     ImGui::SameLine();
     af::panels::color("Background", config.background);
     if (hasPatch_) {
-      ImGui::Checkbox("Boundary curves", &look_.boundaryCurves);
-      ImGui::SliderFloat("Boundary width", &look_.curveWidth, af::limits::kMinLineWidth, af::limits::kMaxLineWidth,
-                         "%.1f px", ImGuiSliderFlags_AlwaysClamp);
-      ImGui::SliderFloat("Template width", &look_.templateWidth, af::limits::kMinLineWidth,
-                         af::limits::kMaxLineWidth, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
+      const auto width = [](const char* label, float& value) {
+        ImGui::SliderFloat(label, &value, af::limits::kMinLineWidth, af::limits::kMaxLineWidth, "%.1f px",
+                           ImGuiSliderFlags_AlwaysClamp);
+      };
+      width("Boundary width", look_.curveWidth);
+      width("Template width", look_.templateWidth);
+      width("Iso-line width", look_.isoWidth);
+      af::panels::opacity("Ribbon opacity", look_.ribbonOpacity);
+
+      ImGui::TextUnformatted("Iso-line colours");
+      af::panels::color("h", look_.fieldColors[int(FieldType::H)]);
+      ImGui::SameLine();
+      af::panels::color("s", look_.fieldColors[int(FieldType::S)]);
+      ImGui::SameLine();
+      // Blends of sides and of control points share one colour in the interface.
+      if (af::panels::color("blends", look_.fieldColors[int(FieldType::SideBlend)]))
+        look_.fieldColors[int(FieldType::ControlBlend)] = look_.fieldColors[int(FieldType::SideBlend)];
+      ImGui::SameLine();
+      af::panels::color("deficiency", look_.fieldColors[int(FieldType::Deficiency)]);
 
       // One swatch per side of the model, in the order of the sides.
       ImGui::TextUnformatted("Side colours");
@@ -759,23 +991,24 @@ private:
 
   void editingSection() {
     ImGui::SeparatorText("Editing");
+    ImGui::PushID("editing");
     ImGui::Checkbox("Tap selects", &editor.clickSelects);
     ImGui::SetItemTooltip("Select and drag with a plain click or tap, without holding Shift");
-    if (editor.selectedObject() == controls_) {
-      const std::size_t index = editor.selectedHandle();
-      const patch::Handle& h = controls_->patchHandles()[index];
+    if (const std::optional<patch::Handle> selected = selectedControlPoint()) {
+      const patch::Handle& h = *selected;
       if (h.kind == patch::Handle::Center) ImGui::TextUnformatted("Central control point");
       else if (h.kind == patch::Handle::Midpoint) ImGui::TextUnformatted("Central point of the patch");
       else if (model_.loops.size() > 1) ImGui::Text("Loop %d, side %d, row %d, point %d", h.loop, h.side, h.row, h.column);
       else ImGui::Text("Side %d, row %d, point %d", h.side, h.row, h.column);
       af::Vec3 p = patch::position(model_, h);
       if (ImGui::InputScalarN("Position", ImGuiDataType_Double, p.data(), 3, nullptr, nullptr, "%.5g")) {
-        controls_->moveHandle(index, p);
+        controls_->moveHandle(editor.selectedHandle(), p);
         if (const auto change = controls_->takeChange()) edited(*change);
       }
     } else {
       ImGui::TextDisabled("Shift-click a control point.");
     }
+    ImGui::PopID();
   }
 
   // The parametric domain in a window of its own.
@@ -792,16 +1025,18 @@ private:
         setDomainCamera();
         fitDomain_ = false;
       }
-      // Number the sides of the outer loop at the middle of their outline.
+      // Number the sides at the middle of their outline.
       ImDrawList* drawList = ImGui::GetWindowDrawList();
-      for (int i = 0; i < evaluation_->sides(); ++i) {
-        const auto& side = evaluation_->outline[std::size_t(i)];
+      const bool marked = !sideMark_->bounds().empty();
+      for (std::size_t i = 0; i < evaluation_->outline.size(); ++i) {
+        const auto& side = evaluation_->outline[i];
         if (side.empty()) continue;
         const af::Vec2& middle = side[side.size() / 2];
         const af::Vec3 pixel = domainView_.project({middle.x(), middle.y(), 0.0});
         const std::string label = std::to_string(i);
         drawList->AddText({float(pixel.x()) + 4.0f, float(pixel.y()) + 2.0f},
-                          inspecting() && i == side_ ? IM_COL32(255, 130, 190, 255) : IM_COL32(230, 230, 230, 255),
+                          marked && int(i) == inspector_.side ? IM_COL32(255, 130, 190, 255)
+                                                              : IM_COL32(230, 230, 230, 255),
                           label.c_str());
       }
     }
@@ -811,11 +1046,10 @@ private:
   // Look straight down at the flat domain, or from an angle at a level surface.
   void setDomainCamera() {
     af::Camera& camera = domainView_.camera;
-    const bool lifted = levelSurface_ && inspecting() && fieldShown_;
-    camera.orthographic = !lifted;
+    camera.orthographic = !lifted_;
     // Steeper than any field surface rises (its height is half the domain's
     // size), so that the view never looks along it.
-    if (lifted) camera.lookAlong({0.3, 0.4, -0.87}, {0, 0, 1});
+    if (lifted_) camera.lookAlong({0.3, 0.4, -0.87}, {0, 0, 1});
     else camera.lookAlong({0, 0, -1}, {0, 1, 0});
     domainView_.fit(domainScene_.bounds());
   }
@@ -824,6 +1058,46 @@ private:
 
   void requirePatch() const {
     if (!hasPatch_) throw af::Error("no patch is loaded");
+  }
+
+  // A side scope from a script: true / false for the selected side only, or a
+  // list of "selected", "previous", "next", "all".
+  static SideScope parseScope(const af::Json& value) {
+    SideScope scope;
+    if (value.is_boolean()) {
+      scope.selected = value.get<bool>();
+      return scope;
+    }
+    for (const af::Json& item : value) {
+      const std::string name = item.get<std::string>();
+      if (name == "selected") scope.selected = true;
+      else if (name == "previous") scope.previous = true;
+      else if (name == "next") scope.next = true;
+      else if (name == "all") scope.all = true;
+      else throw af::Error("unknown side scope '" + name + "' (selected, previous, next, all)");
+    }
+    return scope;
+  }
+
+  // Levels from a script: a number of evenly spaced lines, or a list of values.
+  static Levels parseLevelSpec(const af::Json& value) {
+    Levels levels;
+    if (value.is_array()) {
+      for (const af::Json& v : value) levels.list += std::to_string(v.get<double>()) + " ";
+    } else {
+      levels.count = std::clamp(value.get<int>(), 0, kMaxIsolines);
+    }
+    return levels;
+  }
+
+  // Show the list of a level setting in its text box.
+  void syncLevelText() {
+    const Levels* all[] = {&inspector_.hLevels, &inspector_.sLevels, &inspector_.blendLevels,
+                           &inspector_.deficiencyLevels};
+    for (std::size_t i = 0; i < 4; ++i) {
+      levelText_[i].fill('\0');
+      std::strncpy(levelText_[i].data(), all[i]->list.c_str(), levelText_[i].size() - 1);
+    }
   }
 
   // The applet's own script commands, on top of the framework's.
@@ -836,7 +1110,8 @@ private:
 
     af::commands().add(
         "patch.info",
-        "Get {file, type, domain, parameterization, resolution, types, sides, vertices, triangles, handles, seconds, warning}.",
+        "Get {file, type, domain, parameterization, resolution, types, sides, vertices, triangles, handles, hWidths, "
+        "isolines, seconds, warning}.",
         [this](const af::Json&, const af::Arrays&) {
           requirePatch();
           af::Reply reply;
@@ -848,10 +1123,13 @@ private:
           r["resolution"] = settings_.resolution;
           r["types"] = af::Json::array();
           for (patch::PatchType type : patch::availableTypes(model_)) r["types"].push_back(kTypeNames[std::size_t(type)].key);
-          r["sides"] = evaluation_->sides();
+          r["sides"] = sideCount(*evaluation_);
           r["vertices"] = evaluation_->surface.points.size();
           r["triangles"] = evaluation_->surface.triangles.size();
           r["handles"] = controls_->patchHandles().size();
+          r["hWidths"] = evaluation_->hWidths;
+          // Iso-line segments drawn at the moment, per kind of field.
+          for (int i = 0; i < kFieldTypes; ++i) r["isolines"][kFieldNames[std::size_t(i)].key] = isoSegments_[std::size_t(i)];
           r["seconds"] = evaluation_->seconds;
           r["warning"] = evaluation_->warning;
           return reply;
@@ -859,8 +1137,8 @@ private:
 
     af::commands().add(
         "patch.set",
-        "Set any of {type, domain, parameterization, resolution, templateDepth, useHWidths, baseRefinedMu, displacement, "
-        "mergeSmoothCorners}.",
+        "Set any of {type, domain, parameterization, resolution, baseRefinedMu, displacement, mergeSmoothCorners, "
+        "hWidths: off|automatic|manual, hWidthAngle, hWidthRatio, hWidthValues: [[previous, next], ...]}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
           // Read everything first: a bad request must change nothing.
@@ -870,11 +1148,17 @@ private:
           if (args.contains("parameterization"))
             next.parameterization = parse<patch::ParamType>(args["parameterization"], kParamNames, "parameterization");
           next.resolution = args.value("resolution", next.resolution);
-          next.templateDepth = args.value("templateDepth", next.templateDepth);
-          next.useHWidths = args.value("useHWidths", next.useHWidths);
           next.baseRefinedMu = args.value("baseRefinedMu", next.baseRefinedMu);
           next.displacement = args.value("displacement", next.displacement);
           next.mergeSmoothCorners = args.value("mergeSmoothCorners", next.mergeSmoothCorners);
+          if (args.contains("hWidths")) next.hWidths = parse<patch::HWidths>(args["hWidths"], kHWidthNames, "h-width mode");
+          next.hWidthAngle = std::clamp(args.value("hWidthAngle", next.hWidthAngle), kMinHWidthAngle, kMaxHWidthAngle);
+          next.hWidthRatio = std::clamp(args.value("hWidthRatio", next.hWidthRatio), kMinHWidthRatio, kMaxHWidthRatio);
+          if (args.contains("hWidthValues")) {
+            next.hWidthValues = args["hWidthValues"].get<std::vector<std::array<double, 2>>>();
+            for (auto& widths : next.hWidthValues)
+              for (double& w : widths) w = std::clamp(w, kMinHWidth, kMaxHWidth);
+          }
           if (!setSettings(next)) throw af::Error(error_);
           fitDomain_ = true;
           requestRedraw();
@@ -882,32 +1166,90 @@ private:
         });
 
     af::commands().add(
-        "patch.inspect",
-        "Show a field: {field: none|s|h|sideBlend|controlBlend|deficiency, side, isolines, levelSurface, onSurface}.",
+        "patch.show",
+        "Switch what is drawn: any of {ribbonNets, ribbonSurfaces, ribbonLength, boundaryCurves, template3d, template2d, "
+        "templateDepth, domainWindow, domainMesh}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
-          const Inspect field = args.contains("field") ? parse<Inspect>(args["field"], kInspectNames, "field") : inspect_;
-          const int side = args.value("side", side_);
-          if (side < 0 || side >= evaluation_->sides()) throw af::Error("the patch has no such side");
-          const int isolines = args.value("isolines", isolines_);
-          const bool wasLifted = levelSurface_ && fieldShown_;
-          inspect_ = field;
-          side_ = side;
-          isolines_ = std::max(isolines, 0);
-          levelSurface_ = args.value("levelSurface", levelSurface_);
-          fieldOnSurface_ = args.value("onSurface", fieldOnSurface_);
-          showField();
-          if (wasLifted != (levelSurface_ && fieldShown_)) fitDomain_ = true;
+          const int depth = args.value("templateDepth", templateDepth_);
+          const double length = args.value("ribbonLength", ribbonLength_);
+          if (depth < 2 || depth > 8) throw af::Error("templateDepth must be 2 ... 8");
+          if (!(length > 0 && length <= 1)) throw af::Error("ribbonLength must be in (0, 1]");
+          const bool nets = args.value("ribbonNets", showRibbonNets_);
+          const bool netsChanged = nets != showRibbonNets_;
+          showRibbonNets_ = nets;
+          showRibbonSurfaces_ = args.value("ribbonSurfaces", showRibbonSurfaces_);
+          ribbonLength_ = length;
+          showCurves_ = args.value("boundaryCurves", showCurves_);
+          showSurfaceTemplate_ = args.value("template3d", showSurfaceTemplate_);
+          showDomainTemplate_ = args.value("template2d", showDomainTemplate_);
+          templateDepth_ = depth;
+          showDomain_ = args.value("domainWindow", showDomain_);
+          showDomainMesh_ = args.value("domainMesh", showDomainMesh_);
+
+          settings_.templateDepth = wantedTemplateDepth();
+          if (netsChanged || settings_ != shown_) modelChanged(patch::Change::Everything);
+          else showRibbons();
+          requestRedraw();
           return af::Reply{};
         });
 
-    af::commands().add("patch.field", "Get the inspected field: array values (one per vertex of mesh \"patch\").",
-                       [this](const af::Json&, const af::Arrays&) {
-                         requirePatch();
-                         af::Reply reply;
-                         reply.arrays.add<double>("values", inspectedField());
-                         return reply;
-                       });
+    af::commands().add(
+        "patch.inspect",
+        "Choose the iso-lines: {side, h, s, sideBlend: true | [selected, previous, next, all], controlBlend, "
+        "deficiency: bool, levels: {h, s, blend, deficiency: count | [values]}, height: none|h|s|sideBlend|"
+        "controlBlend|deficiency}.",
+        [this](const af::Json& args, const af::Arrays&) {
+          requirePatch();
+          Inspector next = inspector_;  // all or nothing
+          next.side = args.value("side", next.side);
+          if (next.side < 0 || next.side >= sideCount(*evaluation_)) throw af::Error("the patch has no such side");
+          if (args.contains("h")) next.h = parseScope(args["h"]);
+          if (args.contains("s")) next.s = parseScope(args["s"]);
+          if (args.contains("sideBlend")) next.sideBlend = parseScope(args["sideBlend"]);
+          next.controlBlend = args.value("controlBlend", next.controlBlend);
+          next.deficiency = args.value("deficiency", next.deficiency);
+          if (args.contains("levels")) {
+            for (const auto& [key, value] : args["levels"].items()) {
+              if (key == "h") next.hLevels = parseLevelSpec(value);
+              else if (key == "s") next.sLevels = parseLevelSpec(value);
+              else if (key == "blend") next.blendLevels = parseLevelSpec(value);
+              else if (key == "deficiency") next.deficiencyLevels = parseLevelSpec(value);
+              else throw af::Error("unknown level setting '" + key + "' (h, s, blend, deficiency)");
+            }
+          }
+          if (args.contains("height")) {
+            if (args["height"] == "none") next.height.reset();
+            else next.height = parse<FieldType>(args["height"], kFieldNames, "field");
+          }
+          inspector_ = next;
+          syncLevelText();
+          inspectorChanged();
+          return af::Reply{};
+        });
+
+    af::commands().add(
+        "patch.field",
+        "Get a field: {field: h|s|sideBlend|controlBlend|deficiency, side?}; returns array values (one per vertex of "
+        "mesh \"patch\"). side defaults to the selected side; controlBlend is that of the selected control point.",
+        [this](const af::Json& args, const af::Arrays&) {
+          requirePatch();
+          const patch::Evaluation& e = *evaluation_;
+          const FieldType type = parse<FieldType>(args.at("field"), kFieldNames, "field");
+          const int side = args.value("side", inspector_.side);
+          if (side < 0 || side >= sideCount(e)) throw af::Error("the patch has no such side");
+          if (!e.has(fieldKind(type))) throw af::Error("this patch type has no such field");
+          const SideRef ref = sideRef(e, side);
+          patch::FieldId id{fieldKind(type), ref.loop, ref.side, 0, 0};
+          if (type == FieldType::ControlBlend) {
+            const std::optional<patch::Handle> selected = selectedControlPoint();
+            if (!selected || selected->kind != patch::Handle::Control) throw af::Error("no control point is selected");
+            id = {id.kind, selected->loop, selected->side, selected->row, selected->column};
+          }
+          af::Reply reply;
+          reply.arrays.add<double>("values", e.field(id));
+          return reply;
+        });
   }
 };
 

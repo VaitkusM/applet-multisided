@@ -469,6 +469,240 @@ TEST_CASE("earlier evaluations are not affected by later ones") {
   }
 }
 
+// --- h-widths ---------------------------------------------------------------------
+
+namespace {
+
+using Widths = std::vector<std::array<double, 2>>;
+
+Settings withHWidths(HWidths mode, Widths values = {}, int resolution = 12) {
+  Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, resolution);
+  settings.hWidths = mode;
+  settings.hWidthValues = std::move(values);
+  return settings;
+}
+
+Settings withThresholds(double angle, double ratio) {
+  Settings settings = withHWidths(HWidths::Automatic);
+  settings.hWidthAngle = angle;
+  settings.hWidthRatio = ratio;
+  return settings;
+}
+
+// What an h-width is, for a single loop without merged sides.  On the
+// vertices of the next side, where that side's own parameter is t, the h of
+// side i is min(1, t / width towards it) — a ramp over the window, 1 beyond —
+// and its s is 1 within the window; on those of the previous side they are
+// min(1, (1 - t) / width towards that) and 0.  Checks this for every side with
+// the given widths; returns the number of vertices checked.
+int checkWindows(const Evaluation& e, const Widths& widths) {
+  const auto n = std::size_t(e.sides());
+  REQUIRE(widths.size() == n);
+  REQUIRE(e.outline.size() == n);
+  std::set<af::Index> boundary;
+  for (const auto& edge : samples::boundaryEdges(e.surface)) boundary.insert(edge[0]);
+  double domainSize = 0;
+  for (const af::Vec2& p : e.domain) domainSize = std::max(domainSize, p.norm());
+  int checked = 0;
+  double errorH = 0, errorS = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto h = e.field({FieldId::H, 0, int(i)}), s = e.field({FieldId::S, 0, int(i)});
+    for (const bool towardsNext : {false, true}) {
+      const std::size_t neighbour = towardsNext ? (i + 1) % n : (i + n - 1) % n;
+      const double width = widths[i][towardsNext ? 1 : 0];
+      const auto t = e.field({FieldId::S, 0, int(neighbour)});
+      for (af::Index v : boundary) {
+        if (distanceToPolyline(e.domain[v], e.outline[neighbour]) > 1e-6 * domainSize) continue;
+        const double fromCorner = towardsNext ? t[v] : 1 - t[v];
+        errorH = std::max(errorH, std::abs(h[v] - std::min(1.0, fromCorner / width)));
+        // (Not at the very end of the window, where rounding decides.)
+        if (fromCorner < width - 1e-6) errorS = std::max(errorS, std::abs(s[v] - (towardsNext ? 1 : 0)));
+        ++checked;
+      }
+    }
+  }
+  CHECK(errorH < 1e-9);
+  CHECK(errorS < 1e-9);
+  return checked;
+}
+
+double maxDifference(const std::vector<double>& a, const std::vector<double>& b) {
+  REQUIRE(a.size() == b.size());
+  double d = 0;
+  for (std::size_t v = 0; v < a.size(); ++v) d = std::max(d, std::abs(a[v] - b[v]));
+  return d;
+}
+
+}  // namespace
+
+TEST_CASE("h-widths are reported per evaluated side") {
+  for (const auto& sample : samples::kSamples) {
+    INFO(std::string(sample.file));
+    const PatchModel model = samples::load(sample.file);
+    for (PatchType type : sample.types) {
+      if (std::string(sample.file) == "pd-pocket.mgbs" && type != PatchType::CurvedDomainGBS) continue;
+      if (type != PatchType::CurvedDomainGBS) {
+        CHECK(fresh(model, samples::settingsFor(type, 4))->hWidths.empty());
+        continue;
+      }
+      const auto automatic = fresh(model, withHWidths(HWidths::Automatic, {}, 6));
+      CHECK(automatic->hWidths.size() == automatic->outline.size());
+      for (const auto& widths : automatic->hWidths)
+        for (double width : widths) CHECK((width > 0 && width <= 1));
+      // Off: all windows are whole sides.
+      const auto off = fresh(model, withHWidths(HWidths::Off, {}, 6));
+      CHECK(off->hWidths == Widths(off->outline.size(), {1.0, 1.0}));
+    }
+  }
+  // The sides are those of the patch as evaluated: two fewer where smooth corners are merged.
+  const PatchModel smooth = samples::load("pd-pocket.mgbs");
+  Settings settings = withHWidths(HWidths::Automatic);
+  CHECK(fresh(smooth, settings)->hWidths.size() == 6);
+  settings.mergeSmoothCorners = false;
+  CHECK(fresh(smooth, settings)->hWidths.size() == 8);
+}
+
+TEST_CASE("h-widths: the window is where h rises from 0 to 1 along the neighbouring sides") {
+  const PatchModel model = samples::load("DoubleVB.gbs");  // eight sides, none merged
+  const auto automatic = fresh(model, withHWidths(HWidths::Automatic));
+  const auto off = fresh(model, withHWidths(HWidths::Off));
+  REQUIRE(automatic->sides() == 8);
+  CHECK(checkWindows(*automatic, automatic->hWidths) > 8 * 2 * 10);
+  // Off is windows of width 1, with one difference: the s of a side is also
+  // held at the far end of its previous side, which a window leaves out.
+  const Widths whole(8, {1.0, 1.0});
+  const auto ones = fresh(model, withHWidths(HWidths::Manual, whole));
+  CHECK(off->hWidths == whole);
+  CHECK(ones->hWidths == whole);
+  CHECK(checkWindows(*off, whole) > 8 * 2 * 10);
+  CHECK(checkWindows(*ones, whole) > 8 * 2 * 10);
+  REQUIRE(ones->domain == off->domain);
+  int found = 0;
+  for (std::size_t v = 0; v < off->domain.size(); ++v)
+    if (off->domain[v] == off->outline[7].front()) {  // where side 7, the one before side 0, begins
+      CHECK(std::abs(off->field({FieldId::S, 0, 0})[v]) < 1e-9);
+      CHECK(std::abs(ones->field({FieldId::S, 0, 0})[v]) > 1e-3);
+      ++found;
+    }
+  CHECK(found == 1);
+  // The automatic windows of this patch are narrower, and the patch is another.
+  CHECK(automatic->hWidths != whole);
+  CHECK(samples::distance(automatic->surface.points, off->surface.points) > 1e-3 * sizeOf(off->surface));
+
+  // Manual: side 0 gets a narrower window on its previous side, 7, and a wider
+  // one on its next side, 1; the other sides, without an entry, keep theirs.
+  REQUIRE(automatic->hWidths[0][0] > 0.3);
+  REQUIRE(automatic->hWidths[0][1] < 0.8);
+  const Settings settings = withHWidths(HWidths::Manual, {{0.25, 0.9}});
+  const auto manual = fresh(model, settings);
+  Widths expected = automatic->hWidths;
+  expected[0] = {0.25, 0.9};
+  CHECK(manual->hWidths == expected);
+  CHECK(checkWindows(*manual, expected) > 8 * 2 * 10);
+  // The h of side 0 is another function, those of the other sides are the same ...
+  REQUIRE(manual->domain == automatic->domain);
+  CHECK(maxDifference(manual->field({FieldId::H, 0, 0}), automatic->field({FieldId::H, 0, 0})) > 0.1);
+  for (int i = 1; i < 8; ++i)
+    CHECK(maxDifference(manual->field({FieldId::H, 0, i}), automatic->field({FieldId::H, 0, i})) < 1e-12);
+  // Beyond its window on side 7 the s of side 0 is free, no longer 0 as it is all along that side without windows.
+  const auto s0 = manual->field({FieldId::S, 0, 0}), s0Off = off->field({FieldId::S, 0, 0}),
+             t7 = manual->field({FieldId::S, 0, 7}), h7 = manual->field({FieldId::H, 0, 7});
+  double beyond = 0, beyondOff = 0;
+  for (std::size_t v = 0; v < s0.size(); ++v)
+    if (h7[v] < 1e-9 && 1 - t7[v] > 0.3) {  // on side 7, outside the window of width 0.25
+      beyond = std::max(beyond, std::abs(s0[v]));
+      beyondOff = std::max(beyondOff, std::abs(s0Off[v]));
+    }
+  CHECK(beyond > 0.01);
+  CHECK(beyondOff < 1e-9);
+  // ... and the patch, which has changed, still interpolates its boundary.
+  CHECK(samples::distance(manual->surface.points, automatic->surface.points) > 1e-4 * sizeOf(manual->surface));
+  checkEvaluation(model, settings, *manual);
+  checkFields(*manual);
+}
+
+TEST_CASE("h-widths: lower thresholds give narrower automatic windows") {
+  // A window ends at the first sample of the neighbour that reaches the
+  // turning angle or the length ratio, so no width grows when a threshold is
+  // lowered.  The pocket has long, curved sides: some of its widths do shrink.
+  const PatchModel model = samples::load("Pocket.cgb");
+  const auto widths = [&](double angle, double ratio) { return fresh(model, withThresholds(angle, ratio))->hWidths; };
+  const auto narrower = [](const Widths& a, const Widths& b) {  // nowhere wider, somewhere narrower
+    REQUIRE(a.size() == b.size());
+    bool nowhereWider = true, somewhere = false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+      for (std::size_t k = 0; k < 2; ++k) {
+        nowhereWider = nowhereWider && a[i][k] <= b[i][k];
+        somewhere = somewhere || a[i][k] < b[i][k];
+      }
+    return nowhereWider && somewhere;
+  };
+  const Widths standard = widths(30, 2);
+  CHECK(standard == fresh(model, withHWidths(HWidths::Automatic))->hWidths);  // the defaults
+  CHECK(narrower(widths(15, 2), standard));
+  CHECK(narrower(standard, widths(60, 2)));
+  CHECK(narrower(widths(30, 1), standard));
+  CHECK(narrower(standard, widths(30, 4)));
+  // Thresholds that nothing reaches (no side is 100 times as long as its
+  // neighbour, nor seen at 180 degrees from the corner): no windows at all.
+  CHECK(widths(180, 100) == Widths(standard.size(), {1.0, 1.0}));
+  // Out of range: clamped to [1, 180] degrees and [0.1, 100].
+  CHECK(widths(1e9, 1e9) == widths(180, 100));
+  CHECK(widths(-5, 0) == widths(1, 0.1));
+}
+
+TEST_CASE("h-widths: manual values are clamped, kept by interior updates and part of the settings") {
+  PatchModel model = samples::load("cagd86.gbp");  // three rows
+  const Settings settings = withHWidths(HWidths::Manual, {{0.5, 0.6}, {7, -1}});
+  Evaluator evaluator;
+  const auto before = evaluator.evaluate(model, settings);
+  Widths expected = fresh(model, withHWidths(HWidths::Automatic))->hWidths;
+  REQUIRE(expected.size() == 5);
+  expected[0] = {0.5, 0.6};
+  expected[1] = {1, 0.01};  // clamped to [0.01, 1]
+  CHECK(before->hWidths == expected);
+  checkEvaluation(model, settings, *before);
+
+  // An interior update keeps the local parameters and the widths they were computed with.
+  for (const Handle& handle : handles(model, settings.type))
+    if (handle.row == 2) move(model, handle, position(model, handle) + af::Vec3(2, 2, 2));
+  const auto updated = evaluator.evaluate(model, settings, Change::Interior);
+  CHECK(updated->hWidths == expected);
+  CHECK(updated->domain == before->domain);
+  CHECK(maxDifference(updated->field({FieldId::H, 0, 0}), before->field({FieldId::H, 0, 0})) == 0);
+  CHECK(samples::distance(updated->surface.points, fresh(model, settings)->surface.points) <
+        1e-12 * sizeOf(before->surface));
+
+  // Other widths are other settings: everything is recomputed, whatever the change is said to be.
+  Settings other = settings;
+  other.hWidthValues[0] = {0.9, 0.2};
+  const auto changed = evaluator.evaluate(model, other, Change::Interior);
+  expected[0] = {0.9, 0.2};
+  CHECK(changed->hWidths == expected);
+  CHECK(samples::distance(changed->surface.points, fresh(model, other)->surface.points) == 0);
+  CHECK(maxDifference(changed->field({FieldId::H, 0, 0}), before->field({FieldId::H, 0, 0})) > 0.1);
+  // The same for the mode and the thresholds.
+  for (const Settings& next : {withHWidths(HWidths::Off), withThresholds(30, 0.5), withThresholds(10, 2)}) {
+    const auto result = evaluator.evaluate(model, next, Change::Interior);
+    CHECK(result->hWidths == fresh(model, next)->hWidths);
+    CHECK(samples::distance(result->surface.points, fresh(model, next)->surface.points) == 0);
+  }
+  // More values than sides: the rest is ignored.
+  CHECK(fresh(model, withHWidths(HWidths::Manual, Widths(9, {0.5, 0.5})))->hWidths == Widths(5, {0.5, 0.5}));
+
+  // Not-a-number is an error, and only where h-widths exist.
+  Settings invalid = settings;
+  invalid.hWidthValues[1][0] = std::nan("");
+  CHECK_THROWS_AS(evaluator.evaluate(model, invalid), af::Error);
+  invalid = settings;
+  invalid.hWidthRatio = std::nan("");
+  CHECK_THROWS_AS(evaluator.evaluate(model, invalid), af::Error);
+  invalid.type = PatchType::Midpoint;
+  invalid.domain = domains(invalid.type).front();
+  invalid.parameterization = parameterizations(invalid.type).front();
+  CHECK_NOTHROW(evaluator.evaluate(model, invalid));
+}
+
 TEST_CASE("the medial template") {
   const PatchModel model = samples::load("cagd86.gbp");
   Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);

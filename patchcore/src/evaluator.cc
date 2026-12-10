@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 
 namespace patch {
 
@@ -66,6 +67,19 @@ void orientTriangles(Evaluation& evaluation) {
     for (auto& triangle : triangles) std::swap(triangle[1], triangle[2]);
 }
 
+af::TriMesh ribbonStrip(int along, int across, bool patchOnLeft) {
+  af::TriMesh strip;
+  strip.points.assign(std::size_t(along) * std::size_t(across), af::Vec3::Zero());
+  strip.triangles.reserve(2 * std::size_t(along - 1) * std::size_t(across - 1));
+  for (int j = 0; j + 1 < across; ++j)
+    for (int i = 0; i + 1 < along; ++i) {
+      const auto a = af::Index(j * along + i), b = a + 1, c = a + af::Index(along), d = c + 1;
+      if (patchOnLeft) strip.triangles.insert(strip.triangles.end(), {{a, b, d}, {a, d, c}});
+      else strip.triangles.insert(strip.triangles.end(), {{a, d, b}, {a, c, d}});
+    }
+  return strip;
+}
+
 int Evaluation::loops() const { return source ? source->loops() : 0; }
 
 int Evaluation::sides(int loop) const { return loop >= 0 && loop < loops() ? source->sides(loop) : 0; }
@@ -79,6 +93,14 @@ std::vector<double> Evaluation::field(const FieldId& id) const {
   if (id.kind != FieldId::ControlBlend && (id.side < 0 || id.side >= sides(id.loop)))
     throw af::Error("the patch has no such side");
   return source->field(id);
+}
+
+std::vector<af::TriMesh> Evaluation::ribbonSurfaces(double length, int along, int across) const {
+  if (!(length > 0 && length <= 1)) throw af::Error("the length of the ribbon surfaces must be in (0, 1]");
+  // (The upper bound keeps the vertex indices far from overflow.)
+  if (along < 2 || across < 2 || along > 10000 || across > 10000)
+    throw af::Error("a ribbon surface needs between 2 and 10000 vertices each way");
+  return source ? source->ribbonSurfaces(length, along, across) : std::vector<af::TriMesh>();
 }
 
 struct Evaluator::State {
@@ -107,6 +129,11 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
     throw af::Error("this domain or parameterization is not valid for the patch type");
   if (settings.resolution < 1 || settings.resolution > 1000)
     throw af::Error("the resolution must be between 1 and 1000");
+  // (Everything else about the h-widths is clamped into range, see Settings.)
+  const auto isNaN = [](const std::array<double, 2>& pair) { return std::isnan(pair[0]) || std::isnan(pair[1]); };
+  if (cdgbs && (isNaN({settings.hWidthAngle, settings.hWidthRatio}) ||
+                std::any_of(settings.hWidthValues.begin(), settings.hWidthValues.end(), isNaN)))
+    throw af::Error("an h-width setting is not a number");
 
   State& state = *state_;
   const bool sameBackend = state.valid && cdgbs == (state.settings.type == PatchType::CurvedDomainGBS);

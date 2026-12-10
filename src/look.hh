@@ -18,6 +18,7 @@
 #include <patch/model.hh>
 
 #include <array>
+#include <functional>
 #include <map>
 #include <span>
 #include <vector>
@@ -35,11 +36,23 @@ struct Look {
       {0.88, 0.30, 0.30}, {0.32, 0.78, 0.42}, {0.90, 0.85, 0.30}, {0.35, 0.55, 0.95},
   }};
 
+  // Indexed by FieldType (inspect.hh): the iso-lines of h, s, the blends of
+  // sides, the blend of a control point, the deficiency.
+  static constexpr std::array<std::array<double, 3>, 5> kFieldColors{{
+      {0.10, 0.25, 1.00},  // h: blue
+      {0.90, 0.10, 0.10},  // s: red
+      {0.55, 0.00, 0.55},  // blend of a side: dark magenta
+      {0.55, 0.00, 0.55},  // blend of a control point: dark magenta
+      {0.00, 0.50, 0.50},  // deficiency: dark turquoise
+  }};
+
   std::array<af::Vec3, 16> ribbonColors;
   std::array<af::Vec3, 4> classColors;
-  bool boundaryCurves = true;  // draw the boundary curve of every side
-  float curveWidth = 4.0f;     // of the boundary curves, in pixels (times Style::curveScale)
-  float templateWidth = 2.5f;  // of the medial template's edges
+  std::array<af::Vec3, 5> fieldColors;
+  float curveWidth = 4.0f;       // of the boundary curves, in pixels (times Style::curveScale)
+  float templateWidth = 2.5f;    // of the medial template's edges
+  float isoWidth = 1.5f;         // of iso-lines
+  double ribbonOpacity = 0.45;   // of the ribbon surfaces
 
   Look() { reset(); }
 
@@ -49,6 +62,15 @@ struct Look {
       ribbonColors[i] = af::Vec3(kRibbonColors[i][0], kRibbonColors[i][1], kRibbonColors[i][2]);
     for (std::size_t i = 0; i < classColors.size(); ++i)
       classColors[i] = af::Vec3(kClassColors[i][0], kClassColors[i][1], kClassColors[i][2]);
+    for (std::size_t i = 0; i < fieldColors.size(); ++i)
+      fieldColors[i] = af::Vec3(kFieldColors[i][0], kFieldColors[i][1], kFieldColors[i][2]);
+  }
+
+  // The colour of the iso-lines of field type `type` (a FieldType as int):
+  // in full for the selected side, lighter for the other sides.
+  af::Vec3 fieldColor(int type, bool emphasized) const {
+    const af::Vec3& color = fieldColors[std::size_t(type) % fieldColors.size()];
+    return emphasized ? color : af::Vec3(0.5 * color + af::Vec3::Constant(0.5));
   }
 
   // The colour of display group `group` (see patch::group()); `other` for
@@ -123,25 +145,65 @@ private:
   bool dirty_ = true;
 };
 
-// MarkerGroups as a scene object of its own: lines and optional points
-// coloured by group from a Look.
+// MarkerGroups as a scene object of its own: lines and optional points, each
+// group in the colour `colorOf` gives for its index.
 class GroupedLinesObject : public af::Object {
 public:
-  // `look` must outlive the object.
-  GroupedLinesObject(std::string name, const Look& look) : af::Object(std::move(name)), look_(look) {}
+  GroupedLinesObject(std::string name, std::function<af::Vec3(int group)> colorOf)
+      : af::Object(std::move(name)), colorOf_(std::move(colorOf)) {}
 
   MarkerGroups markers;
-  patch::Grouping grouping = patch::Grouping::Ribbon;
-  af::Vec3 otherColor{0.85, 0.85, 0.85};  // of group -1
-  float width = 3.0f;                      // in pixels, times Style::curveScale
-  float pointSize = 0.0f;                  // of the points, if any were added
+  float width = 3.0f;      // in pixels, times Style::curveScale
+  float pointSize = 0.0f;  // of the points, if any were added
 
   af::Box3 bounds() const override { return markers.bounds(); }
   void draw(const af::DrawContext& context) override {
-    markers.draw(context, width * context.style.curveScale, pointSize,
-                 [&](int group) { return look_.color(grouping, group, otherColor); });
+    markers.draw(context, width * context.style.curveScale, pointSize, colorOf_);
+  }
+
+private:
+  std::function<af::Vec3(int)> colorOf_;
+};
+
+// The ribbons of the sides as translucent surfaces, each in its side's
+// colour.  It must be the last object of its scene: being translucent, it is
+// blended over what has been drawn before it.
+class RibbonsObject : public af::Object {
+public:
+  // `look` must outlive the object.
+  explicit RibbonsObject(const Look& look) : af::Object("ribbons"), look_(look) {}
+
+  // One mesh per side, in patch::ribbonIndex() order.
+  void set(std::vector<af::TriMesh> ribbons) {
+    ribbons_ = std::move(ribbons);
+    dirty_ = true;
+    touch();
+  }
+
+  af::Box3 bounds() const override {
+    af::Box3 box;
+    for (const af::TriMesh& ribbon : ribbons_) box.extend(ribbon.bounds());
+    return box;
+  }
+
+  void draw(const af::DrawContext& context) override {
+    if (dirty_) {
+      buffers_.clear();
+      buffers_.resize(ribbons_.size());
+      for (std::size_t i = 0; i < ribbons_.size(); ++i) buffers_[i].set(ribbons_[i], af::vertexNormals(ribbons_[i]));
+      dirty_ = false;
+    }
+    af::Style style;  // plain, solid, in the side's colour
+    style.surfaceOpacity = look_.ribbonOpacity * context.style.surfaceOpacity;
+    for (std::size_t i = 0; i < buffers_.size(); ++i) {
+      style.color = look_.color(patch::Grouping::Ribbon, int(i), style.color);
+      context.renderer.drawMesh(buffers_[i], style);
+    }
   }
 
 private:
   const Look& look_;
+  std::vector<af::TriMesh> ribbons_;
+  std::vector<af::MeshBuffers> buffers_;
+  bool dirty_ = true;
 };

@@ -7,6 +7,7 @@
 
 #include <af/geom/mesh.hh>
 
+#include <array>
 #include <memory>
 #include <string>
 
@@ -29,6 +30,23 @@ enum class ParamType {
   ConstrainedBarycentric,  ///< Wachspress s; d constrained to the s of the neighbouring sides
 };
 
+/// CurvedDomainGBS: how far the local parameters (s, h) of a side are
+/// prescribed along its two neighbouring sides (libcdgbs's SurfGBS::h_widths).
+/// Each side has a window on either neighbour that begins at the common
+/// corner; its width is a fraction in (0, 1] of the neighbour's parameter
+/// range.  Within the window h rises linearly in the neighbour's parameter
+/// from 0 at the corner to 1 at the window's end, and s is constant (0 on the
+/// previous side, 1 on the next); beyond it h is 1 and s is left free.  Long
+/// or strongly curved neighbours are what narrower windows are for.
+enum class HWidths {
+  /// No windows (InputParams::use_h_widths = false): h and s are prescribed
+  /// on the whole of both neighbours.  As width 1 everywhere, except that s
+  /// is then also held at the far end of the previous side.
+  Off,
+  Automatic,  ///< widths from the shape of the neighbours (Settings::hWidthAngle, hWidthRatio)
+  Manual,     ///< as Automatic, then set per side from Settings::hWidthValues
+};
+
 struct Settings {
   PatchType type = PatchType::CurvedDomainGBS;
   DomainType domain = DomainType::Regular;            ///< transfinite types and GB
@@ -38,8 +56,30 @@ struct Settings {
   /// (mean arc length of the sides) / resolution, whatever the scale of the model.
   int resolution = 30;
 
-  // CurvedDomainGBS only (the fields of libcdgbs::SurfGBS::InputParams of the same names).
-  bool useHWidths = true;          ///< limit a side's distance parameter to a window of long or strongly turning neighbours
+  // CurvedDomainGBS only.
+  HWidths hWidths = HWidths::Automatic;
+  /// Automatic h-widths: a side's window on a neighbour ends at the first
+  /// sample of the neighbour (in the domain, counted from the common corner)
+  ///  - that is seen from the corner at this angle or more, in degrees, off
+  ///    the direction in which the neighbour leaves the corner, or
+  ///  - up to which the neighbour is this many times as long as the side
+  ///    itself or longer,
+  /// whichever comes first; a neighbour that reaches neither keeps the whole
+  /// width 1.  So smaller values narrow the windows, larger ones widen them.
+  /// The defaults are libcdgbs's.  The angle is clamped to [1, 180], the ratio
+  /// to [0.1, 100]; not-a-number is an error.  Only the sides of loop 0 get
+  /// automatic widths; those of the holes stay at 1.
+  double hWidthAngle = 30.0;
+  double hWidthRatio = 2.0;
+  /// Manual h-widths: {towards the previous side, towards the next side} for
+  /// every side of the EVALUATED patch, in the running order of
+  /// Evaluation::outline (the sides of loop 0, then those of loop 1, ...);
+  /// each is clamped to [0.01, 1], not-a-number is an error.  Sides without an
+  /// entry (the vector is shorter) keep their automatic width; entries beyond
+  /// the last side are ignored.  A closed side has no neighbours: its entry
+  /// has no effect.
+  std::vector<std::array<double, 2>> hWidthValues;
+  // (The fields of libcdgbs::SurfGBS::InputParams of the same names.)
   bool baseRefinedMu = true;       ///< corner weights refined from the base patch (false: on the ribbon's own columns)
   bool displacement = false;       ///< Displacement GBS: base patch plus the displacements of the ribbons
   /// Treat sides of loop 0 that join smoothly as one side.  Only if all its
@@ -97,13 +137,13 @@ struct FieldId {
   int loop = 0, side = 0, row = 0, column = 0;
 };
 
-class FieldSource;  // internal: what an Evaluation computes its fields from
+class Source;  // internal: what an Evaluation computes its fields and ribbon surfaces from
 
-/// The result of Evaluator::evaluate().  The meshes, outline and template are
-/// plain data and stay valid for good.  field() reads the state of the
-/// Evaluator that made the result: ask for fields before evaluating again
-/// with that Evaluator (a later Change::Interior update overwrites the
-/// control points they are computed from).
+/// The result of Evaluator::evaluate().  The meshes, outline, h-widths and
+/// template are plain data and stay valid for good.  field() and
+/// ribbonSurfaces() read the state of the Evaluator that made the result: ask
+/// for them before evaluating again with that Evaluator (a later update
+/// overwrites the control points and ribbons they are computed from).
 struct Evaluation {
   /// The patch.  Triangles are counter-clockwise in the domain; their normals
   /// are then on the side from which the boundary loop runs counter-clockwise.
@@ -128,6 +168,14 @@ struct Evaluation {
     std::vector<NetClass> vertexClasses;   ///< one per vertex
   };
   std::optional<Template> medialTemplate;
+  /// CurvedDomainGBS: the h-widths in effect (see HWidths), {towards the
+  /// previous side, towards the next side} per evaluated side in the order of
+  /// `outline` ({1, 1} everywhere when they are off); empty for the other
+  /// types.  On a neighbour that Settings::mergeSmoothCorners merged from n
+  /// sides, libcdgbs moreover ends the window with the neighbour's first
+  /// (last) part: there the window is the smaller of the width and 1 / n,
+  /// which these values do not show.
+  std::vector<std::array<double, 2>> hWidths;
   std::string warning;  ///< non-fatal notes of the libraries, for the user; usually empty
   double seconds = 0;   ///< wall time of this evaluation
 
@@ -140,7 +188,30 @@ struct Evaluation {
   /// the kind is not available or the indices are out of range.
   std::vector<double> field(const FieldId& id) const;
 
-  std::shared_ptr<const FieldSource> source;  ///< internal; set by the Evaluator
+  /// The ribbon of every side as a small mesh for display, one per side of
+  /// the MODEL in patch::ribbonIndex() order (only loop 0 for the transfinite
+  /// types): a strip from the boundary curve into the patch.
+  ///  - CurvedDomainGBS: the B-spline surface of the side's rows (the ribbon
+  ///    as libcdgbs is given it) for the cross parameter v in [0, length];
+  ///    v = 1 reaches the last control row.
+  ///  - SideBased, GeneralizedCoons, Midpoint: transfinite's ribbon of the
+  ///    side, curve(s) + d * crossDerivative(s) — honouring the side's
+  ///    multiplier and handler — for d in [0, length / 3], so that length 1
+  ///    reaches where the first inner control row of an equivalent cubic
+  ///    ribbon would be (rows[1] = rows[0] + T / 3, see generateRibbons()).
+  ///  - GeneralizedBezier: none (the result is empty); its sides share their
+  ///    control points, there are no separate ribbons.
+  /// `length` is in (0, 1].  A strip has `along` x `across` vertices (2 to
+  /// 10000 each), uniform in the side's parameter and in the cross parameter:
+  /// vertex j * along + i is at step i along the side in row j, row 0 being
+  /// the boundary curve.  The strip of a closed side closes on itself: its
+  /// first and last columns coincide (they are not merged).  The triangles
+  /// are oriented like the patch: counter-clockwise seen from the side the
+  /// normals of `surface` point to.  Throws af::Error for arguments out of
+  /// range.
+  std::vector<af::TriMesh> ribbonSurfaces(double length, int along, int across) const;
+
+  std::shared_ptr<const Source> source;  ///< internal; set by the Evaluator
 };
 
 /// Evaluates models, keeping the state of the libraries between calls so that

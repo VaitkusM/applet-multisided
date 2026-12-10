@@ -38,7 +38,8 @@ std::vector<af::Vec3> transfiniteReference(const char* file, int resolution) {
 // patchcore adds: the domain boundary is rounded to single precision before
 // meshing (see CdgbsBackend::rebuild).  Without that step Triangle places
 // some vertices elsewhere, on this as on any other change in the last bits.
-std::vector<af::Vec3> cdgbsReference(const std::string& file, int resolution) {
+std::vector<af::Vec3> cdgbsReference(const std::string& file, int resolution,
+                                     std::vector<std::array<double, 2>>& hWidths) {
   using libcdgbs::SurfGBS;
   const auto read = [&](SurfGBS& surf, const SurfGBS::InputParams& params) {
     const std::string format = af::formatOf(file), path = samples::path(file);
@@ -75,6 +76,7 @@ std::vector<af::Vec3> cdgbsReference(const std::string& file, int resolution) {
   REQUIRE(surf.compute_local_parameters());
   surf.compute_blend_functions();
   REQUIRE(surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS));
+  for (const auto& loop : surf.h_widths) hWidths.insert(hWidths.end(), loop.begin(), loop.end());
   std::vector<af::Vec3> result;
   for (const auto v : surf.meshSurface.vertices()) {
     const auto& p = surf.meshSurface.point(v);
@@ -141,11 +143,14 @@ TEST_CASE("ribbon files evaluate as libcdgbs evaluates them") {
         Evaluator().evaluate(samples::load(file), samples::settingsFor(PatchType::CurvedDomainGBS, resolution));
     const double size = evaluation->surface.bounds().diagonal();
     std::vector<af::Vec3> reference;
+    std::vector<std::array<double, 2>> hWidths;
     {
       const QuietStdout quiet;
-      reference = cdgbsReference(file, resolution);
+      reference = cdgbsReference(file, resolution, hWidths);
     }
     CHECK(samples::distance(evaluation->surface.points, reference) < 1e-9 * size);
+    // The default settings are the library's automatic h-widths, to the bit.
+    CHECK(evaluation->hWidths == hWidths);
   }
 }
 

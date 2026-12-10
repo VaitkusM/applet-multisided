@@ -146,6 +146,33 @@ std::vector<Ref> coincident(const PatchModel& model, const Ref& ref, double tole
   return group;
 }
 
+// A control point of a side, and the segments of the control structure of
+// `model` shown as `type`: visit(loop, side, a, b) is called for each, with
+// the end `b` in the same or the next row.  This fixes the order of
+// controlNet() and of the per-segment lists that go with it.
+struct NetPoint {
+  std::size_t row, column;
+};
+template <class Visit>
+void forEachNetSegment(const PatchModel& model, PatchType type, Visit&& visit) {
+  const std::size_t loops = type == PatchType::CurvedDomainGBS ? model.loops.size()
+                                                               : std::min<std::size_t>(model.loops.size(), 1);
+  for (std::size_t l = 0; l < loops; ++l)
+    for (std::size_t s = 0; s < model.loops[l].size(); ++s) {
+      const Side& side = model.loops[l][s];
+      const std::size_t rows = isTransfinite(type) ? std::min<std::size_t>(side.rows.size(), 1)
+                                                   : side.rows.size();
+      const std::size_t columns = std::size_t(side.columns());
+      for (std::size_t r = 0; r < rows; ++r) {
+        // Along the side; a closed side also joins its last point to the first.
+        for (std::size_t c = 0; c + 1 < columns + (side.closed ? 1 : 0); ++c)
+          visit(l, s, NetPoint{r, c}, NetPoint{r, (c + 1) % columns});
+        if (r + 1 < rows)  // across the ribbon
+          for (std::size_t c = 0; c < columns; ++c) visit(l, s, NetPoint{r, c}, NetPoint{r + 1, c});
+      }
+    }
+}
+
 }  // namespace
 
 std::vector<Handle> handles(const PatchModel& model, PatchType type) {
@@ -210,23 +237,10 @@ Change move(PatchModel& model, const Handle& handle, const af::Vec3& to) {
 
 std::vector<af::Vec3> controlNet(const PatchModel& model, PatchType type) {
   std::vector<af::Vec3> segments;
-  const std::size_t loops = type == PatchType::CurvedDomainGBS ? model.loops.size()
-                                                               : std::min<std::size_t>(model.loops.size(), 1);
-  for (std::size_t l = 0; l < loops; ++l)
-    for (const Side& side : model.loops[l]) {
-      const std::size_t rows = isTransfinite(type) ? std::min<std::size_t>(side.rows.size(), 1)
-                                                   : side.rows.size();
-      const std::size_t columns = std::size_t(side.columns());
-      for (std::size_t r = 0; r < rows; ++r) {
-        const auto& row = side.rows[r];
-        // Along the side; a closed side also joins its last point to the first.
-        for (std::size_t c = 0; c + 1 < columns + (side.closed ? 1 : 0); ++c)
-          segments.insert(segments.end(), {row[c], row[(c + 1) % columns]});
-        if (r + 1 < rows)  // across the ribbon
-          for (std::size_t c = 0; c < columns; ++c)
-            segments.insert(segments.end(), {row[c], side.rows[r + 1][c]});
-      }
-    }
+  forEachNetSegment(model, type, [&](std::size_t l, std::size_t s, const NetPoint& a, const NetPoint& b) {
+    const auto& rows = model.loops[l][s].rows;
+    segments.insert(segments.end(), {rows[a.row][a.column], rows[b.row][b.column]});
+  });
   return segments;
 }
 
@@ -263,29 +277,22 @@ int group(const PatchModel& model, PatchType type, const Handle& handle) {
 }
 
 std::vector<int> controlNetGroups(const PatchModel& model, PatchType type) {
-  // The same loops as controlNet(), which fixes the order of the segments.
   std::vector<int> groups;
   const bool byClass = grouping(type) == Grouping::Class;
   const int degree = model.net ? model.net->degree : 0;
-  const std::size_t loops = type == PatchType::CurvedDomainGBS ? model.loops.size()
-                                                               : std::min<std::size_t>(model.loops.size(), 1);
-  for (std::size_t l = 0; l < loops; ++l)
-    for (std::size_t s = 0; s < model.loops[l].size(); ++s) {
-      const Side& side = model.loops[l][s];
-      const int ribbon = ribbonIndex(model, int(l), int(s));
-      const auto pointClass = [&](std::size_t r, std::size_t c) { return bezierNetClass(degree, int(c), int(r)); };
-      const std::size_t rows = isTransfinite(type) ? std::min<std::size_t>(side.rows.size(), 1)
-                                                   : side.rows.size();
-      const std::size_t columns = std::size_t(side.columns());
-      for (std::size_t r = 0; r < rows; ++r) {
-        for (std::size_t c = 0; c + 1 < columns + (side.closed ? 1 : 0); ++c)
-          groups.push_back(byClass ? int(edgeClass(pointClass(r, c), pointClass(r, (c + 1) % columns))) : ribbon);
-        if (r + 1 < rows)
-          for (std::size_t c = 0; c < columns; ++c)
-            groups.push_back(byClass ? int(edgeClass(pointClass(r, c), pointClass(r + 1, c))) : ribbon);
-      }
-    }
+  const auto pointClass = [&](const NetPoint& p) { return bezierNetClass(degree, int(p.column), int(p.row)); };
+  forEachNetSegment(model, type, [&](std::size_t l, std::size_t s, const NetPoint& a, const NetPoint& b) {
+    groups.push_back(byClass ? int(edgeClass(pointClass(a), pointClass(b))) : ribbonIndex(model, int(l), int(s)));
+  });
   return groups;
+}
+
+std::vector<int> controlNetRows(const PatchModel& model, PatchType type) {
+  std::vector<int> rows;
+  forEachNetSegment(model, type, [&](std::size_t, std::size_t, const NetPoint&, const NetPoint& b) {
+    rows.push_back(int(b.row));  // the second end is never in the lower row
+  });
+  return rows;
 }
 
 }  // namespace patch

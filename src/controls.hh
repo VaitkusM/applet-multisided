@@ -19,11 +19,21 @@ public:
   ControlsObject(patch::PatchModel& model, const Look& look)
       : af::Object("control points"), model_(model), look_(look) {}
 
+  // Whether the inner rows of the ribbons (rows 1 and beyond, and a central
+  // point) are shown and can be dragged, or only the boundary control
+  // polygons.  Takes effect with the next refresh().
+  bool innerRows = true;
+
   // Re-read handles and control net from the model, as shown for `type`.
-  // Call after anything but moveHandle() changed the model or the type.
+  // Call after anything but moveHandle() changed the model, the type or
+  // `innerRows`.
   void refresh(patch::PatchType type) {
     type_ = type;
     handles_ = patch::handles(model_, type);
+    if (!innerRows)
+      std::erase_if(handles_, [](const patch::Handle& h) {
+        return h.kind == patch::Handle::Center || (h.kind == patch::Handle::Control && h.row > 0);
+      });
     readModel();
   }
 
@@ -72,7 +82,9 @@ private:
     }
     const std::vector<af::Vec3> net = patch::controlNet(model_, type_);
     const std::vector<int> groups = patch::controlNetGroups(model_, type_);
-    for (std::size_t i = 0; i < groups.size(); ++i) markers_.addSegment(groups[i], net[2 * i], net[2 * i + 1]);
+    const std::vector<int> rows = patch::controlNetRows(model_, type_);
+    for (std::size_t i = 0; i < groups.size(); ++i)
+      if (innerRows || rows[i] == 0) markers_.addSegment(groups[i], net[2 * i], net[2 * i + 1]);
     touch();
   }
 

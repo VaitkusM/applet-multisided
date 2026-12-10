@@ -93,9 +93,11 @@ std::vector<std::vector<af::Vec3>> boundaryCurves(const PatchModel& model, int s
 
 namespace {
 
+using Ribbons = std::vector<std::vector<SurfGBS::Ribbon>>;  // [loop][side]
+
 // The model and the settings as the arguments of SurfGBS::load_ribbons().
 struct Input {
-  std::vector<std::vector<SurfGBS::Ribbon>> ribbons;
+  Ribbons ribbons;
   std::vector<std::vector<std::size_t>> crossDegrees;
   std::vector<bool> closedLoops;
   SurfGBS::InputParams params;
@@ -117,7 +119,7 @@ struct Input {
     if (!(length > 0)) throw af::Error("the boundary of the patch has no length");
     // libcdgbs takes the edge length of the domain mesh in model units.
     params.target_length = length / double(count) / settings.resolution;
-    params.use_h_widths = settings.useHWidths;
+    params.use_h_widths = settings.hWidths != HWidths::Off;
     params.base_refined_mu = settings.baseRefinedMu;
     params.displacement = settings.displacement;
     // SurfGBS::merge_smooth_corners() assumes what it merges to be Bezier
@@ -133,7 +135,7 @@ struct Input {
   bool load(SurfGBS& surf) const { return surf.load_ribbons(ribbons, params, crossDegrees, nullptr, closedLoops); }
 };
 
-bool sameShape(const std::vector<std::vector<SurfGBS::Ribbon>>& a, const std::vector<std::vector<SurfGBS::Ribbon>>& b) {
+bool sameShape(const Ribbons& a, const Ribbons& b) {
   return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto& la, const auto& lb) {
     return std::equal(la.begin(), la.end(), lb.begin(), lb.end(), [](const auto& ra, const auto& rb) {
       return ra.numControlPoints() == rb.numControlPoints();
@@ -177,6 +179,8 @@ struct Frame {
   /// belongs to and the column there of its column 0 (identity unless smooth
   /// corners were merged).
   std::vector<std::pair<std::size_t, std::size_t>> outerSides;
+  /// Evaluation::hWidths.
+  std::vector<std::array<double, 2>> hWidths;
 };
 
 Frame makeFrame(const SurfGBS& surf, const PatchModel& model) {
@@ -201,13 +205,17 @@ Frame makeFrame(const SurfGBS& surf, const PatchModel& model) {
   for (std::size_t run = 0; run < runs.size(); ++run)
     for (std::size_t segment = 0; segment < runs[run]; ++segment, side = (side + 1) % n)
       frame.outerSides[side] = {run, segment * std::size_t(outer[side].degree)};
+
+  // (A closed loop is one side for the library as for the frame.)
+  for (const auto& loop : surf.h_widths)
+    for (const auto& widths : loop) frame.hWidths.push_back(surf.use_h_widths ? widths : std::array{1.0, 1.0});
   return frame;
 }
 
-class CdgbsFields final : public FieldSource {
+class CdgbsSource final : public Source {
 public:
-  CdgbsFields(std::shared_ptr<const SurfGBS> surf, std::shared_ptr<const Frame> frame)
-      : surf_(std::move(surf)), frame_(std::move(frame)) {}
+  CdgbsSource(std::shared_ptr<const SurfGBS> surf, std::shared_ptr<const Frame> frame, Ribbons ribbons)
+      : surf_(std::move(surf)), frame_(std::move(frame)), ribbons_(std::move(ribbons)) {}
 
   int loops() const override { return int(frame_->loops.size()); }
   int sides(int loop) const override { return int(frame_->loops[std::size_t(loop)].count); }
@@ -265,17 +273,47 @@ public:
     return values;
   }
 
+  std::vector<af::TriMesh> ribbonSurfaces(double length, int along, int across) const override {
+    std::vector<af::TriMesh> strips;
+    for (std::size_t l = 0; l < ribbons_.size(); ++l) {
+      // The triangles of the patch are counter-clockwise in the domain, so
+      // the patch is to the left of an outer loop that runs counter-clockwise
+      // there, and of a hole that runs clockwise.  (libcdgbs takes holes
+      // either way; those of the sample files run like the outer loop.)
+      double area = 0;  // of the loop in the domain, signed, twice
+      for (std::size_t side = 0; side < frame_->loops[l].count; ++side) {
+        const auto& polyline = frame_->domain.boundary[frame_->loops[l].first + side];
+        for (std::size_t i = 0; i + 1 < polyline.size(); ++i)
+          area += polyline[i][0] * polyline[i + 1][1] - polyline[i][1] * polyline[i + 1][0];
+      }
+      const bool patchOnLeft = (l == 0) == (area > 0);
+      for (const SurfGBS::Ribbon& ribbon : ribbons_[l]) {
+        // Clamped or closed, the ribbon is an ordinary B-spline surface over
+        // [0, 1] x [0, 1], u along the side.
+        af::TriMesh& strip = strips.emplace_back(ribbonStrip(along, across, patchOnLeft));
+        for (int j = 0; j < across; ++j)
+          for (int i = 0; i < along; ++i)
+            strip.points[std::size_t(j * along + i)] =
+                fromGeom(ribbon.eval(double(i) / (along - 1), length * j / (across - 1)));
+      }
+    }
+    return strips;
+  }
+
 private:
   std::shared_ptr<const SurfGBS> surf_;  // for its blend functions, which interior changes leave alone
   std::shared_ptr<const Frame> frame_;
+  // The ribbons of the model's sides.  (Those of surf_ are what the library
+  // made of them — merged, elevated — and change with every update.)
+  Ribbons ribbons_;
 };
 
 class CdgbsBackend final : public Backend {
 public:
   Evaluation evaluate(const PatchModel& model, const Settings& settings, Change change) override {
     Quiet quiet;
-    const Input input(model, settings);
-    if (change != Change::Interior || !surf_ || !updateRibbons(input)) rebuild(input, model);
+    Input input(model, settings);
+    if (change != Change::Interior || !surf_ || !updateRibbons(input)) rebuild(input, model, settings);
 
     // The patch is the blend-weighted mean of the control points
     // (SurfGBS::evaluate_mesh_gbs, without the copy of the mesh).
@@ -306,16 +344,18 @@ public:
     if (settings.templateDepth > 0) result.medialTemplate = medialTemplate(result, settings.templateDepth, notes);
     result.warning = notes.str() + quiet.messages();
     while (!result.warning.empty() && result.warning.back() == '\n') result.warning.pop_back();
-    result.source = std::make_shared<CdgbsFields>(surf_, frame_);
+    result.hWidths = frame_->hWidths;
+    result.source = std::make_shared<CdgbsSource>(surf_, frame_, std::move(input.ribbons));
     return result;
   }
 
 private:
   // The whole pipeline up to the blend functions.
-  void rebuild(const Input& input, const PatchModel& model) {
+  void rebuild(const Input& input, const PatchModel& model, const Settings& settings) {
     auto surf = std::make_shared<SurfGBS>();
     if (!input.load(*surf)) throw af::Error("a closed side of the patch is not a valid periodic ribbon");
     surf->compute_domain_boundary();
+    setHWidths(*surf, settings);
     checkDomainBoundary(*surf);
     // Triangle's refinement is discontinuous in its input: the last-bit
     // differences between the math libraries of two platforms are enough for
@@ -333,6 +373,27 @@ private:
     frame_ = std::make_shared<Frame>(makeFrame(*surf, model));
     surf_ = std::move(surf);
     template_.reset();
+  }
+
+  // The h-widths, which compute_local_parameters() reads (and nothing else
+  // does: they stay as they are over interior changes).  The library has just
+  // computed the automatic ones with its default thresholds, at the end of
+  // compute_domain_boundary(); ours are computed at the same point, from the
+  // same boundary — as developed, before it is rounded for the mesh — so that
+  // the default settings give the library's own widths to the last bit.
+  static void setHWidths(SurfGBS& surf, const Settings& settings) {
+    if (settings.hWidths == HWidths::Off) return;  // the library ignores them (InputParams::use_h_widths)
+    surf.compute_auto_h_widths(std::clamp(settings.hWidthAngle, 1.0, 180.0),
+                               std::clamp(settings.hWidthRatio, 0.1, 100.0));
+    if (settings.hWidths != HWidths::Manual) return;
+    auto value = settings.hWidthValues.begin();
+    for (auto& loop : surf.h_widths)
+      for (auto& widths : loop) {
+        if (value == settings.hWidthValues.end()) return;
+        // The library divides by the width: it must stay well away from 0.
+        for (std::size_t k = 0; k < 2; ++k) widths[k] = std::clamp((*value)[k], 0.01, 1.0);
+        ++value;
+      }
   }
 
   // Interior change: new control points into the existing ribbons.  Returns

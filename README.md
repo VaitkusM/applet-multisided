@@ -32,11 +32,24 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   while dragging. Transfinite ribbons have a length slider per side, and the
   midpoint patch a draggable central point.
 - **Inspects the construction.** The *Domain* window shows the parametric
-  domain with its mesh. *Field* draws a side's local parameters `s` and `h`,
-  the blend function of a side or of the selected control point, or the
-  deficiency of the blend sum — as colours and iso-lines on the surface and
-  on the domain, or as a height over the domain (*Level surface*). For
-  curved-domain patches the medial-axis template can be overlaid on both.
+  domain with its mesh. Under *Inspect*, tick what to see as iso-lines, on the
+  surface and in the domain at once: the distance parameter `h` and the side
+  parameter `s` of the selected side, of its two neighbours, or of all sides;
+  the blend functions of sides and of the selected control point; the
+  deficiency of the blend sum — whatever the patch type has. The levels are
+  evenly spaced or listed explicitly (`0.1 0.25 0.5`). h-lines are blue,
+  s-lines red, blends dark magenta, the deficiency dark turquoise; lines of
+  sides other than the selected one are drawn lighter. *Height* lifts the
+  domain by one of the shown fields (a level surface).
+- **Shows what you ask for** (*Show*): control points and nets, the inner
+  rows of the ribbons' nets, the ribbons themselves as translucent surfaces
+  in their side's colour, the boundary curves, and — for curved-domain
+  patches — the medial-axis template on the surface (3D) and in the domain
+  (2D).
+- **h-widths** of curved-domain patches (how far a side's `h` reaches along
+  its neighbours) can be switched off, computed automatically from a turning
+  angle and a length ratio, or set by hand per side, towards the previous and
+  the next side.
 - **Analyses the surface** with the framework's display modes: mean and
   Gauss curvature, isophotes, slicing, environment map, wireframe.
 - **Colours the control structure the customary way.** Control points are
@@ -60,7 +73,7 @@ It can be embedded in a web page and scripted from JavaScript, Python and
 Julia like every applet of the framework
 ([embedding](https://github.com/VaitkusM/applet-framework/blob/main/docs/embedding.md),
 [scripting](https://github.com/VaitkusM/applet-framework/blob/main/docs/scripting.md)).
-Its own commands are `patch.sample`, `patch.info`, `patch.set`,
+Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
 `patch.inspect` and `patch.field`; `af.call('help')` describes them.
 
 ## Limits of this version
