@@ -86,19 +86,24 @@ constexpr const char* kSamples[] = {
 // every mouse move: do that at a mesh density that keeps the drag fluid.
 constexpr int kDragResolution = 12;
 
+// Points per boundary curve as drawn.
+constexpr int kCurveSamples = 96;
+
 const af::Vec3 kDomainBackground{0.13, 0.14, 0.17};
-const af::Vec3 kOutlineColor{0.85, 0.85, 0.85};
 const af::Vec3 kSideColor{1.0, 0.45, 0.7};      // the side being inspected
-const af::Vec3 kTemplateColor{1.0, 0.85, 0.2};  // medial template
 
 constexpr const char* kHelp =
     "Views: drag rotates, right-drag pans, the wheel zooms - in the main view "
     "and in the Domain window alike.\n\n"
     "Editing: Shift-click a control point, then Shift-drag one of the arrows "
     "to move it along an axis, or Ctrl-drag (Cmd-drag on macOS) to move it in "
-    "the screen plane. Points of boundary curves are magenta, inner ribbon and "
-    "net points are yellow. Shift-click empty space to deselect. On touch "
-    "screens turn on \"Tap selects\".\n\n"
+    "the screen plane. Shift-click empty space to deselect. On touch screens "
+    "turn on \"Tap selects\".\n\n"
+    "Colours: every side has its own colour for its control points, control "
+    "net and boundary curve. In a Generalized Bezier net and in the medial "
+    "template, where the sides share points, the colour tells the role: "
+    "corner blocks red, the outer two rows green, the interior yellow, the "
+    "middle row blue. Sizes and colours can be changed under Appearance.\n\n"
     "Files: curve loops (.lop), Generalized Bezier nets (.gbp), ribbon files "
     "(.mgbs .gbs .cgb .mlp); meshes (.obj .ply .stl .off) and Bezier surfaces "
     "(.bzr) are shown as in a plain viewer. Drop a file onto the page or use "
@@ -133,8 +138,10 @@ private:
 
   af::Style fieldStyle_;  // `style` with the inspected field in place of its shading
   std::shared_ptr<af::MeshObject> surface_;
+  Look look_;  // colours and sizes of the control structure
   std::shared_ptr<ControlsObject> controls_;
-  std::shared_ptr<af::LinesObject> surfaceTemplate_;
+  std::shared_ptr<GroupedLinesObject> curves_;  // the boundary curve of every side
+  std::shared_ptr<GroupedLinesObject> surfaceTemplate_;
 
   // The parametric domain, in its own scene and view.
   bool showDomain_ = true;
@@ -143,7 +150,8 @@ private:
   af::View domainView_;
   af::Style domainStyle_;
   std::shared_ptr<af::MeshObject> domainMesh_;
-  std::shared_ptr<af::LinesObject> outline_, sideMark_, domainTemplate_;
+  std::shared_ptr<GroupedLinesObject> outline_, domainTemplate_;
+  std::shared_ptr<af::LinesObject> sideMark_;
 
   // The inspector.
   Inspect inspect_ = Inspect::None;
@@ -233,19 +241,19 @@ private:
 
     scene.clear();
     surface_ = scene.add<af::MeshObject>("patch");
-    surfaceTemplate_ = scene.add<af::LinesObject>("medial template");
-    surfaceTemplate_->color = kTemplateColor;
-    controls_ = scene.add<ControlsObject>(model_);
+    curves_ = scene.add<GroupedLinesObject>("boundary curves", look_);
+    surfaceTemplate_ = scene.add<GroupedLinesObject>("medial template", look_);
+    surfaceTemplate_->grouping = patch::Grouping::Class;
+    controls_ = scene.add<ControlsObject>(model_, look_);
 
     domainScene_.clear();
     domainMesh_ = domainScene_.add<af::MeshObject>("domain");
-    outline_ = domainScene_.add<af::LinesObject>("outline");
-    outline_->color = kOutlineColor;
+    outline_ = domainScene_.add<GroupedLinesObject>("outline", look_);
     sideMark_ = domainScene_.add<af::LinesObject>("side");
     sideMark_->color = kSideColor;
-    sideMark_->width = 4.0f;
-    domainTemplate_ = domainScene_.add<af::LinesObject>("medial template");
-    domainTemplate_->color = kTemplateColor;
+    sideMark_->width = 6.0f;
+    domainTemplate_ = domainScene_.add<GroupedLinesObject>("medial template", look_);
+    domainTemplate_->grouping = patch::Grouping::Class;
 
     controls_->refresh(settings_.type);
     showEvaluation();
@@ -352,13 +360,38 @@ private:
     else surface_->setMesh(e.surface);
     side_ = std::clamp(side_, 0, std::max(e.sides() - 1, 0));
 
-    outline_->clear();
-    for (const auto& side : e.outline) outline_->addPolyline(lift(side));
-    surfaceTemplate_->clear();
-    domainTemplate_->clear();
-    if (e.medialTemplate) {
-      surfaceTemplate_->addSegments(e.medialTemplate->surfaceSegments);
-      domainTemplate_->addSegments(lift(e.medialTemplate->domainSegments));
+    // Sides in their ribbon colours, on the patch and around the domain.
+    // Where the sides share their control points (a GB net) the colours mean
+    // something else, and the sides stay neutral.
+    const bool bySide = patch::grouping(shown_.type) == patch::Grouping::Ribbon;
+    curves_->markers.clear();
+    try {
+      const auto curves = patch::boundaryCurves(model_, kCurveSamples);
+      // Only loop 0 belongs to the types that are not curved-domain patches.
+      const std::size_t count = isCurvedDomain() ? curves.size() : std::min(curves.size(), model_.loops[0].size());
+      for (std::size_t i = 0; i < count; ++i) curves_->markers.addPolyline(bySide ? int(i) : -1, curves[i]);
+    } catch (const af::Error&) {
+      // No curves for a model that cannot be evaluated either.
+    }
+    outline_->markers.clear();
+    for (std::size_t i = 0; i < e.outline.size(); ++i)
+      outline_->markers.addPolyline(bySide ? int(i) : -1, lift(e.outline[i]));
+
+    // The medial template in its class colours.
+    surfaceTemplate_->markers.clear();
+    domainTemplate_->markers.clear();
+    if (const auto& t = e.medialTemplate) {
+      const std::vector<af::Vec3> flat = lift(t->domainSegments);
+      for (std::size_t i = 0; i < t->segmentClasses.size(); ++i) {
+        const int group = int(t->segmentClasses[i]);
+        surfaceTemplate_->markers.addSegment(group, t->surfaceSegments[2 * i], t->surfaceSegments[2 * i + 1]);
+        domainTemplate_->markers.addSegment(group, flat[2 * i], flat[2 * i + 1]);
+      }
+      const std::vector<af::Vec3> flatVertices = lift(t->domainVertices);
+      for (std::size_t i = 0; i < t->vertexClasses.size(); ++i) {
+        surfaceTemplate_->markers.addPoint(int(t->vertexClasses[i]), t->surfaceVertices[i]);
+        domainTemplate_->markers.addPoint(int(t->vertexClasses[i]), flatVertices[i]);
+      }
     }
     showField();
   }
@@ -440,6 +473,8 @@ private:
     // The field through a colour map with iso-lines; without a field, the
     // domain shows its tessellation.
     domainStyle_ = af::Style{};
+    domainStyle_.solidMarkers = style.solidMarkers;
+    domainStyle_.curveScale = style.curveScale;
     domainStyle_.color = {0.55, 0.6, 0.7};
     domainStyle_.wireframe = values.empty();
     if (!values.empty()) fieldStyle(domainStyle_);
@@ -492,6 +527,7 @@ private:
       }
       displaySection();
       if (hasPatch_) editingSection();
+      appearanceSection();
       endSidebar();
     }
     if (hasPatch_ && showDomain_) domainWindow();
@@ -513,6 +549,18 @@ private:
     }
     fieldStyle_ = style;
     fieldStyle(fieldStyle_);
+
+    // The look can change at any time (Appearance): apply it to the objects.
+    curves_->visible = look_.boundaryCurves;
+    curves_->width = look_.curveWidth;
+    outline_->width = 2.5f;
+    for (const auto& t : {surfaceTemplate_, domainTemplate_}) {
+      t->width = look_.templateWidth;
+      t->pointSize = 0.75f * style.pointSize;
+    }
+    // The domain view draws its lines the same way as the main view.
+    domainStyle_.solidMarkers = style.solidMarkers;
+    domainStyle_.curveScale = style.curveScale;
   }
 
   // --- Interface ---------------------------------------------------------------------------------
@@ -669,6 +717,43 @@ private:
     ImGui::SeparatorText("Display");
     if (inspecting() && fieldOnSurface_) ImGui::TextDisabled("(the surface shows the inspected field)");
     af::panels::display(style);
+  }
+
+  // Sizes and colours of everything that is not the surface's shading.
+  void appearanceSection() {
+    if (!ImGui::CollapsingHeader("Appearance")) return;
+    ImGui::PushID("appearance");
+    af::panels::markers(style);
+    af::panels::color("Surface", style.color);
+    ImGui::SameLine();
+    af::panels::color("Background", config.background);
+    if (hasPatch_) {
+      ImGui::Checkbox("Boundary curves", &look_.boundaryCurves);
+      ImGui::SliderFloat("Boundary width", &look_.curveWidth, af::limits::kMinLineWidth, af::limits::kMaxLineWidth,
+                         "%.1f px", ImGuiSliderFlags_AlwaysClamp);
+      ImGui::SliderFloat("Template width", &look_.templateWidth, af::limits::kMinLineWidth,
+                         af::limits::kMaxLineWidth, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
+
+      // One swatch per side of the model, in the order of the sides.
+      ImGui::TextUnformatted("Side colours");
+      int sides = 0;
+      for (const auto& loop : model_.loops) sides += int(loop.size());
+      sides = std::min(sides, int(look_.ribbonColors.size()));
+      for (int i = 0; i < sides; ++i) {
+        if (i % 8 != 0) ImGui::SameLine();
+        const std::string label = "##side" + std::to_string(i);
+        af::panels::color(label.c_str(), look_.ribbonColors[std::size_t(i)]);
+        ImGui::SetItemTooltip("Side %d", i);
+      }
+      ImGui::TextUnformatted("Net colours (GB net, medial template)");
+      static constexpr const char* kClassLabels[] = {"Corner", "Outer", "Interior", "Middle"};
+      for (std::size_t i = 0; i < look_.classColors.size(); ++i) {
+        if (i % 2 != 0) ImGui::SameLine(0.5f * ImGui::GetContentRegionAvail().x);
+        af::panels::color(kClassLabels[i], look_.classColors[i]);
+      }
+      if (ImGui::Button("Reset colours")) look_.reset();
+    }
+    ImGui::PopID();
   }
 
   void editingSection() {

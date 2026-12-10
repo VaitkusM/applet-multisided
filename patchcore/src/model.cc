@@ -230,4 +230,62 @@ std::vector<af::Vec3> controlNet(const PatchModel& model, PatchType type) {
   return segments;
 }
 
+// --- Display groups ----------------------------------------------------------
+
+namespace {
+
+// The class of point (column, layer) of a side of a Generalized Bezier net
+// of degree d.  Its distances from the sides, in rows: `layer` from its own
+// side, `column` from the previous side and d - column from the next.
+NetClass bezierNetClass(int degree, int column, int layer) {
+  const int near = (layer <= 1) + (column <= 1) + (degree - column <= 1);
+  return near >= 2 ? NetClass::Corner : near == 1 ? NetClass::Outer : NetClass::Interior;
+}
+
+// The central control point is the middle of a net of even degree; in a net
+// of odd degree the innermost layer already lies before the middle.
+NetClass bezierCenterClass(int degree) { return degree % 2 == 0 ? NetClass::Middle : NetClass::Interior; }
+
+}  // namespace
+
+int ribbonIndex(const PatchModel& model, int loop, int side) {
+  int index = side;
+  for (int l = 0; l < loop && l < int(model.loops.size()); ++l) index += int(model.loops[std::size_t(l)].size());
+  return index;
+}
+
+int group(const PatchModel& model, PatchType type, const Handle& handle) {
+  if (handle.kind == Handle::Midpoint) return -1;
+  if (grouping(type) == Grouping::Ribbon) return ribbonIndex(model, handle.loop, handle.side);
+  const int degree = model.net ? model.net->degree : 0;
+  if (handle.kind == Handle::Center) return int(bezierCenterClass(degree));
+  return int(bezierNetClass(degree, handle.column, handle.row));
+}
+
+std::vector<int> controlNetGroups(const PatchModel& model, PatchType type) {
+  // The same loops as controlNet(), which fixes the order of the segments.
+  std::vector<int> groups;
+  const bool byClass = grouping(type) == Grouping::Class;
+  const int degree = model.net ? model.net->degree : 0;
+  const std::size_t loops = type == PatchType::CurvedDomainGBS ? model.loops.size()
+                                                               : std::min<std::size_t>(model.loops.size(), 1);
+  for (std::size_t l = 0; l < loops; ++l)
+    for (std::size_t s = 0; s < model.loops[l].size(); ++s) {
+      const Side& side = model.loops[l][s];
+      const int ribbon = ribbonIndex(model, int(l), int(s));
+      const auto pointClass = [&](std::size_t r, std::size_t c) { return bezierNetClass(degree, int(c), int(r)); };
+      const std::size_t rows = isTransfinite(type) ? std::min<std::size_t>(side.rows.size(), 1)
+                                                   : side.rows.size();
+      const std::size_t columns = std::size_t(side.columns());
+      for (std::size_t r = 0; r < rows; ++r) {
+        for (std::size_t c = 0; c + 1 < columns + (side.closed ? 1 : 0); ++c)
+          groups.push_back(byClass ? int(edgeClass(pointClass(r, c), pointClass(r, (c + 1) % columns))) : ribbon);
+        if (r + 1 < rows)
+          for (std::size_t c = 0; c < columns; ++c)
+            groups.push_back(byClass ? int(edgeClass(pointClass(r, c), pointClass(r + 1, c))) : ribbon);
+      }
+    }
+  return groups;
+}
+
 }  // namespace patch

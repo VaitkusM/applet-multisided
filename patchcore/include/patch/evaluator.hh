@@ -116,11 +116,16 @@ struct Evaluation {
   /// Midpoint patch: the point of the patch at the centre of its domain,
   /// automatic or user-set (assign it to PatchModel::midpoint to edit it).
   std::optional<af::Vec3> midpoint;
-  /// Edges of the medial-axis template, as line segments (two points each) in
-  /// the domain and on the patch; see Settings::templateDepth.
+  /// The medial-axis template (see Settings::templateDepth) in the domain
+  /// and lifted to the patch: its edges as line segments (two points each)
+  /// and its vertices, each with the class it is customarily coloured by.
   struct Template {
     std::vector<af::Vec2> domainSegments;
     std::vector<af::Vec3> surfaceSegments;
+    std::vector<NetClass> segmentClasses;  ///< one per segment: edgeClass() of the edge's ends
+    std::vector<af::Vec2> domainVertices;
+    std::vector<af::Vec3> surfaceVertices;
+    std::vector<NetClass> vertexClasses;   ///< one per vertex
   };
   std::optional<Template> medialTemplate;
   std::string warning;  ///< non-fatal notes of the libraries, for the user; usually empty

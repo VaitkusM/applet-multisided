@@ -170,4 +170,51 @@ Change move(PatchModel& model, const Handle& handle, const af::Vec3& to);
 /// transfinite types, the control nets of the ribbons otherwise.
 std::vector<af::Vec3> controlNet(const PatchModel& model, PatchType type);
 
+// --- Display groups ----------------------------------------------------------
+// What a viewer needs to colour the control structure the customary way.
+
+/// The role of a control point in a net whose points are shared between the
+/// sides (a Generalized Bezier net, a medial template), by its distances
+/// from the sides counted in rows:
+///  - Outer:    in the first two rows of exactly one side;
+///  - Corner:   in the first two rows of two (or more) sides — the 2 x 2
+///              blocks at the corners;
+///  - Middle:   on the middle row of a net of even depth (the row that
+///              belongs to no side more than to the opposite one);
+///  - Interior: everything else.
+/// The enumerators are ordered by display precedence: an edge between points
+/// of different classes is drawn as the higher one (see edgeClass()).
+enum class NetClass { Corner, Outer, Interior, Middle };
+
+/// The class an edge between two control points is drawn as.
+constexpr NetClass edgeClass(NetClass a, NetClass b) { return a > b ? a : b; }
+
+/// How the control structure of a patch type is grouped for display.
+enum class Grouping {
+  Ribbon,  ///< by side: every side has its own, independent ribbon
+  Class,   ///< by NetClass: the sides share control points (GeneralizedBezier)
+};
+constexpr Grouping grouping(PatchType type) {
+  return type == PatchType::GeneralizedBezier ? Grouping::Class : Grouping::Ribbon;
+}
+
+/// The running number of a side over all loops: the sides of loop 0 are
+/// 0, 1, ..., those of loop 1 follow, and so on.
+int ribbonIndex(const PatchModel& model, int loop, int side);
+
+/// The display group of a handle of `model` shown as `type`: its ribbonIndex()
+/// under Grouping::Ribbon (of the side it is named after, see handles()), its
+/// NetClass as an int under Grouping::Class.  The midpoint of a Midpoint patch
+/// belongs to no side: -1.
+int group(const PatchModel& model, PatchType type, const Handle& handle);
+
+/// The display group of every segment of controlNet(model, type), in the
+/// same order: the ribbonIndex() of its side, or the edgeClass() of its ends.
+std::vector<int> controlNetGroups(const PatchModel& model, PatchType type);
+
+/// The boundary curve of every side (all loops, in ribbonIndex() order) as a
+/// polyline of `samples` points, uniform in the curve's parameter; a closed
+/// side's polyline ends where it starts.  Throws af::Error for a malformed model.
+std::vector<std::vector<af::Vec3>> boundaryCurves(const PatchModel& model, int samples);
+
 }  // namespace patch

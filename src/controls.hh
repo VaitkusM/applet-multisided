@@ -1,14 +1,13 @@
 // ControlsObject — the control points of a patch model as a scene object.
 //
-// It shows the control structure of the model (control polygons or nets) and
-// offers every patch::Handle as a draggable handle of the framework's
-// HandleEditor.  Moving a handle edits the model; the applet asks with
-// takeChange() what has to be re-evaluated.
+// It shows the control structure of the model (control polygons or nets) in
+// the colours of its display groups (see look.hh) and offers every
+// patch::Handle as a draggable handle of the framework's HandleEditor.
+// Moving a handle edits the model; the applet asks with takeChange() what has
+// to be re-evaluated.
 #pragma once
 
-#include <af/scene.hh>
-
-#include <patch/model.hh>
+#include "look.hh"
 
 #include <algorithm>
 #include <optional>
@@ -16,8 +15,9 @@
 
 class ControlsObject : public af::Object {
 public:
-  // `model` must outlive the object.
-  explicit ControlsObject(patch::PatchModel& model) : af::Object("control points"), model_(model) {}
+  // `model` and `look` must outlive the object.
+  ControlsObject(patch::PatchModel& model, const Look& look)
+      : af::Object("control points"), model_(model), look_(look) {}
 
   // Re-read handles and control net from the model, as shown for `type`.
   // Call after anything but moveHandle() changed the model or the type.
@@ -53,42 +53,34 @@ public:
   }
 
   void draw(const af::DrawContext& context) override {
-    if (!context.style.handles) return;
-    if (dirty_) {
-      net_.setSegments(patch::controlNet(model_, type_));
-      // Points of the boundary curves and inner points, in two colours.
-      std::vector<af::Vec3> boundary, inner;
-      for (std::size_t i = 0; i < handles_.size(); ++i) {
-        const patch::Handle& h = handles_[i];
-        (h.kind == patch::Handle::Control && h.row == 0 ? boundary : inner).push_back(positions_[i]);
-      }
-      boundaryPoints_.set(boundary);
-      innerPoints_.set(inner);
-      dirty_ = false;
-    }
-    using namespace af::look;
-    context.renderer.drawLines(net_, kNetColor, 2.0f, kLineDepthBias);
-    context.renderer.drawPoints(boundaryPoints_, kControlPointColor, kControlPointSize, kPointDepthBias);
-    context.renderer.drawPoints(innerPoints_, kInnerPointColor, kControlPointSize, kPointDepthBias);
+    const af::Style& style = context.style;
+    if (!style.handles) return;
+    const patch::Grouping grouping = patch::grouping(type_);
+    markers_.draw(context, style.netWidth, style.pointSize,
+                  [&](int group) { return look_.color(grouping, group, style.pointColor); });
   }
 
 private:
-  static inline const af::Vec3 kInnerPointColor{1.0, 0.75, 0.1};
-
+  // Sort the control points and the edges of the control net into their
+  // display groups.
   void readModel() {
     positions_.resize(handles_.size());
-    for (std::size_t i = 0; i < handles_.size(); ++i) positions_[i] = patch::position(model_, handles_[i]);
-    dirty_ = true;
+    markers_.clear();
+    for (std::size_t i = 0; i < handles_.size(); ++i) {
+      positions_[i] = patch::position(model_, handles_[i]);
+      markers_.addPoint(patch::group(model_, type_, handles_[i]), positions_[i]);
+    }
+    const std::vector<af::Vec3> net = patch::controlNet(model_, type_);
+    const std::vector<int> groups = patch::controlNetGroups(model_, type_);
+    for (std::size_t i = 0; i < groups.size(); ++i) markers_.addSegment(groups[i], net[2 * i], net[2 * i + 1]);
     touch();
   }
 
   patch::PatchModel& model_;
+  const Look& look_;
   patch::PatchType type_{};
   std::vector<patch::Handle> handles_;
   std::vector<af::Vec3> positions_;  // of handles_, same order
   std::optional<patch::Change> change_;
-
-  af::LineBuffers net_;
-  af::PointBuffers boundaryPoints_, innerPoints_;
-  bool dirty_ = true;
+  MarkerGroups markers_;
 };

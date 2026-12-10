@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <limits>
 #include <sstream>
 
 namespace patch {
@@ -68,6 +69,29 @@ double sideLength(const SurfGBS::Ribbon& ribbon) {
   for (std::size_t c = 0; c < ribbon.numControlPoints()[0]; ++c) points.push_back(ribbon.controlPoint(c, 0));
   return Geometry::BSCurve(ribbon.basisU().degree(), ribbon.basisU().knots(), points).arcLength(0.0, 1.0);
 }
+
+}  // namespace
+
+std::vector<std::vector<af::Vec3>> boundaryCurves(const PatchModel& model, int samples) {
+  if (const std::string problem = defect(model); !problem.empty()) throw af::Error(problem);
+  samples = std::max(samples, 2);
+  std::vector<std::vector<af::Vec3>> curves;
+  for (const auto& loop : model.loops)
+    for (const Side& side : loop) {
+      // Clamped or closed, the boundary is row 0 of the ribbon: an ordinary
+      // B-spline curve over [0, 1].
+      const SurfGBS::Ribbon ribbon = toRibbon(side);
+      Geometry::PointVector points;
+      for (std::size_t c = 0; c < ribbon.numControlPoints()[0]; ++c) points.push_back(ribbon.controlPoint(c, 0));
+      const Geometry::BSCurve curve(ribbon.basisU().degree(), ribbon.basisU().knots(), points);
+      auto& polyline = curves.emplace_back();
+      polyline.reserve(std::size_t(samples));
+      for (int i = 0; i < samples; ++i) polyline.push_back(fromGeom(curve.eval(double(i) / (samples - 1))));
+    }
+  return curves;
+}
+
+namespace {
 
 // The model and the settings as the arguments of SurfGBS::load_ribbons().
 struct Input {
@@ -348,16 +372,39 @@ private:
       notes << "No medial template: " << templateError_ << "\n";
       return std::nullopt;
     }
+    const libcdgbs::MedialTemplate& tpl = **template_;
     Evaluation::Template result;
     const libcdgbs::DomainLocator locator(domain.points, domain.tris);
+
+    // The class of every vertex from its distances to the sides, counted in
+    // template rows (-1: beyond the medial axis as seen from that side).
+    const auto distances = libcdgbs::templateSideDistances(tpl);
+    for (std::size_t v = 0; v < tpl.vertices.size(); ++v) {
+      int nearest = std::numeric_limits<int>::max(), near = 0;
+      for (const auto& ofSide : distances) {
+        if (ofSide[v] < 0) continue;
+        nearest = std::min(nearest, ofSide[v]);
+        near += ofSide[v] <= 1;
+      }
+      const bool middle = tpl.depth % 2 == 0 && nearest == tpl.depth / 2;
+      result.vertexClasses.push_back(middle      ? NetClass::Middle
+                                     : near >= 2 ? NetClass::Corner
+                                     : near == 1 ? NetClass::Outer
+                                                 : NetClass::Interior);
+      result.domainVertices.push_back(fromGeom(tpl.vertices[v].uv));
+      result.surfaceVertices.push_back(fromGeom(locator.lift(world, tpl.vertices[v].uv)));
+    }
+
     std::vector<af::Vec3> lifted;
-    for (const auto& edge : (*template_)->edges) {
+    for (const auto& edge : tpl.edges) {
+      const NetClass edgeIs = edgeClass(result.vertexClasses[edge.a], result.vertexClasses[edge.b]);
       lifted.clear();
       for (const Geometry::Point2D& p : edge.polyline) lifted.push_back(fromGeom(locator.lift(world, p)));
       for (std::size_t i = 0; i + 1 < lifted.size(); ++i) {
         result.domainSegments.insert(result.domainSegments.end(),
                                      {fromGeom(edge.polyline[i]), fromGeom(edge.polyline[i + 1])});
         result.surfaceSegments.insert(result.surfaceSegments.end(), {lifted[i], lifted[i + 1]});
+        result.segmentClasses.push_back(edgeIs);
       }
     }
     return result;

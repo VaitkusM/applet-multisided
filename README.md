@@ -39,6 +39,16 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   curved-domain patches the medial-axis template can be overlaid on both.
 - **Analyses the surface** with the framework's display modes: mean and
   Gauss curvature, isophotes, slicing, environment map, wireframe.
+- **Colours the control structure the customary way.** Control points are
+  small spheres, control nets and boundary curves thin cylinders (or flat dots
+  and lines). Where every side has its own ribbon — side-based, generalized
+  Coons, midpoint, curved-domain GBS — side *i* has colour *i* of a 16-colour
+  palette for its points, net and boundary curve. In a Generalized Bezier net
+  and in the medial template, whose points are shared between the sides, the
+  colour shows the role of a point: corner blocks red, the outer two rows
+  green, the interior yellow, the middle row blue; an edge takes the colour
+  of its higher-ranking end (red < green < yellow < blue). Sizes and all of
+  these colours can be changed under *Appearance*.
 
 **Mouse:** drag rotates, right-drag pans, the wheel zooms — in the main view
 and in the Domain window. **Editing:** Shift-click a control point, then

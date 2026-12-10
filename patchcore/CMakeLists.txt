@@ -40,6 +40,7 @@ patchcore_program(patchcli cli/patchcli.cc)
 patchcore_program(patchcore_tests
   tests/main.cc
   tests/test_formats.cc
+  tests/test_groups.cc
   tests/test_model.cc
   tests/test_evaluation.cc
   tests/test_reference.cc)
