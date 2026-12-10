@@ -25,14 +25,13 @@ foreach(module libgeom transfinite libcdgbs OpenMesh triangle)
   endif()
 endforeach()
 
-# `af_flags` also carries `cxx_std_20`, which would raise these libraries to
-# C++20, so its options are forwarded without the language level.
+# The framework's exception and SIMD settings (which must match everywhere),
+# without its language level; no warnings; and no fused multiply-adds, so that
+# the desktop and the WebAssembly build compute the same numbers.
 add_library(ams_thirdparty_flags INTERFACE)
+target_link_libraries(ams_thirdparty_flags INTERFACE af_abi_flags)
 target_compile_options(ams_thirdparty_flags INTERFACE
-  $<TARGET_PROPERTY:af_flags,INTERFACE_COMPILE_OPTIONS>
   $<IF:$<BOOL:${MSVC}>,/w,-w;-ffp-contract=off>)
-target_link_options(ams_thirdparty_flags INTERFACE
-  $<TARGET_PROPERTY:af_flags,INTERFACE_LINK_OPTIONS>)
 target_compile_definitions(ams_thirdparty_flags INTERFACE
   $<$<BOOL:${WIN32}>:NOMINMAX;_USE_MATH_DEFINES>)
 

@@ -16,13 +16,19 @@ project(applet-multisided VERSION 0.1.0 LANGUAGES C CXX)
 
 option(AMS_BUILD_TESTS "Build patchcore's unit tests and command-line tool" ON)
 
-if(NOT EXISTS "${PROJECT_SOURCE_DIR}/extern/applet-framework/CMakeLists.txt")
+# The framework is a git submodule; point AF_FRAMEWORK_DIR elsewhere to build
+# against a local checkout while developing both together.
+set(AF_FRAMEWORK_DIR "${PROJECT_SOURCE_DIR}/extern/applet-framework" CACHE PATH
+    "applet-framework source directory")
+if(NOT EXISTS "${AF_FRAMEWORK_DIR}/CMakeLists.txt")
   message(FATAL_ERROR "extern/ is empty: run `git submodule update --init` (not --recursive).")
 endif()
+set(AF_BUILD_TESTS OFF CACHE BOOL "" FORCE)      # the framework tests itself in its own CI
+set(AF_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 
 # The framework defines Eigen3::Eigen (the one Eigen of this build), doctest,
 # af_flags, af_geom, af and af_add_applet().
-add_subdirectory(extern/applet-framework)
+add_subdirectory("${AF_FRAMEWORK_DIR}" applet-framework)
 include(cmake/ThirdParty.cmake)
 
 if(AMS_BUILD_TESTS)

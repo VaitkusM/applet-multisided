@@ -8,8 +8,58 @@ and Generalized B-spline patches over curved domains, with holes, from
 [applet-framework](https://github.com/VaitkusM/applet-framework): the same
 C++ runs in the browser (WebAssembly) and on the desktop.
 
+**Open it:** <https://vaitkusm.github.io/applet-multisided/>
+
 > Not for commercial use: the domain mesher, Triangle, does not allow it.
 > See [LICENSES/](LICENSES/README.md).
+
+## What it does
+
+- **Reads** curve loops (`.lop`), Generalized Bezier control nets (`.gbp`) and
+  ribbon files (`.mgbs`, `.gbs`, `.cgb`, `.mlp`), as the two libraries define
+  them; also meshes (`.obj`, `.ply`, `.stl`, `.off`) and Bezier surfaces
+  (`.bzr`), which are simply displayed. Open a file, drop it onto the page, or
+  pick one of the bundled samples.
+- **Shows the same data as different patches.** *Type* switches between
+  side-based, generalized Coons, midpoint, Generalized Bezier and curved-domain
+  GBS patches, as far as the data allows; a curve loop gets ribbons generated
+  for the curved-domain patch. For the first four, *Domain* (regular, circular,
+  angular polygon) and *Parameters* (bilinear, Wachspress, mean value,
+  interconnected, parallel, constrained barycentric) offer every combination
+  that is valid for the type.
+- **Edits ribbons.** Control points of boundary curves (magenta) and of inner
+  ribbon rows or the control net (yellow) are dragged in 3D; the patch follows
+  while dragging. Transfinite ribbons have a length slider per side, and the
+  midpoint patch a draggable central point.
+- **Inspects the construction.** The *Domain* window shows the parametric
+  domain with its mesh. *Field* draws a side's local parameters `s` and `h`,
+  the blend function of a side or of the selected control point, or the
+  deficiency of the blend sum — as colours and iso-lines on the surface and
+  on the domain, or as a height over the domain (*Level surface*). For
+  curved-domain patches the medial-axis template can be overlaid on both.
+- **Analyses the surface** with the framework's display modes: mean and
+  Gauss curvature, isophotes, slicing, environment map, wireframe.
+
+**Mouse:** drag rotates, right-drag pans, the wheel zooms — in the main view
+and in the Domain window. **Editing:** Shift-click a control point, then
+Shift-drag an arrow, or Ctrl-drag (Cmd-drag on macOS) to move it in the screen
+plane; on touch screens turn on *Tap selects*.
+
+It can be embedded in a web page and scripted from JavaScript, Python and
+Julia like every applet of the framework
+([embedding](https://github.com/VaitkusM/applet-framework/blob/main/docs/embedding.md),
+[scripting](https://github.com/VaitkusM/applet-framework/blob/main/docs/scripting.md)).
+Its own commands are `patch.sample`, `patch.info`, `patch.set`,
+`patch.inspect` and `patch.field`; `af.call('help')` describes them.
+
+## Limits of this version
+
+- One patch at a time; patches cannot be saved.
+- The transfinite types compute their ribbons from the boundary curves; inner
+  rows of ribbon files are used by the curved-domain patch only.
+- Patches with holes are shown and edited as curved-domain patches only.
+- While a boundary point is dragged, the patch is shown at a coarse
+  resolution; it is refined when the mouse is released.
 
 ## Build
 
@@ -35,7 +85,7 @@ python3 -m http.server -d build/web/dist/applet-multisided 8000
 | `patchcore/` | The patch model, file formats, editing and evaluation: a library without graphics. Start with `include/patch/model.hh` and `evaluator.hh`. |
 | `patchcore/cli/` | `patchcli`: evaluate a file from the command line, time it, write OBJ. |
 | `patchcore/tests/` | Unit tests (doctest), also run in WebAssembly under node. |
-| `src/` | The applet. |
+| `src/` | The applet: `main.cc` (interface and glue) and `controls.hh` (control points as a draggable scene object). |
 | `data/` | Sample patches bundled with the applet. |
 | `cmake/ThirdParty.cmake` | How the libraries in `extern/` are built. |
 | `extern/` | Git submodules: applet-framework, transfinite, libgeom, libcdgbs, OpenMesh, triangle. |
