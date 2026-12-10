@@ -588,6 +588,7 @@ private:
 
   void inspectSection() {
     ImGui::SeparatorText("Inspect");
+    ImGui::PushID("inspect");  // "Field" and "Iso-lines" also label widgets of the display panel
     bool changed = false;
     if (ImGui::BeginCombo("Field", kInspectNames[std::size_t(inspect_)].label)) {
       for (std::size_t i = 0; i < kInspectNames.size(); ++i) {
@@ -612,6 +613,7 @@ private:
       else ImGui::TextDisabled("range %.4g ... %.4g", fieldRange_.min, fieldRange_.max);
     }
     ImGui::Checkbox("Domain window", &showDomain_);
+    ImGui::PopID();
     if (changed) {
       showField();
       fitDomain_ = true;
