@@ -182,7 +182,8 @@ private:
   bool showCurves_ = true;           // boundary curves
   bool showSurfaceTemplate_ = false, showDomainTemplate_ = false;
   int templateDepth_ = 4;
-  bool showDomainMesh_ = true;       // the triangles of the domain
+  bool showDomainMesh_ = true;       // the triangles of the domain, as wireframe
+  bool showDomainIso_ = true;        // the iso-lines in the domain (those on the surface stay)
 
   // The inspector: which fields are drawn as iso-lines.
   Inspector inspector_;
@@ -623,6 +624,7 @@ private:
       t->pointSize = 0.75f * style.pointSize;
     }
     surfaceIso_->width = domainIso_->width = look_.isoWidth;
+    domainIso_->visible = showDomainIso_;
     ribbons_->visible = showRibbonSurfaces_;
 
     // The domain: plain, with its triangles if wanted, and lines drawn the
@@ -836,8 +838,6 @@ private:
     }
 
     ImGui::Checkbox("Domain window", &showDomain_);
-    ImGui::SameLine();
-    ImGui::Checkbox("Domain mesh", &showDomainMesh_);
     ImGui::PopID();
   }
 
@@ -1015,10 +1015,16 @@ private:
   void domainWindow() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float size = std::clamp(0.36f * std::min(viewport->WorkSize.x, viewport->WorkSize.y), 220.0f, 460.0f);
-    ImGui::SetNextWindowSize({size, size + ImGui::GetFrameHeight()}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize({size, size + 2.5f * ImGui::GetFrameHeight()}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos({viewport->WorkPos.x + viewport->WorkSize.x - size - 12.0f, viewport->WorkPos.y + 12.0f},
                             ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Domain", &showDomain_)) {
+      // What the domain view shows besides the domain itself.
+      ImGui::Checkbox("Wireframe", &showDomainMesh_);
+      ImGui::SetItemTooltip("The triangles of the domain mesh");
+      ImGui::SameLine();
+      ImGui::Checkbox("Iso-lines", &showDomainIso_);
+      ImGui::SetItemTooltip("The iso-lines chosen under Inspect, in the domain");
       viewWidget(domainView_, kDomainBackground,
                  [this](af::Renderer& renderer) { domainScene_.draw(renderer, domainView_, domainStyle_); });
       if (fitDomain_) {  // after viewWidget(): the view's rectangle is known
@@ -1168,7 +1174,7 @@ private:
     af::commands().add(
         "patch.show",
         "Switch what is drawn: any of {ribbonNets, ribbonSurfaces, ribbonLength, boundaryCurves, template3d, template2d, "
-        "templateDepth, domainWindow, domainMesh}.",
+        "templateDepth, domainWindow, domainWireframe, domainIsolines}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
           const int depth = args.value("templateDepth", templateDepth_);
@@ -1185,7 +1191,8 @@ private:
           showDomainTemplate_ = args.value("template2d", showDomainTemplate_);
           templateDepth_ = depth;
           showDomain_ = args.value("domainWindow", showDomain_);
-          showDomainMesh_ = args.value("domainMesh", showDomainMesh_);
+          showDomainMesh_ = args.value("domainWireframe", showDomainMesh_);
+          showDomainIso_ = args.value("domainIsolines", showDomainIso_);
 
           settings_.templateDepth = wantedTemplateDepth();
           if (netsChanged || settings_ != shown_) modelChanged(patch::Change::Everything);
