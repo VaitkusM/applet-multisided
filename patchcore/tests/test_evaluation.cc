@@ -1,0 +1,529 @@
+// Evaluation: every offered combination gives a valid mesh that interpolates
+// the boundary; fields; cheap updates equal full evaluations; errors.
+#include "samples.hh"
+
+#include <libcdgbs/SurfGBS.hpp>
+
+#include <cmath>
+#include <set>
+
+using namespace patch;
+
+namespace {
+
+// Every combination of domain and parameterization offered for `type`.
+std::vector<Settings> combinations(PatchType type, int resolution) {
+  Settings settings = samples::settingsFor(type, resolution);
+  if (type == PatchType::CurvedDomainGBS) return {settings};
+  std::vector<Settings> all;
+  for (DomainType domain : domains(type))
+    for (ParamType parameterization : parameterizations(type)) {
+      settings.domain = domain;
+      settings.parameterization = parameterization;
+      all.push_back(settings);
+    }
+  return all;
+}
+
+// `count` + 1 points along the boundary curve of a side.
+std::vector<af::Vec3> sampleBoundary(const Side& side, int count) {
+  Geometry::PointVector row;
+  for (const af::Vec3& p : side.rows[0]) row.push_back(samples::point(p));
+  const auto degree = std::size_t(side.degree);
+  // A closed side in libcdgbs's form: an ordinary B-spline over [0, 1].
+  const Geometry::BSSurface closed =
+      side.closed ? libcdgbs::SurfGBS::makePeriodicRibbon(degree, side.knots, row, 1) : Geometry::BSSurface();
+  const Geometry::BSCurve clamped = side.closed ? Geometry::BSCurve() : Geometry::BSCurve(degree, side.knots, row);
+  std::vector<af::Vec3> points;
+  for (int i = 0; i <= count; ++i) {
+    const double u = double(i) / count;
+    points.push_back(samples::vec(side.closed ? closed.eval(u, 0.0) : clamped.eval(u)));
+  }
+  return points;
+}
+
+template <class Vec>
+double distanceToSegment(const Vec& p, const Vec& a, const Vec& b) {
+  const Vec ab = b - a;
+  const double t = ab.squaredNorm() > 0 ? std::clamp((p - a).dot(ab) / ab.squaredNorm(), 0.0, 1.0) : 0.0;
+  return (p - (a + t * ab)).norm();
+}
+
+template <class Vec>
+double distanceToPolyline(const Vec& p, const std::vector<Vec>& polyline) {
+  double d = std::numeric_limits<double>::infinity();
+  for (std::size_t i = 0; i + 1 < polyline.size(); ++i)
+    d = std::min(d, distanceToSegment(p, polyline[i], polyline[i + 1]));
+  return d;
+}
+
+double sizeOf(const af::TriMesh& mesh) { return mesh.bounds().diagonal(); }
+
+// The checks every evaluation must pass, whatever the type and settings.
+void checkEvaluation(const PatchModel& model, const Settings& settings, const Evaluation& e) {
+  const af::TriMesh& mesh = e.surface;
+  const double size = sizeOf(mesh);
+  REQUIRE(e.domain.size() == mesh.points.size());
+  REQUIRE_FALSE(mesh.triangles.empty());
+  CHECK(e.seconds > 0);
+
+  // Finite points; triangles counter-clockwise in the domain.
+  std::size_t notFinite = 0, clockwise = 0;
+  for (const af::Vec3& p : mesh.points) notFinite += !p.allFinite();
+  for (const auto& t : mesh.triangles) {
+    REQUIRE(std::max({t[0], t[1], t[2]}) < mesh.points.size());
+    const af::Vec2 a = e.domain[t[1]] - e.domain[t[0]], b = e.domain[t[2]] - e.domain[t[0]];
+    clockwise += a.x() * b.y() - a.y() * b.x() <= 0;
+  }
+  CHECK(notFinite == 0);
+  CHECK(clockwise == 0);
+
+  // The outline: one polyline per side, joined around each loop.
+  const std::size_t loops = settings.type == PatchType::CurvedDomainGBS ? model.loops.size() : 1;
+  REQUIRE(e.loops() == int(loops));
+  std::size_t first = 0;
+  for (int l = 0; l < e.loops(); ++l) {
+    const auto n = std::size_t(e.sides(l));
+    REQUIRE(first + n <= e.outline.size());
+    for (std::size_t i = 0; i < n; ++i)
+      CHECK((e.outline[first + i].back() - e.outline[first + (i + 1) % n].front()).norm() < 1e-9);
+    first += n;
+  }
+  CHECK(first == e.outline.size());
+
+  // Boundary interpolation, both ways.  (1) Every boundary vertex of the mesh
+  // is on a boundary curve: up to the sag of the 400-segment polylines the
+  // curves are sampled as, far below 1e-4 of the size.  (2) Every curve point
+  // is near the mesh boundary: within the sag of a boundary edge, for which a
+  // quarter of the longest edge is a generous bound.
+  std::vector<std::vector<af::Vec3>> curves;
+  for (std::size_t l = 0; l < loops; ++l)
+    for (const Side& side : model.loops[l]) curves.push_back(sampleBoundary(side, 400));
+  const auto edges = samples::boundaryEdges(mesh);
+  double offCurve = 0, longest = 0, offMesh = 0;
+  for (const auto& edge : edges) {
+    double d = std::numeric_limits<double>::infinity();
+    for (const auto& curve : curves) d = std::min(d, distanceToPolyline(mesh.points[edge[0]], curve));
+    offCurve = std::max(offCurve, d);
+    longest = std::max(longest, (mesh.points[edge[1]] - mesh.points[edge[0]]).norm());
+  }
+  CHECK(offCurve < 1e-4 * size);
+  for (const auto& curve : curves)
+    for (std::size_t i = 0; i < curve.size(); i += 8) {
+      double d = std::numeric_limits<double>::infinity();
+      for (const auto& edge : edges)
+        d = std::min(d, distanceToSegment(curve[i], mesh.points[edge[0]], mesh.points[edge[1]]));
+      offMesh = std::max(offMesh, d);
+    }
+  CHECK(offMesh < 0.25 * longest);
+}
+
+// The local parameters and the blend functions of an evaluation.
+void checkFields(const Evaluation& e) {
+  std::set<af::Index> boundary;
+  for (const auto& edge : samples::boundaryEdges(e.surface)) boundary.insert(edge[0]);
+  double domainSize = 0;
+  for (const af::Vec2& p : e.domain) domainSize = std::max(domainSize, p.norm());
+  const std::size_t vertices = e.domain.size();
+
+  std::vector<double> total(vertices, 0.0);  // of all blends
+  std::size_t outline = 0;
+  for (int l = 0; l < e.loops(); ++l)
+    for (int i = 0; i < e.sides(l); ++i, ++outline) {
+      CAPTURE(l);
+      CAPTURE(i);
+      const auto s = e.field({FieldId::S, l, i}), h = e.field({FieldId::H, l, i});
+      REQUIRE(s.size() == vertices);
+      REQUIRE(h.size() == vertices);
+      const auto& polyline = e.outline[outline];
+      const bool closed = (polyline.front() - polyline.back()).norm() < 1e-9 * domainSize;
+      double sMin = 1, sMax = 0, hMin = 1, hOnSide = 0, sAtStart = 1, sAtEnd = 0;
+      for (std::size_t v = 0; v < vertices; ++v) {
+        sMin = std::min(sMin, s[v]);
+        sMax = std::max(sMax, s[v]);
+        hMin = std::min(hMin, h[v]);
+        // (CD-GBS stores its domain mesh in single precision.)
+        if (boundary.count(af::Index(v)) && distanceToPolyline(e.domain[v], polyline) < 1e-6 * domainSize) {
+          hOnSide = std::max(hOnSide, std::abs(h[v]));
+          if ((e.domain[v] - polyline.front()).norm() < 1e-6 * domainSize) sAtStart = s[v];
+          if ((e.domain[v] - polyline.back()).norm() < 1e-6 * domainSize) sAtEnd = s[v];
+        }
+      }
+      CHECK(sMin >= -1e-9);
+      CHECK(sMax <= 1 + 1e-9);
+      CHECK(hMin >= -1e-9);
+      CHECK(hOnSide < 1e-9);
+      if (!closed) {  // a closed side has no ends: its s is periodic
+        CHECK(std::abs(sAtStart) < 1e-9);
+        CHECK(std::abs(sAtEnd - 1) < 1e-9);
+      }
+      const auto blend = e.field({FieldId::SideBlend, l, i});
+      for (std::size_t v = 0; v < vertices; ++v) total[v] += blend[v];
+    }
+  if (e.has(FieldId::Deficiency)) {
+    const auto deficiency = e.field({FieldId::Deficiency});
+    for (std::size_t v = 0; v < vertices; ++v) total[v] += deficiency[v];
+  }
+  double error = 0;
+  for (double t : total) error = std::max(error, std::abs(t - 1));
+  CHECK(error < 1e-9);
+}
+
+std::shared_ptr<const Evaluation> fresh(const PatchModel& model, const Settings& settings) {
+  return Evaluator().evaluate(model, settings);
+}
+
+}  // namespace
+
+TEST_CASE("every offered combination evaluates, interpolates the boundary and has sound fields") {
+  for (const auto& sample : samples::kSamples) {
+    const PatchModel model = samples::load(sample.file);
+    Evaluator evaluator;
+    for (PatchType type : sample.types) {
+      // Two corners of this loop are smooth.  The transfinite types take the
+      // surface normal at a corner from the two tangents there, so they are
+      // ill-defined for it (some combinations give non-finite points, which
+      // the Evaluator reports); only CD-GBS, which merges such sides, is checked.
+      if (std::string(sample.file) == "pd-pocket.mgbs" && type != PatchType::CurvedDomainGBS) continue;
+      for (const Settings& settings : combinations(type, 8)) {
+        INFO(std::string(sample.file));
+        CAPTURE(int(type));
+        CAPTURE(int(settings.domain));
+        CAPTURE(int(settings.parameterization));
+        const auto evaluation = evaluator.evaluate(model, settings);
+        checkEvaluation(model, settings, *evaluation);
+        checkFields(*evaluation);
+        CHECK(evaluation->has(FieldId::Deficiency) ==
+              (type == PatchType::Midpoint || type == PatchType::GeneralizedBezier || type == PatchType::CurvedDomainGBS));
+        CHECK(evaluation->midpoint.has_value() == (type == PatchType::Midpoint));
+      }
+    }
+  }
+}
+
+TEST_CASE("curve loops evaluate as CD-GBS once they have ribbons") {
+  for (const char* file : {"cagd86.lop", "pocket6sided.lop"}) {
+    INFO(std::string(file));
+    PatchModel model = samples::load(file);
+    Evaluator evaluator;
+    CHECK_THROWS_AS(evaluator.evaluate(model, samples::settingsFor(PatchType::CurvedDomainGBS)), af::Error);
+    generateRibbons(model);
+    const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+    const auto evaluation = evaluator.evaluate(model, settings);
+    checkEvaluation(model, settings, *evaluation);
+    checkFields(*evaluation);
+  }
+}
+
+TEST_CASE("the resolution of CD-GBS does not depend on the scale of the model") {
+  PatchModel model = samples::load("patch-1.mgbs");
+  Evaluator evaluator;
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 10);
+  const auto small = evaluator.evaluate(model, settings);
+  for (auto& side : model.loops[0])
+    for (auto& row : side.rows)
+      for (af::Vec3& p : row) p *= 1024;  // a power of two: the same arithmetic
+  const auto large = evaluator.evaluate(model, settings);
+  CHECK(large->surface.points.size() == small->surface.points.size());
+  // Roughly `resolution` edges along each of the four sides.
+  const std::size_t boundary = samples::boundaryEdges(small->surface).size();
+  CHECK(boundary >= 4 * 8);
+  CHECK(boundary <= 4 * 12);
+}
+
+TEST_CASE("control point blends") {
+  SUBCASE("GB: the blends of the control points and the deficiency sum to 1") {
+    const PatchModel model = samples::load("cagd86.gbp");
+    const auto e = fresh(model, samples::settingsFor(PatchType::GeneralizedBezier, 6));
+    std::vector<double> total = e->field({FieldId::Deficiency});
+    for (const Handle& handle : handles(model, PatchType::GeneralizedBezier)) {
+      if (handle.kind != Handle::Control) continue;
+      const auto blend = e->field({FieldId::ControlBlend, 0, handle.side, handle.row, handle.column});
+      for (std::size_t v = 0; v < total.size(); ++v) total[v] += blend[v];
+    }
+    for (double t : total) CHECK(std::abs(t - 1) < 1e-12);
+    CHECK_THROWS_AS(e->field({FieldId::ControlBlend, 0, 0, 3, 0}), af::Error);  // no such layer
+    CHECK_THROWS_AS(e->field({FieldId::S, 0, 5}), af::Error);                   // no such side
+    CHECK_FALSE(fresh(model, samples::settingsFor(PatchType::Midpoint, 6))->has(FieldId::ControlBlend));
+  }
+  SUBCASE("CD-GBS: the blends of a side's control points sum to the side's blend") {
+    for (const char* file : {"patch-1.mgbs", "DoubleVB.gbs", "VShape_hole.mgbs"}) {
+      INFO(std::string(file));
+      const PatchModel model = samples::load(file);
+      Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 6);
+      settings.mergeSmoothCorners = false;
+      const auto e = fresh(model, settings);
+      for (std::size_t l = 0; l < model.loops.size(); ++l)
+        for (std::size_t i = 0; i < model.loops[l].size(); ++i) {
+          const Side& side = model.loops[l][i];
+          std::vector<double> total(e->domain.size(), 0.0);
+          for (int row = 0; row < int(side.rows.size()); ++row)
+            for (int column = 0; column < side.columns(); ++column) {
+              const auto blend = e->field({FieldId::ControlBlend, int(l), int(i), row, column});
+              for (std::size_t v = 0; v < total.size(); ++v) total[v] += blend[v];
+            }
+          const auto expected = e->field({FieldId::SideBlend, int(l), int(i)});
+          double error = 0;
+          for (std::size_t v = 0; v < total.size(); ++v) error = std::max(error, std::abs(total[v] - expected[v]));
+          CHECK(error < 1e-12);
+          CHECK_THROWS_AS(e->field({FieldId::ControlBlend, int(l), int(i), 0, side.columns()}), af::Error);
+        }
+      settings.displacement = true;  // not a blend of the model's control points
+      CHECK_FALSE(fresh(model, settings)->has(FieldId::ControlBlend));
+    }
+  }
+}
+
+TEST_CASE("the blend of a control point is how the patch follows it") {
+  // Moving one control point by `offset` moves every vertex by its blend
+  // times the offset; CD-GBS then divides by the sum of all blends.
+  const af::Vec3 offset(3, -2, 5);
+  const auto check = [&](const char* file, PatchType type, bool merge) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(type, 6);
+    settings.mergeSmoothCorners = merge;
+    Evaluator evaluator;
+    const auto before = evaluator.evaluate(model, settings);
+    std::vector<double> sum(before->domain.size(), 1.0);
+    if (type == PatchType::CurvedDomainGBS) {
+      const auto deficiency = before->field({FieldId::Deficiency});
+      for (std::size_t v = 0; v < sum.size(); ++v) sum[v] = 1 - deficiency[v];
+    }
+    int checked = 0;
+    for (const Handle& handle : handles(model, type)) {
+      if (handle.kind != Handle::Control || handle.row == 0) continue;
+      // CD-GBS has a blend per control point of a side, and a handle may move
+      // several: leave those out.  (A GB blend is that of the shared point.)
+      int twins = 0;
+      for (const auto& loop : model.loops)
+        for (const Side& side : loop)
+          for (const auto& row : side.rows)
+            for (const af::Vec3& p : row) twins += (p - position(model, handle)).norm() < 1e-3;
+      if (type == PatchType::CurvedDomainGBS && twins != 1) continue;
+      PatchModel moved = model;
+      move(moved, handle, position(model, handle) + offset);
+      const auto after = evaluator.evaluate(moved, settings, Change::Interior);
+      const auto blend = before->field({FieldId::ControlBlend, handle.loop, handle.side, handle.row, handle.column});
+      double error = 0;
+      for (std::size_t v = 0; v < blend.size(); ++v)
+        error = std::max(error, (after->surface.points[v] - before->surface.points[v] - blend[v] / sum[v] * offset).norm());
+      INFO("side " << handle.side << ", row " << handle.row << ", column " << handle.column);
+      CHECK(error < 1e-9);
+      ++checked;
+    }
+    return checked;
+  };
+  CHECK(check("cagd86.gbp", PatchType::GeneralizedBezier, false) == 20);  // all but the boundary
+  CHECK(check("patch-1.mgbs", PatchType::CurvedDomainGBS, false) >= 8);
+  // Sides merged at smooth corners: the control points are found in the merged sides.
+  CHECK(Evaluator().evaluate(samples::load("pd-pocket.mgbs"), samples::settingsFor(PatchType::CurvedDomainGBS, 6))->sides() == 6);
+  CHECK(check("pd-pocket.mgbs", PatchType::CurvedDomainGBS, true) >= 12);
+  CHECK(check("pd-pocket.mgbs", PatchType::CurvedDomainGBS, false) >= 16);
+  // A closed hole side: every column, also those the library stores twice.
+  CHECK(check("VShape_hole.mgbs", PatchType::CurvedDomainGBS, true) >= 12);
+}
+
+TEST_CASE("an interior update equals a full evaluation") {
+  SUBCASE("transfinite types: multiplier, handler, midpoint; boundary changes") {
+    for (PatchType type : samples::kTransfinite)
+      for (DomainType domain : domains(type)) {
+        CAPTURE(int(type));
+        CAPTURE(int(domain));
+        PatchModel model = samples::load("cagd86.lop");
+        Settings settings = samples::settingsFor(type);
+        settings.domain = domain;
+        Evaluator evaluator;
+        const auto before = evaluator.evaluate(model, settings);
+
+        model.loops[0][2].multiplier = 1.5;
+        model.loops[0][0].handler = af::Vec3(0, 0, 1);
+        if (type == PatchType::Midpoint) model.midpoint = *before->midpoint + af::Vec3(0, 0, 10);
+        auto updated = evaluator.evaluate(model, settings, Change::Interior);
+        CHECK(samples::distance(updated->surface.points, before->surface.points) > 1);
+        CHECK(samples::distance(updated->surface.points, fresh(model, settings)->surface.points) == 0);
+        if (type == PatchType::Midpoint) CHECK((*updated->midpoint - *model.midpoint).norm() < 1e-9);
+
+        model.loops[0][0].handler.reset();  // back to automatic
+        model.midpoint.reset();
+        updated = evaluator.evaluate(model, settings, Change::Interior);
+        CHECK(samples::distance(updated->surface.points, fresh(model, settings)->surface.points) == 0);
+
+        // A boundary point: the normals remembered for the old curves must go.
+        const Handle corner = handles(model, type).front();
+        CHECK(move(model, corner, position(model, corner) + af::Vec3(3, 1, -2)) == Change::Boundary);
+        updated = evaluator.evaluate(model, settings, Change::Boundary);
+        CHECK(samples::distance(updated->surface.points, fresh(model, settings)->surface.points) == 0);
+        updated = evaluator.evaluate(model, settings, Change::Interior);
+        CHECK(samples::distance(updated->surface.points, fresh(model, settings)->surface.points) == 0);
+      }
+  }
+  SUBCASE("GB: any control point") {
+    for (DomainType domain : domains(PatchType::GeneralizedBezier)) {
+      CAPTURE(int(domain));
+      PatchModel model = samples::load("cagd86.gbp");
+      Settings settings = samples::settingsFor(PatchType::GeneralizedBezier);
+      settings.domain = domain;
+      Evaluator evaluator;
+      const auto before = evaluator.evaluate(model, settings);
+      for (const Handle& handle : handles(model, settings.type)) {
+        if (handle.kind == Handle::Control && handle.row == 0) continue;
+        CHECK(move(model, handle, position(model, handle) + af::Vec3(1, -2, 3)) == Change::Interior);
+      }
+      auto updated = evaluator.evaluate(model, settings, Change::Interior);
+      CHECK(samples::distance(updated->surface.points, before->surface.points) > 0.1);
+      CHECK(samples::distance(updated->surface.points, fresh(model, settings)->surface.points) == 0);
+      CHECK(move(model, {Handle::Control, 0, 2, 0, 1}, af::Vec3(-100, 50, 60)) == Change::Boundary);
+      updated = evaluator.evaluate(model, settings, Change::Boundary);
+      CHECK(samples::distance(updated->surface.points, fresh(model, settings)->surface.points) == 0);
+    }
+  }
+  SUBCASE("CD-GBS: rows from the third on leave the domain alone") {
+    for (bool displacement : {false, true}) {
+      CAPTURE(displacement);
+      PatchModel model = samples::load("cagd86.gbp");  // three rows
+      Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+      settings.displacement = displacement;
+      Evaluator evaluator;
+      const auto before = evaluator.evaluate(model, settings);
+      for (const Handle& handle : handles(model, settings.type))
+        if (handle.row == 2)
+          CHECK(move(model, handle, position(model, handle) + af::Vec3(2, 2, 2)) == Change::Interior);
+      const auto updated = evaluator.evaluate(model, settings, Change::Interior);
+      CHECK(updated->domain == before->domain);
+      CHECK(samples::distance(updated->surface.points, before->surface.points) > 0.01);
+      CHECK(samples::distance(updated->surface.points, fresh(model, settings)->surface.points) <
+            1e-12 * sizeOf(before->surface));
+    }
+  }
+  SUBCASE("CD-GBS: the second row moves the patch over the domain it has") {
+    for (const char* file : {"patch-1.mgbs", "VShape_hole.mgbs"}) {
+      INFO(std::string(file));
+      const PatchModel original = samples::load(file);
+      PatchModel model = original;
+      const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+      Evaluator evaluator;
+      const auto before = evaluator.evaluate(model, settings);
+      const double size = sizeOf(before->surface);
+      for (const Handle& handle : handles(model, settings.type))
+        if (handle.row == 1)
+          CHECK(move(model, handle, position(model, handle) + af::Vec3(0.01, 0.02, 0.03) * size) == Change::Interior);
+      const auto updated = evaluator.evaluate(model, settings, Change::Interior);
+      CHECK(updated->domain == before->domain);
+      CHECK(updated->surface.triangles == before->surface.triangles);
+      CHECK(samples::distance(updated->surface.points, before->surface.points) > 1e-3 * size);
+      // The boundary is where it was.
+      double moved = 0;
+      for (const auto& edge : samples::boundaryEdges(before->surface))
+        moved = std::max(moved, (updated->surface.points[edge[0]] - before->surface.points[edge[0]]).norm());
+      CHECK(moved < 1e-12 * size);
+      // Moving back restores the patch exactly: nothing accumulates.
+      const auto restored = evaluator.evaluate(original, settings, Change::Interior);
+      CHECK(samples::distance(restored->surface.points, before->surface.points) < 1e-12 * size);
+    }
+  }
+  SUBCASE("a change that is not interior after all is evaluated in full") {
+    const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+    Evaluator evaluator;
+    evaluator.evaluate(samples::load("patch-1.mgbs"), settings);
+    const PatchModel other = samples::load("DoubleVB.gbs");
+    const auto updated = evaluator.evaluate(other, settings, Change::Interior);
+    CHECK(samples::distance(updated->surface.points, fresh(other, settings)->surface.points) == 0);
+
+    const Settings coons = samples::settingsFor(PatchType::GeneralizedCoons);
+    evaluator.evaluate(samples::load("cagd86.lop"), coons);
+    const PatchModel six = samples::load("pocket6sided.lop");
+    CHECK(samples::distance(evaluator.evaluate(six, coons, Change::Interior)->surface.points,
+                            fresh(six, coons)->surface.points) == 0);
+  }
+}
+
+TEST_CASE("earlier evaluations are not affected by later ones") {
+  const PatchModel model = samples::load("cagd86.gbp");
+  for (PatchType type : {PatchType::GeneralizedBezier, PatchType::Midpoint, PatchType::CurvedDomainGBS}) {
+    CAPTURE(int(type));
+    const Settings settings = samples::settingsFor(type);
+    Evaluator evaluator;
+    const auto first = evaluator.evaluate(model, settings);
+    const auto points = first->surface.points;
+    const auto s = first->field({FieldId::S, 0, 1}), blend = first->field({FieldId::SideBlend, 0, 1});
+    PatchModel edited = model;
+    move(edited, {Handle::Control, 0, 1, 1, 2}, af::Vec3(0, 0, 0));
+    evaluator.evaluate(edited, settings, Change::Interior);
+    move(edited, {Handle::Control, 0, 1, 0, 2}, af::Vec3(0, 0, 0));
+    evaluator.evaluate(edited, settings, Change::Boundary);
+    CHECK(first->surface.points == points);
+    CHECK(first->field({FieldId::S, 0, 1}) == s);
+    CHECK(first->field({FieldId::SideBlend, 0, 1}) == blend);
+  }
+}
+
+TEST_CASE("the medial template") {
+  const PatchModel model = samples::load("cagd86.gbp");
+  Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+  Evaluator evaluator;
+  CHECK_FALSE(evaluator.evaluate(model, settings)->medialTemplate);
+  settings.templateDepth = 4;
+  const auto e = evaluator.evaluate(model, settings);
+  REQUIRE(e->medialTemplate);
+  const auto& medial = *e->medialTemplate;
+  CHECK(medial.domainSegments.size() > 20);
+  CHECK(medial.domainSegments.size() % 2 == 0);
+  CHECK(medial.surfaceSegments.size() == medial.domainSegments.size());
+  for (const af::Vec3& p : medial.surfaceSegments) REQUIRE(p.allFinite());
+  // It follows the patch through an interior update, and stays put in the domain.
+  PatchModel edited = model;
+  const Handle inner{Handle::Control, 0, 0, 2, 2};
+  move(edited, inner, position(edited, inner) + af::Vec3(0, 0, 20));
+  const auto updated = evaluator.evaluate(edited, settings, Change::Interior);
+  REQUIRE(updated->medialTemplate);
+  CHECK(updated->medialTemplate->domainSegments == medial.domainSegments);
+  CHECK(samples::distance(updated->medialTemplate->surfaceSegments, medial.surfaceSegments) > 0.1);
+}
+
+TEST_CASE("defaults") {
+  for (const auto& sample : samples::kSamples) {
+    INFO(std::string(sample.file));
+    const PatchModel model = samples::load(sample.file);
+    const Settings settings = defaults(model);
+    const std::string file = sample.file;
+    const bool isNet = file.ends_with(".gbp"), isCurves = file.ends_with(".lop");
+    CHECK(settings.type ==
+          (isNet ? PatchType::GeneralizedBezier : isCurves ? PatchType::Midpoint : PatchType::CurvedDomainGBS));
+    CHECK_NOTHROW(Evaluator().evaluate(model, settings));
+  }
+  CHECK(domains(PatchType::CurvedDomainGBS).empty());
+  CHECK(parameterizations(PatchType::CurvedDomainGBS).empty());
+  CHECK(domains(PatchType::SideBased).front() == DomainType::Angular);
+  CHECK(parameterizations(PatchType::GeneralizedCoons).front() == ParamType::Interconnected);
+}
+
+TEST_CASE("errors are af::Error and leave the evaluator usable") {
+  const PatchModel curves = samples::load("cagd86.lop");
+  Evaluator evaluator;
+  const Settings settings = samples::settingsFor(PatchType::GeneralizedCoons);
+  const auto good = evaluator.evaluate(curves, settings);
+
+  CHECK_THROWS_AS(evaluator.evaluate(curves, samples::settingsFor(PatchType::GeneralizedBezier)), af::Error);
+  CHECK_THROWS_AS(evaluator.evaluate(curves, samples::settingsFor(PatchType::CurvedDomainGBS)), af::Error);
+  Settings invalid = settings;
+  invalid.parameterization = ParamType::Parallel;  // not for corner interpolants
+  CHECK_THROWS_AS(evaluator.evaluate(curves, invalid), af::Error);
+  invalid = settings;
+  invalid.resolution = 0;
+  CHECK_THROWS_AS(evaluator.evaluate(curves, invalid), af::Error);
+  CHECK_THROWS_AS(evaluator.evaluate(PatchModel{}, settings), af::Error);
+
+  // A ribbon patch whose boundary has collapsed to a point.
+  PatchModel collapsed = samples::load("patch-1.mgbs");
+  for (auto& side : collapsed.loops[0])
+    for (auto& row : side.rows) std::fill(row.begin(), row.end(), af::Vec3(1, 1, 1));
+  CHECK_THROWS_AS(evaluator.evaluate(collapsed, samples::settingsFor(PatchType::CurvedDomainGBS)), af::Error);
+  // A non-finite control point.
+  PatchModel broken = curves;
+  broken.loops[0][0].rows[0][1].x() = std::nan("");
+  CHECK_THROWS_AS(evaluator.evaluate(broken, settings), af::Error);
+
+  const auto again = evaluator.evaluate(curves, settings, Change::Interior);
+  CHECK(samples::distance(again->surface.points, good->surface.points) == 0);
+}

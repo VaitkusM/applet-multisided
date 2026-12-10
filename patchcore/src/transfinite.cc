@@ -1,0 +1,351 @@
+// The transfinite library: the side-based, generalized Coons, midpoint and
+// Generalized Bezier patches over a polygonal domain, and the ribbons it
+// computes for a curve loop.
+#include "backend.hh"
+#include "bridge.hh"
+
+#include <transfinite/domain-angular.hh>
+#include <transfinite/domain-circular.hh>
+#include <transfinite/domain-regular.hh>
+#include <transfinite/parameterization-barycentric.hh>
+#include <transfinite/parameterization-constrained-barycentric.hh>
+#include <transfinite/parameterization-interconnected.hh>
+#include <transfinite/parameterization-parallel.hh>
+#include <transfinite/ribbon.hh>
+#include <transfinite/surface-generalized-bezier.hh>
+#include <transfinite/surface-generalized-coons.hh>
+#include <transfinite/surface-midpoint.hh>
+#include <transfinite/surface-side-based.hh>
+
+#include <Eigen/LU>
+
+#include <functional>
+#include <numeric>
+#include <unordered_map>
+
+namespace patch {
+namespace {
+
+using namespace Transfinite;
+
+// --- Surfaces with a chosen domain and parameterization -------------------------
+//
+// The library's surface classes create their domain and parameterization in
+// the constructor, of types fixed per class, and keep them and the blend
+// functions protected.  The thin subclasses below swap the two objects and
+// expose the blends.
+
+// A domain whose update() can be switched off.  Surface::update() recomputes
+// the domain (arc lengths of all sides) and then drops the parameterization's
+// cache of local parameters; neither is needed when only ribbon data changed.
+struct Freezable {
+  bool frozen = false;
+};
+template <class D>
+struct FreezableDomain final : D, Freezable {
+  bool update() override { return !frozen && D::update(); }
+};
+
+// What the fields need from a surface, whatever its class.
+struct Blends {
+  virtual ~Blends() = default;
+  /// The weight of every side at a domain point; see FieldId::SideBlend.
+  virtual DoubleVector sideBlends(const Point2D& uv) const = 0;
+};
+
+template <class S>
+class Patch final : public S, public Blends {
+public:
+  Patch(std::shared_ptr<Domain> domain, std::shared_ptr<Parameterization> param) {
+    param->setDomain(domain);
+    this->domain_ = std::move(domain);
+    this->param_ = std::move(param);
+  }
+  DoubleVector sideBlends(const Point2D& uv) const override;
+};
+
+template <>
+DoubleVector Patch<SurfaceSideBased>::sideBlends(const Point2D& uv) const {
+  return blendSideSingular(param_->mapToRibbons(uv));
+}
+template <>
+DoubleVector Patch<SurfaceGeneralizedCoons>::sideBlends(const Point2D& uv) const {
+  return blendCorner(param_->mapToRibbons(uv));
+}
+template <>
+DoubleVector Patch<SurfaceMidpoint>::sideBlends(const Point2D& uv) const {
+  return blendCornerDeficient(param_->mapToRibbons(uv));
+}
+template <>
+DoubleVector Patch<SurfaceGeneralizedBezier>::sideBlends(const Point2D& uv) const {
+  DoubleVector blends(n_, 0.0);
+  for (std::size_t i = 0; i < n_; ++i)
+    for (std::size_t k = 0; k < layers_; ++k)
+      for (std::size_t j = 0; j <= degree_; ++j) blends[i] += weight(i, j, k, uv);
+  return blends;
+}
+
+std::shared_ptr<Domain> makeDomain(DomainType type) {
+  switch (type) {
+    case DomainType::Regular: return std::make_shared<FreezableDomain<DomainRegular>>();
+    case DomainType::Circular: return std::make_shared<FreezableDomain<DomainCircular>>();
+    case DomainType::Angular: break;
+  }
+  return std::make_shared<FreezableDomain<DomainAngular>>();
+}
+
+std::shared_ptr<Parameterization> makeParameterization(ParamType type) {
+  using Barycentric = ParameterizationBarycentric;
+  switch (type) {
+    case ParamType::Bilinear: return std::make_shared<ParameterizationBilinear>();
+    case ParamType::Barycentric: return std::make_shared<Barycentric>();
+    case ParamType::MeanValue: return std::make_shared<Barycentric>(Barycentric::BarycentricType::MEAN_VALUE);
+    case ParamType::Interconnected: return std::make_shared<ParameterizationInterconnected>();
+    case ParamType::Parallel: return std::make_shared<ParameterizationParallel>();
+    case ParamType::ConstrainedBarycentric: break;
+  }
+  return std::make_shared<ParameterizationConstrainedBarycentric>();
+}
+
+std::shared_ptr<Surface> makeSurface(const Settings& settings, const std::shared_ptr<Domain>& domain) {
+  auto param = makeParameterization(settings.parameterization);
+  switch (settings.type) {
+    case PatchType::SideBased: return std::make_shared<Patch<SurfaceSideBased>>(domain, param);
+    case PatchType::GeneralizedCoons: return std::make_shared<Patch<SurfaceGeneralizedCoons>>(domain, param);
+    case PatchType::Midpoint: return std::make_shared<Patch<SurfaceMidpoint>>(domain, param);
+    default: break;
+  }
+  return std::make_shared<Patch<SurfaceGeneralizedBezier>>(domain, param);
+}
+
+// Gives `surface` the boundary curves of `sides` (unless `keepCurves`: they
+// are the ones it has) and their ribbon settings, and updates its ribbons.
+void setBoundary(Surface& surface, const std::vector<Side>& sides, bool keepCurves = false) {
+  if (!keepCurves) {
+    CurveVector curves;
+    for (const Side& side : sides) curves.push_back(std::make_shared<BSplineCurve>(boundaryCurve(side)));
+    surface.setCurves(curves);
+    surface.setupLoop();
+  }
+  for (std::size_t i = 0; i < sides.size(); ++i) {
+    surface.resetRibbon(i);
+    surface.setRibbonMultiplier(i, sides[i].multiplier);
+    if (sides[i].handler) surface.setRibbonHandler(i, toGeom(*sides[i].handler));
+  }
+  surface.update();
+}
+
+// Makes the ribbons of `surface` remember their normals.
+//
+// Ribbon::normal(s) evaluates a rotation-minimizing frame along the boundary
+// curve, which costs several curve evaluations and dominates the evaluation
+// of these patches.  It depends on the boundary curves only, and the mesh
+// vertices ask for the same parameters s in every evaluation, so until the
+// curves change each normal needs to be computed once.  The library lets a
+// "normal fence" function stand in for the frame; ours answers from its
+// memory and otherwise asks the ribbon itself, with the fence taken away for
+// the moment.  To be called after Surface::update(), and again whenever the
+// curves have changed.
+void rememberNormals(Surface& surface, std::size_t sides) {
+  for (std::size_t i = 0; i < sides; ++i) {
+    const auto fence = std::make_shared<NormalFence>();
+    *fence = [&surface, i, self = std::weak_ptr<NormalFence>(fence),
+              normals = std::unordered_map<double, Vector3D>()](double s) mutable {
+      const auto [entry, isNew] = normals.try_emplace(s);
+      if (isNew) {
+        const auto keep = self.lock();  // this function, while the ribbon lets go of it
+        surface.overrideNormalFence(i, nullptr);
+        entry->second = surface.ribbon(i)->normal(s);
+        surface.overrideNormalFence(i, keep);
+      }
+      return entry->second;
+    };
+    surface.overrideNormalFence(i, fence);
+  }
+}
+
+// --- Fields -----------------------------------------------------------------------
+
+// The surface is shared with the backend, which may go on to change its
+// curves, ribbons and control points; the fields depend on the domain and the
+// parameterization only, and those are never changed once an Evaluation
+// refers to them (see TransfiniteBackend::evaluate).
+class TransfiniteFields final : public FieldSource {
+public:
+  TransfiniteFields(std::shared_ptr<const Surface> surface, Point2DVector uvs)
+      : surface_(std::move(surface)), uvs_(std::move(uvs)),
+        blends_(dynamic_cast<const Blends&>(*surface_)),
+        bezier_(dynamic_cast<const SurfaceGeneralizedBezier*>(surface_.get())),
+        deficient_(bezier_ || dynamic_cast<const SurfaceMidpoint*>(surface_.get())) {}
+
+  int loops() const override { return 1; }
+  int sides(int) const override { return int(surface_->domain()->size()); }
+
+  bool has(FieldId::Kind kind) const override {
+    switch (kind) {
+      case FieldId::ControlBlend: return bezier_ != nullptr;
+      case FieldId::Deficiency: return deficient_;
+      default: return true;
+    }
+  }
+
+  std::vector<double> field(const FieldId& id) const override {
+    std::function<double(const Point2D&)> value;
+    const auto side = std::size_t(id.side);
+    switch (id.kind) {
+      case FieldId::S:
+      case FieldId::H:
+        value = [&, c = id.kind == FieldId::S ? 0 : 1](const Point2D& uv) {
+          return surface_->parameterization()->mapToRibbons(uv)[side][c];
+        };
+        break;
+      case FieldId::SideBlend:
+        value = [&](const Point2D& uv) { return blends_.sideBlends(uv)[side]; };
+        break;
+      case FieldId::Deficiency:
+        value = [&](const Point2D& uv) {
+          const DoubleVector blends = blends_.sideBlends(uv);
+          return 1.0 - std::accumulate(blends.begin(), blends.end(), 0.0);
+        };
+        break;
+      case FieldId::ControlBlend: {
+        const std::size_t n = surface_->domain()->size(), d = bezier_->degree(), layers = bezier_->layers();
+        const auto j = std::size_t(id.column), k = std::size_t(id.row);
+        if (id.side < 0 || side >= n || id.column < 0 || j > d || id.row < 0 || k >= layers)
+          throw af::Error("the control net has no such point");
+        value = [=, this](const Point2D& uv) {
+          // A point within `layers` columns of a corner is also a point of the
+          // neighbouring side (SurfaceGeneralizedBezier::setControlPoint), and
+          // has a weight there as well.
+          double w = bezier_->weight(side, j, k, uv);
+          if (j < layers) w += bezier_->weight((side + n - 1) % n, d - k, j, uv);
+          else if (d - j < layers) w += bezier_->weight((side + 1) % n, k, d - j, uv);
+          return w;
+        };
+        break;
+      }
+    }
+    std::vector<double> values;
+    values.reserve(uvs_.size());
+    for (const Point2D& uv : uvs_) values.push_back(value(uv));
+    return values;
+  }
+
+private:
+  std::shared_ptr<const Surface> surface_;
+  Point2DVector uvs_;  // domain position of every vertex
+  const Blends& blends_;
+  const SurfaceGeneralizedBezier* bezier_;  // the surface, if it is a GB patch
+  bool deficient_;                          // its blends do not sum to 1
+};
+
+// --- Evaluation -------------------------------------------------------------------
+
+class TransfiniteBackend final : public Backend {
+public:
+  Evaluation evaluate(const PatchModel& model, const Settings& settings, Change change) override {
+    const std::vector<Side>& sides = model.loops[0];
+    // The surface object is kept as long as its domain and parameterization
+    // stay what they are — the local parameters of the mesh vertices, which
+    // the parameterization caches, are a good part of the work.  That is the
+    // case for an interior change, and for any change of the control points
+    // on a regular domain, which depends on the number of sides only.
+    const bool keep = surface_ && surface_->domain()->size() == sides.size() &&
+                      (change == Change::Interior ||
+                       (change == Change::Boundary && settings.domain == DomainType::Regular));
+    if (!keep) {
+      domain_ = makeDomain(settings.domain);
+      surface_ = makeSurface(settings, domain_);
+    }
+    const bool interior = keep && change == Change::Interior;
+    dynamic_cast<Freezable&>(*domain_).frozen = interior;
+
+    Evaluation result;
+    if (auto* bezier = dynamic_cast<SurfaceGeneralizedBezier*>(surface_.get())) {
+      const auto degree = std::size_t(model.net->degree);
+      bezier->initNetwork(sides.size(), degree);
+      for (std::size_t i = 0; i < sides.size(); ++i)
+        for (std::size_t k = 0; k < sides[i].rows.size(); ++k)
+          for (std::size_t j = 0; j <= degree; ++j)
+            bezier->setIndividualControlPoint(i, j, k, toGeom(sides[i].rows[k][j]));
+      bezier->setCentralControlPoint(toGeom(model.net->center));
+      if (!interior) bezier->setupLoop();  // boundary curves -> domain
+    } else {
+      setBoundary(*surface_, sides, interior);
+      if (!interior) rememberNormals(*surface_, sides.size());
+      if (auto* midpoint = dynamic_cast<SurfaceMidpoint*>(surface_.get())) {
+        if (model.midpoint) midpoint->setMidpoint(toGeom(*model.midpoint));
+        else midpoint->unsetMidpoint();
+        result.midpoint = fromGeom(midpoint->eval(surface_->domain()->center()));
+      }
+    }
+
+    // As Surface::eval(resolution), into our mesh type.
+    const Domain& domain = *surface_->domain();
+    const auto resolution = std::size_t(settings.resolution);
+    const Point2DVector& uvs = domain.parameters(resolution);
+    result.domain.reserve(uvs.size());
+    result.surface.points.reserve(uvs.size());
+    for (const Point2D& uv : uvs) {
+      result.domain.push_back(fromGeom(uv));
+      result.surface.points.push_back(fromGeom(surface_->eval(uv)));
+    }
+    const Geometry::TriMesh topology = domain.meshTopology(resolution);
+    for (const auto& t : topology.triangles())
+      result.surface.triangles.push_back({af::Index(t[0]), af::Index(t[1]), af::Index(t[2])});
+    orientTriangles(result);
+
+    // Side i of the domain polygon runs from vertex i - 1 to vertex i.
+    const Point2DVector& corners = domain.vertices();
+    for (std::size_t i = 0; i < corners.size(); ++i)
+      result.outline.push_back({fromGeom(corners[(i + corners.size() - 1) % corners.size()]), fromGeom(corners[i])});
+    result.source = std::make_shared<TransfiniteFields>(surface_, uvs);
+    return result;
+  }
+
+private:
+  std::shared_ptr<Surface> surface_;  // a Patch<S>, shared with the Evaluations made from it
+  std::shared_ptr<Domain> domain_;    // its domain, a FreezableDomain<D>
+};
+
+}  // namespace
+
+std::unique_ptr<Backend> makeTransfiniteBackend() { return std::make_unique<TransfiniteBackend>(); }
+
+void generateRibbons(PatchModel& model) {
+  if (!defect(model).empty() || !isSingleLoop(model))
+    throw af::Error("ribbons can only be generated for a single loop of 3 or more sides");
+  std::vector<Side>& sides = model.loops[0];
+  // Any of the transfinite surfaces would do: they share the ribbon type
+  // (RibbonCompatibleWithHandler).
+  SurfaceSideBased surface;
+  setBoundary(surface, sides);
+
+  for (std::size_t i = 0; i < sides.size(); ++i) {
+    Side& side = sides[i];
+    const auto p = std::size_t(side.degree), n = std::size_t(side.columns());
+    const Geometry::BSBasis basis(p, side.knots);
+    // Collocation at the Greville abscissae, where the basis is well
+    // conditioned (Schoenberg-Whitney): sum_j T_j N_j(g_a) = T(g_a).
+    Eigen::MatrixXd collocation = Eigen::MatrixXd::Zero(Eigen::Index(n), Eigen::Index(n));
+    Eigen::MatrixX3d values(Eigen::Index(n), 3);
+    DoubleVector coefficients;
+    for (std::size_t a = 0; a < n; ++a) {
+      const double g = std::accumulate(side.knots.begin() + std::ptrdiff_t(a + 1),
+                                       side.knots.begin() + std::ptrdiff_t(a + p + 1), 0.0) / double(p);
+      const std::size_t span = basis.findSpan(g);
+      basis.basisFunctions(span, g, coefficients);
+      for (std::size_t c = 0; c <= p; ++c)
+        collocation(Eigen::Index(a), Eigen::Index(span - p + c)) = coefficients[c];
+      values.row(Eigen::Index(a)) = fromGeom(surface.ribbon(i)->crossDerivative(g)).transpose();
+    }
+    const Eigen::MatrixX3d tangents = collocation.partialPivLu().solve(values);
+    const double d = side.crossDegree > 0 ? side.crossDegree : 3;  // libcdgbs's default for two rows
+    side.rows.resize(1);
+    side.rows.emplace_back(n);
+    for (std::size_t j = 0; j < n; ++j)
+      side.rows[1][j] = side.rows[0][j] + tangents.row(Eigen::Index(j)).transpose() / d;
+  }
+}
+
+}  // namespace patch

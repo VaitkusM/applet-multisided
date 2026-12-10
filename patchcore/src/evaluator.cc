@@ -1,0 +1,133 @@
+// The Evaluator: validation, timing and error translation around the backends.
+#include "backend.hh"
+#include "bridge.hh"
+
+#include <algorithm>
+#include <chrono>
+
+namespace patch {
+
+std::vector<DomainType> domains(PatchType type) {
+  using enum DomainType;
+  switch (type) {
+    case PatchType::SideBased: return {Angular, Circular, Regular};
+    case PatchType::GeneralizedCoons:
+    case PatchType::Midpoint:
+    case PatchType::GeneralizedBezier: return {Regular, Circular, Angular};
+    case PatchType::CurvedDomainGBS: break;
+  }
+  return {};
+}
+
+// What a type asks of the local parameters (s, d) of the sides:
+//  - all: d = 0 on the side itself;
+//  - those that blend corner interpolants or shared control points (all but
+//    SideBased): on a side, the d of its two neighbours is s resp. 1 - s.
+//    Barycentric coordinates and the interconnected d have this property by
+//    construction, the bilinear and the parallel d do not;
+//  - Midpoint and GeneralizedBezier, whose blends are polynomials in d rather
+//    than singular: d = 1 on all sides that are not adjacent, which only the
+//    parameterizations from barycentric coordinates give.
+// The tests check every combination offered here for boundary interpolation.
+std::vector<ParamType> parameterizations(PatchType type) {
+  using enum ParamType;
+  switch (type) {
+    case PatchType::SideBased:
+      return {Parallel, Bilinear, Interconnected, Barycentric, MeanValue, ConstrainedBarycentric};
+    case PatchType::GeneralizedCoons: return {Interconnected, Barycentric, MeanValue, ConstrainedBarycentric};
+    case PatchType::Midpoint:
+    case PatchType::GeneralizedBezier: return {Barycentric, MeanValue, ConstrainedBarycentric};
+    case PatchType::CurvedDomainGBS: break;
+  }
+  return {};
+}
+
+Settings defaults(const PatchModel& model) {
+  const auto types = availableTypes(model);
+  const auto offers = [&](PatchType type) { return std::find(types.begin(), types.end(), type) != types.end(); };
+  Settings settings;
+  settings.type = offers(PatchType::GeneralizedBezier) ? PatchType::GeneralizedBezier
+                  : offers(PatchType::CurvedDomainGBS) ? PatchType::CurvedDomainGBS
+                                                       : PatchType::Midpoint;
+  if (settings.type != PatchType::CurvedDomainGBS) {
+    settings.domain = domains(settings.type).front();
+    settings.parameterization = parameterizations(settings.type).front();
+  }
+  return settings;
+}
+
+void orientTriangles(Evaluation& evaluation) {
+  auto& triangles = evaluation.surface.triangles;
+  if (triangles.empty()) return;
+  const auto& uv = evaluation.domain;
+  const auto& t = triangles.front();
+  const af::Vec2 a = uv[t[1]] - uv[t[0]], b = uv[t[2]] - uv[t[0]];
+  if (a.x() * b.y() - a.y() * b.x() < 0)
+    for (auto& triangle : triangles) std::swap(triangle[1], triangle[2]);
+}
+
+int Evaluation::loops() const { return source ? source->loops() : 0; }
+
+int Evaluation::sides(int loop) const { return loop >= 0 && loop < loops() ? source->sides(loop) : 0; }
+
+bool Evaluation::has(FieldId::Kind kind) const { return source && source->has(kind); }
+
+std::vector<double> Evaluation::field(const FieldId& id) const {
+  if (!has(id.kind)) throw af::Error("this patch type has no such field");
+  if (id.loop < 0 || id.loop >= loops()) throw af::Error("the patch has no such loop");
+  // (ControlBlend names a side of the model; the source knows those.)
+  if (id.kind != FieldId::ControlBlend && (id.side < 0 || id.side >= sides(id.loop)))
+    throw af::Error("the patch has no such side");
+  return source->field(id);
+}
+
+struct Evaluator::State {
+  std::unique_ptr<Backend> backend;
+  Settings settings;   // of the last successful evaluation, if `valid`
+  bool valid = false;
+};
+
+Evaluator::Evaluator() : state_(std::make_unique<State>()) {}
+Evaluator::~Evaluator() = default;
+Evaluator::Evaluator(Evaluator&&) noexcept = default;
+Evaluator& Evaluator::operator=(Evaluator&&) noexcept = default;
+
+std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, const Settings& settings,
+                                                      Change change) {
+  const auto start = std::chrono::steady_clock::now();
+  const auto contains = [](const auto& list, auto value) {
+    return std::find(list.begin(), list.end(), value) != list.end();
+  };
+  if (const std::string problem = defect(model); !problem.empty()) throw af::Error(problem);
+  if (!contains(availableTypes(model), settings.type))
+    throw af::Error("the model cannot be shown as this patch type");
+  const bool cdgbs = settings.type == PatchType::CurvedDomainGBS;
+  if (!cdgbs && !(contains(domains(settings.type), settings.domain) &&
+                  contains(parameterizations(settings.type), settings.parameterization)))
+    throw af::Error("this domain or parameterization is not valid for the patch type");
+  if (settings.resolution < 1 || settings.resolution > 1000)
+    throw af::Error("the resolution must be between 1 and 1000");
+
+  State& state = *state_;
+  const bool sameBackend = state.valid && cdgbs == (state.settings.type == PatchType::CurvedDomainGBS);
+  if (!state.valid || state.settings != settings) change = Change::Everything;
+  // If this evaluation fails, the backend may be left half-updated: the next
+  // one must start from scratch.
+  state.valid = false;
+  if (!sameBackend) state.backend = cdgbs ? makeCdgbsBackend() : makeTransfiniteBackend();
+  try {
+    auto evaluation = std::make_shared<Evaluation>(state.backend->evaluate(model, settings, change));
+    for (const af::Vec3& p : evaluation->surface.points)
+      if (!p.allFinite()) throw af::Error("the patch is not defined everywhere (non-finite points)");
+    state.settings = settings;
+    state.valid = true;
+    evaluation->seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    return evaluation;
+  } catch (const af::Error&) {
+    throw;
+  } catch (const std::exception& e) {  // e.g. Triangle's std::runtime_error
+    throw af::Error(std::string("the patch could not be evaluated: ") + e.what());
+  }
+}
+
+}  // namespace patch

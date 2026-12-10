@@ -1,0 +1,160 @@
+// patchcli — load a patch file, evaluate it and report; the command-line
+// face of patchcore, used for timing and for comparing the desktop build with
+// the WebAssembly build (run that one with node).
+#include <patch/evaluator.hh>
+
+#include <af/geom/mesh_io.hh>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+namespace {
+
+const char* const kUsage =
+    "usage: patchcli <file> [options]\n"
+    "  <file>               .lop, .gbp, .mgbs, .gbs, .cgb or .mlp\n"
+    "  --type <t>           sb | gc | mp | gb | cdgbs  (default: the model's default type;\n"
+    "                       cdgbs on a curve loop generates its ribbons first)\n"
+    "  --res <n>            resolution (default 30)\n"
+    "  --template <depth>   cdgbs: also build the medial template\n"
+    "  --out <mesh.obj>     write the surface mesh\n"
+    "  --domain-out <d.obj> write the domain mesh, with the field (if any) as height\n"
+    "  --field <f>          s<i> | h<i> | blend<i> for side i of loop 0, or deficiency:\n"
+    "                       print its range\n"
+    "  --repeat <n>         time the best of n evaluations (default 1)\n";
+
+struct TypeName {
+  const char* name;
+  patch::PatchType type;
+};
+const TypeName kTypes[] = {{"sb", patch::PatchType::SideBased},
+                           {"gc", patch::PatchType::GeneralizedCoons},
+                           {"mp", patch::PatchType::Midpoint},
+                           {"gb", patch::PatchType::GeneralizedBezier},
+                           {"cdgbs", patch::PatchType::CurvedDomainGBS}};
+
+const char* nameOf(patch::PatchType type) {
+  return std::find_if(std::begin(kTypes), std::end(kTypes), [&](const TypeName& t) { return t.type == type; })->name;
+}
+
+// "s2" -> {S, side 2} etc.
+patch::FieldId parseField(const std::string& text) {
+  using patch::FieldId;
+  if (text == "deficiency") return {FieldId::Deficiency};
+  const std::pair<const char*, FieldId::Kind> kinds[] = {
+      {"blend", FieldId::SideBlend}, {"s", FieldId::S}, {"h", FieldId::H}};
+  for (const auto& [prefix, kind] : kinds) {
+    const std::string p = prefix;
+    if (text.compare(0, p.size(), p) == 0 && text.size() > p.size())
+      return {kind, 0, std::atoi(text.c_str() + p.size())};
+  }
+  throw af::Error("unknown field '" + text + "'");
+}
+
+void writeFile(const std::string& path, const std::string& data) {
+  std::ofstream out(path, std::ios::binary);
+  if (!(out << data)) throw af::Error("cannot write " + path);
+}
+
+int run(int argc, char** argv) {
+  std::string file, out, domainOut, field, type;
+  int resolution = 30, repeat = 1, templateDepth = 0;
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    const auto value = [&]() -> std::string {
+      if (i + 1 >= argc) throw af::Error(arg + " needs a value");
+      return argv[++i];
+    };
+    if (arg == "--type") type = value();
+    else if (arg == "--res") resolution = std::atoi(value().c_str());
+    else if (arg == "--template") templateDepth = std::atoi(value().c_str());
+    else if (arg == "--out") out = value();
+    else if (arg == "--domain-out") domainOut = value();
+    else if (arg == "--field") field = value();
+    else if (arg == "--repeat") repeat = std::atoi(value().c_str());
+    else if (arg[0] != '-' && file.empty()) file = arg;
+    else throw af::Error("unexpected argument '" + arg + "'\n" + kUsage);
+  }
+  if (file.empty()) throw af::Error(kUsage);
+
+  std::ifstream in(file, std::ios::binary);
+  if (!in) throw af::Error("cannot read " + file);
+  const std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  patch::PatchModel model = patch::load(data, af::formatOf(file));
+
+  patch::Settings settings = patch::defaults(model);
+  if (!type.empty()) {
+    const auto named = std::find_if(std::begin(kTypes), std::end(kTypes), [&](const TypeName& t) { return t.name == type; });
+    if (named == std::end(kTypes)) throw af::Error("unknown type '" + type + "'");
+    const auto offered = [&] {
+      const auto types = patch::availableTypes(model);
+      return std::find(types.begin(), types.end(), named->type) != types.end();
+    };
+    if (named->type == patch::PatchType::CurvedDomainGBS && !offered()) patch::generateRibbons(model);
+    if (!offered()) throw af::Error(file + " cannot be shown as " + type);
+    settings.type = named->type;
+    if (settings.type != patch::PatchType::CurvedDomainGBS) {
+      settings.domain = patch::domains(settings.type).front();
+      settings.parameterization = patch::parameterizations(settings.type).front();
+    }
+  }
+  settings.resolution = resolution;
+  settings.templateDepth = templateDepth;
+
+  // Full evaluations from scratch, then updates as after an interior edit.
+  std::shared_ptr<const patch::Evaluation> evaluation;
+  double full = INFINITY, interior = INFINITY;
+  patch::Evaluator evaluator;
+  for (int i = 0; i < std::max(repeat, 1); ++i) {
+    evaluation = evaluator.evaluate(model, settings, patch::Change::Everything);
+    full = std::min(full, evaluation->seconds);
+  }
+  for (int i = 0; i < std::max(repeat, 1); ++i)
+    interior = std::min(interior, evaluator.evaluate(model, settings, patch::Change::Interior)->seconds);
+
+  const af::TriMesh& mesh = evaluation->surface;
+  std::printf("file       %s: %zu loop(s), %zu side(s) in loop 0\n", file.c_str(), model.loops.size(), model.loops[0].size());
+  std::printf("type       %s, resolution %d\n", nameOf(settings.type), resolution);
+  std::printf("mesh       %zu vertices, %zu triangles\n", mesh.points.size(), mesh.triangles.size());
+  std::printf("time       %.3f ms full, %.3f ms interior update\n", 1e3 * full, 1e3 * interior);
+  if (evaluation->medialTemplate)
+    std::printf("template   %zu segments\n", evaluation->medialTemplate->surfaceSegments.size() / 2);
+  if (!evaluation->warning.empty()) std::printf("warning    %s\n", evaluation->warning.c_str());
+
+  // A fingerprint of the vertex positions that is sensitive to their order:
+  // equal to ~1e-9 between two builds only if the meshes agree to that.
+  af::Vec3 digest = af::Vec3::Zero();
+  for (std::size_t i = 0; i < mesh.points.size(); ++i) digest += std::cos(double(i)) * mesh.points[i];
+  std::printf("digest     %.12g %.12g %.12g\n", digest.x(), digest.y(), digest.z());
+
+  std::vector<double> values;
+  if (!field.empty()) {
+    values = evaluation->field(parseField(field));
+    const auto [min, max] = std::minmax_element(values.begin(), values.end());
+    std::printf("field      %s in [%.12g, %.12g]\n", field.c_str(), *min, *max);
+  }
+  if (!out.empty()) writeFile(out, af::writeOBJ(mesh));
+  if (!domainOut.empty()) {
+    af::TriMesh domain{{}, mesh.triangles};
+    for (std::size_t i = 0; i < evaluation->domain.size(); ++i)
+      domain.points.emplace_back(evaluation->domain[i].x(), evaluation->domain[i].y(), values.empty() ? 0.0 : values[i]);
+    writeFile(domainOut, af::writeOBJ(domain));
+  }
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    return run(argc, argv);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "patchcli: %s\n", e.what());
+    return 1;
+  }
+}

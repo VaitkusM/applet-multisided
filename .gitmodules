@@ -1,0 +1,18 @@
+[submodule "extern/applet-framework"]
+	path = extern/applet-framework
+	url = https://github.com/VaitkusM/applet-framework
+[submodule "extern/transfinite"]
+	path = extern/transfinite
+	url = https://github.com/salvipeter/transfinite
+[submodule "extern/libgeom"]
+	path = extern/libgeom
+	url = https://github.com/salvipeter/libgeom
+[submodule "extern/libcdgbs"]
+	path = extern/libcdgbs
+	url = https://github.com/VaitkusM/libcdgbs
+[submodule "extern/OpenMesh"]
+	path = extern/OpenMesh
+	url = https://www.graphics.rwth-aachen.de:9000/OpenMesh/OpenMesh.git
+[submodule "extern/triangle"]
+	path = extern/triangle
+	url = https://github.com/libigl/triangle

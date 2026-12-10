@@ -1,0 +1,233 @@
+// Structure checks and control-point editing of the patch model.
+#include "bridge.hh"
+
+#include <algorithm>
+#include <cmath>
+#include <tuple>
+
+namespace patch {
+
+Geometry::BSCurve boundaryCurve(const Side& side) {
+  Geometry::PointVector points;
+  points.reserve(side.rows[0].size());
+  for (const af::Vec3& p : side.rows[0]) points.push_back(toGeom(p));
+  return {std::size_t(side.degree), side.knots, points};
+}
+
+std::string defect(const PatchModel& model) {
+  if (model.loops.empty()) return "the patch has no boundary loop";
+  for (std::size_t l = 0; l < model.loops.size(); ++l) {
+    const auto& loop = model.loops[l];
+    if (loop.empty()) return "loop " + std::to_string(l) + " has no sides";
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+      const Side& side = loop[i];
+      const auto bad = [&](const char* what) {
+        return "loop " + std::to_string(l) + ", side " + std::to_string(i) + ": " + what;
+      };
+      const int columns = side.columns(), knots = int(side.knots.size());
+      if (side.degree < 1) return bad("the degree must be at least 1");
+      if (side.crossDegree < 0) return bad("the cross-degree must not be negative");
+      for (const auto& row : side.rows) {
+        if (int(row.size()) != columns) return bad("the rows differ in length");
+        for (const af::Vec3& p : row)
+          if (!p.allFinite()) return bad("a control point is not finite");
+      }
+      if (!std::all_of(side.knots.begin(), side.knots.end(), [](double k) { return std::isfinite(k); }))
+        return bad("a knot is not finite");
+      if (side.closed) {
+        if (l == 0 || loop.size() != 1) return bad("a closed side must be the only side of a hole loop");
+        if (columns < 3 || knots != columns + 1)
+          return bad("a closed side needs at least 3 control points per row and one knot more than that");
+        if (std::adjacent_find(side.knots.begin(), side.knots.end(), std::greater_equal<>()) != side.knots.end())
+          return bad("the knots of a closed side must increase strictly");
+        continue;
+      }
+      if (columns < side.degree + 1) return bad("too few control points for the degree");
+      if (knots != columns + side.degree + 1)
+        return bad("the number of knots must be the number of control points + degree + 1");
+      if (!std::is_sorted(side.knots.begin(), side.knots.end())) return bad("the knots must not decrease");
+      const auto d = std::size_t(side.degree);
+      if (side.knots[0] != 0 || side.knots[d] != 0 || side.knots[std::size_t(columns)] != 1 ||
+          side.knots.back() != 1)
+        return bad("the knots must be clamped to [0, 1]");
+    }
+  }
+  return {};
+}
+
+bool isSingleLoop(const PatchModel& model) {
+  return model.loops.size() == 1 && model.loops[0].size() >= 3;  // a side of loop 0 is never closed
+}
+
+bool hasBezierNet(const PatchModel& model) {
+  if (!model.net || !isSingleLoop(model)) return false;
+  const int d = model.net->degree;
+  return d >= 1 && std::all_of(model.loops[0].begin(), model.loops[0].end(), [&](const Side& side) {
+    return side.degree == d && side.columns() == d + 1 && int(side.rows.size()) == (d + 1) / 2;
+  });
+}
+
+std::vector<PatchType> availableTypes(const PatchModel& model) {
+  std::vector<PatchType> types;
+  if (!defect(model).empty()) return types;
+  if (isSingleLoop(model))
+    types = {PatchType::SideBased, PatchType::GeneralizedCoons, PatchType::Midpoint};
+  if (hasBezierNet(model)) types.push_back(PatchType::GeneralizedBezier);
+  const auto isRibbon = [](const Side& side) { return side.rows.size() >= 2; };
+  if (std::all_of(model.loops.begin(), model.loops.end(),
+                  [&](const auto& loop) { return std::all_of(loop.begin(), loop.end(), isRibbon); }))
+    types.push_back(PatchType::CurvedDomainGBS);
+  return types;
+}
+
+namespace {
+
+// A control point by its indices.
+struct Ref {
+  int loop = 0, side = 0, row = 0, column = 0;
+  // Orders coincident points; the first names their handle.  Rows first, so
+  // that a handle is in row 0 exactly if it moves a boundary curve.
+  auto key() const { return std::tie(row, loop, side, column); }
+};
+
+// The point `r` names, or nullptr if the model has none.
+const af::Vec3* find(const PatchModel& model, const Ref& r) {
+  if (r.loop < 0 || r.loop >= int(model.loops.size())) return nullptr;
+  const auto& loop = model.loops[std::size_t(r.loop)];
+  if (r.side < 0 || r.side >= int(loop.size())) return nullptr;
+  const Side& side = loop[std::size_t(r.side)];
+  if (r.row < 0 || r.row >= int(side.rows.size()) || r.column < 0 || r.column >= side.columns())
+    return nullptr;
+  return &side.rows[std::size_t(r.row)][std::size_t(r.column)];
+}
+
+const af::Vec3& at(const PatchModel& model, const Ref& r) {
+  if (const af::Vec3* p = find(model, r)) return *p;
+  throw af::Error("the patch has no control point (loop " + std::to_string(r.loop) + ", side " +
+                  std::to_string(r.side) + ", row " + std::to_string(r.row) + ", column " +
+                  std::to_string(r.column) + ")");
+}
+
+// Distance below which two control points are the same point.  Files give
+// shared points separately, with six or so significant digits.
+double coincidenceTolerance(const PatchModel& model) {
+  double size = 0;
+  for (const auto& loop : model.loops)
+    for (const Side& side : loop)
+      for (const auto& row : side.rows)
+        for (const af::Vec3& p : row) size = std::max(size, p.cwiseAbs().maxCoeff());
+  return 1e-5 * size;
+}
+
+// `ref` and the control points of the neighbouring sides that coincide with it.
+//
+// The ribbons of consecutive sides a and b overlap at their common corner: in
+// a consistent control structure, point (row k, column last - j) of a is point
+// (row j, column k) of b — the corner itself for j = k = 0.  Only these
+// candidates are compared, so points that merely happen to touch stay apart.
+std::vector<Ref> coincident(const PatchModel& model, const Ref& ref, double tolerance) {
+  std::vector<Ref> group{ref};
+  const auto& loop = model.loops[std::size_t(ref.loop)];
+  if (loop[0].closed) return group;  // a closed side has no corners
+  const int n = int(loop.size());
+  const auto columns = [&](int side) { return loop[std::size_t(side)].columns(); };
+  for (std::size_t i = 0; i < group.size(); ++i) {  // the group grows while we walk it
+    const Ref r = group[i];
+    const int next = (r.side + 1) % n, prev = (r.side + n - 1) % n;
+    const Ref candidates[] = {{r.loop, next, columns(r.side) - 1 - r.column, r.row},
+                              {r.loop, prev, r.column, columns(prev) - 1 - r.row}};
+    for (const Ref& c : candidates) {
+      const af::Vec3* p = find(model, c);
+      if (p && (*p - at(model, r)).norm() <= tolerance &&
+          std::none_of(group.begin(), group.end(), [&](const Ref& g) { return g.key() == c.key(); }))
+        group.push_back(c);
+    }
+  }
+  return group;
+}
+
+}  // namespace
+
+std::vector<Handle> handles(const PatchModel& model, PatchType type) {
+  std::vector<Handle> result;
+  const auto available = availableTypes(model);
+  if (std::find(available.begin(), available.end(), type) == available.end()) return result;
+
+  const int loops = type == PatchType::CurvedDomainGBS ? int(model.loops.size()) : 1;
+  const auto shown = [&](const Ref& r) { return r.row == 0 || !isTransfinite(type); };
+  const double tolerance = coincidenceTolerance(model);
+  for (Ref r; r.loop < loops; ++r.loop) {
+    const auto& loop = model.loops[std::size_t(r.loop)];
+    for (r.side = 0; r.side < int(loop.size()); ++r.side) {
+      const Side& side = loop[std::size_t(r.side)];
+      for (r.row = 0; r.row < int(side.rows.size()) && shown(r); ++r.row)
+        for (r.column = 0; r.column < side.columns(); ++r.column) {
+          // One handle per group of coincident points: its first shown member.
+          const auto group = coincident(model, r, tolerance);
+          if (std::none_of(group.begin(), group.end(),
+                           [&](const Ref& g) { return shown(g) && g.key() < r.key(); }))
+            result.push_back({Handle::Control, r.loop, r.side, r.row, r.column});
+        }
+    }
+  }
+  if (type == PatchType::GeneralizedBezier) result.push_back({Handle::Center});
+  if (type == PatchType::Midpoint && model.midpoint) result.push_back({Handle::Midpoint});
+  return result;
+}
+
+af::Vec3 position(const PatchModel& model, const Handle& handle) {
+  switch (handle.kind) {
+    case Handle::Control: return at(model, {handle.loop, handle.side, handle.row, handle.column});
+    case Handle::Center:
+      if (model.net) return model.net->center;
+      break;
+    case Handle::Midpoint:
+      if (model.midpoint) return *model.midpoint;
+      break;
+  }
+  throw af::Error("the patch has no such handle");
+}
+
+Change move(PatchModel& model, const Handle& handle, const af::Vec3& to) {
+  if (handle.kind == Handle::Midpoint) {
+    model.midpoint = to;
+    return Change::Interior;
+  }
+  if (handle.kind == Handle::Center) {
+    if (!model.net) throw af::Error("the patch has no central control point");
+    model.net->center = to;
+    return Change::Interior;
+  }
+  const Ref ref{handle.loop, handle.side, handle.row, handle.column};
+  at(model, ref);  // throws if there is no such point
+  Change change = Change::Interior;
+  for (const Ref& r : coincident(model, ref, coincidenceTolerance(model))) {
+    model.loops[std::size_t(r.loop)][std::size_t(r.side)].rows[std::size_t(r.row)][std::size_t(r.column)] = to;
+    if (r.row == 0) change = Change::Boundary;
+  }
+  return change;
+}
+
+std::vector<af::Vec3> controlNet(const PatchModel& model, PatchType type) {
+  std::vector<af::Vec3> segments;
+  const std::size_t loops = type == PatchType::CurvedDomainGBS ? model.loops.size()
+                                                               : std::min<std::size_t>(model.loops.size(), 1);
+  for (std::size_t l = 0; l < loops; ++l)
+    for (const Side& side : model.loops[l]) {
+      const std::size_t rows = isTransfinite(type) ? std::min<std::size_t>(side.rows.size(), 1)
+                                                   : side.rows.size();
+      const std::size_t columns = std::size_t(side.columns());
+      for (std::size_t r = 0; r < rows; ++r) {
+        const auto& row = side.rows[r];
+        // Along the side; a closed side also joins its last point to the first.
+        for (std::size_t c = 0; c + 1 < columns + (side.closed ? 1 : 0); ++c)
+          segments.insert(segments.end(), {row[c], row[(c + 1) % columns]});
+        if (r + 1 < rows)  // across the ribbon
+          for (std::size_t c = 0; c < columns; ++c)
+            segments.insert(segments.end(), {row[c], side.rows[r + 1][c]});
+      }
+    }
+  return segments;
+}
+
+}  // namespace patch

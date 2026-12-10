@@ -1,0 +1,45 @@
+# patchcore — the patch model, its file formats, editing and evaluation.
+#
+# The public headers (include/patch/) use only the framework's geometry kernel
+# types; transfinite, libcdgbs, libgeom and OpenMesh are private to src/.
+
+add_library(patchcore STATIC
+  src/cdgbs.cc
+  src/evaluator.cc
+  src/formats.cc
+  src/model.cc
+  src/transfinite.cc)
+target_include_directories(patchcore PUBLIC include)
+target_link_libraries(patchcore PUBLIC af_geom PRIVATE ams_transfinite ams_libcdgbs)
+af_enable_warnings(patchcore)
+
+if(NOT AMS_BUILD_TESTS)
+  return()
+endif()
+
+# Command-line programs run under node in the browser build (ctest uses
+# CMAKE_CROSSCOMPILING_EMULATOR); NODERAWFS gives them the host's files.
+function(patchcore_program name)
+  add_executable(${name} ${ARGN})
+  target_link_libraries(${name} PRIVATE patchcore)
+  af_enable_warnings(${name})
+  if(EMSCRIPTEN)
+    target_link_options(${name} PRIVATE
+      -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4MB)
+  endif()
+endfunction()
+
+patchcore_program(patchcli cli/patchcli.cc)
+
+# The tests compare against the libraries used directly, so they link them too.
+patchcore_program(patchcore_tests
+  tests/main.cc
+  tests/test_formats.cc
+  tests/test_model.cc
+  tests/test_evaluation.cc
+  tests/test_reference.cc)
+target_link_libraries(patchcore_tests PRIVATE
+  doctest::doctest ams_transfinite ams_transfinite_utils ams_libcdgbs)
+target_compile_definitions(patchcore_tests PRIVATE
+  PATCH_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+add_test(NAME patchcore COMMAND patchcore_tests)
