@@ -1,0 +1,320 @@
+// The template patch and the Hybrid GBS patch: their control net, the
+// placing of interior control points, and their fields.
+#include "samples.hh"
+
+#include <algorithm>
+#include <numeric>
+#include <set>
+
+using namespace patch;
+
+namespace {
+
+Settings settingsFor(PatchType type, int depth, int resolution = 12) {
+  Settings settings = samples::settingsFor(type, resolution);
+  settings.patchDepth = depth;
+  return settings;
+}
+
+std::size_t firstInterior(const Evaluation::TemplateNet& net) {
+  const auto found = std::find(net.interior.begin(), net.interior.end(), char(1));
+  REQUIRE(found != net.interior.end());
+  return std::size_t(found - net.interior.begin());
+}
+
+}  // namespace
+
+TEST_CASE("template types: offered for ribbons, with a well-formed control net") {
+  for (const samples::Sample& sample : samples::kSamples) {
+    INFO(std::string(sample.file));
+    const PatchModel model = samples::load(sample.file);
+    const auto types = availableTypes(model);
+    const bool ribbons = std::find(types.begin(), types.end(), PatchType::CurvedDomainGBS) != types.end();
+    for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS}) {
+      CAPTURE(int(type));
+      REQUIRE((std::find(types.begin(), types.end(), type) != types.end()) == ribbons);
+      if (!ribbons) continue;
+      CHECK(domains(type).empty());
+      CHECK(parameterizations(type).empty());
+      // The handles and the control net of the model are those of its ribbons.
+      CHECK(handles(model, type) == handles(model, PatchType::CurvedDomainGBS));
+      CHECK(controlNet(model, type) == controlNet(model, PatchType::CurvedDomainGBS));
+      CHECK(grouping(type) == Grouping::Ribbon);
+      for (int depth : {4, 5}) {
+        CAPTURE(depth);
+        const auto e = Evaluator().evaluate(model, settingsFor(type, depth));
+        REQUIRE(e->templateNet);
+        const auto& net = *e->templateNet;
+        const std::size_t n = net.points.size();
+        CHECK(n > 0);
+        CHECK(net.classes.size() == n);
+        CHECK(net.interior.size() == n);
+        CHECK(net.placed.size() == n);
+        // Every vertex has its own place in the grids of the sides; an
+        // interior one from row 2 on.
+        REQUIRE(net.places.size() == n);
+        CHECK(std::set<std::array<int, 3>>(net.places.begin(), net.places.end()).size() == n);
+        for (std::size_t v = 0; v < n; ++v) {
+          CHECK(net.places[v][0] >= 0);
+          CHECK(net.places[v][0] < int(e->outline.size()));
+          CHECK((net.places[v][1] >= 2) == bool(net.interior[v]));
+          CHECK(net.places[v][2] >= 0);
+        }
+        CHECK(std::count(net.interior.begin(), net.interior.end(), char(1)) > 0);
+        CHECK(std::count(net.placed.begin(), net.placed.end(), char(1)) == 0);
+        CHECK(net.structure != 0);
+        const double size = e->surface.bounds().diagonal();
+        af::Box3 box = e->surface.bounds();
+        for (const af::Vec3& p : net.points) {
+          REQUIRE(p.allFinite());
+          // A control net stays in the neighbourhood of its patch.
+          CHECK((p - box.center()).norm() < 2 * size);
+        }
+        std::set<std::pair<af::Index, af::Index>> seen;
+        for (const auto& edge : net.edges) {
+          REQUIRE(edge[0] < n);
+          REQUIRE(edge[1] < n);
+          CHECK(edge[0] != edge[1]);
+          CHECK(seen.insert(std::minmax(edge[0], edge[1])).second);
+        }
+        // An interior vertex is two rows or more from every side: never of
+        // the classes of the first two rows.
+        for (std::size_t v = 0; v < n; ++v)
+          if (net.interior[v]) {
+            CHECK(net.classes[v] != NetClass::Corner);
+            CHECK(net.classes[v] != NetClass::Outer);
+          }
+        // The other types have no such net.
+        CHECK_FALSE(Evaluator().evaluate(model, samples::settingsFor(PatchType::CurvedDomainGBS))->templateNet);
+      }
+    }
+  }
+}
+
+TEST_CASE("template types: the depth is checked, and tells the nets apart") {
+  const PatchModel model = samples::load("cagd86.gbp");
+  for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS}) {
+    for (int depth : {-1, 0, 3, 11}) CHECK_THROWS_AS(Evaluator().evaluate(model, settingsFor(type, depth)), af::Error);
+    Evaluator evaluator;
+    const auto four = evaluator.evaluate(model, settingsFor(type, 4));
+    const auto five = evaluator.evaluate(model, settingsFor(type, 5));
+    CHECK(five->templateNet->points.size() > four->templateNet->points.size());
+    CHECK(five->templateNet->structure != four->templateNet->structure);
+    // The same template again: the same structure, also at another resolution.
+    CHECK(Evaluator().evaluate(model, settingsFor(type, 4))->templateNet->structure == four->templateNet->structure);
+    CHECK(Evaluator().evaluate(model, settingsFor(type, 4, 17))->templateNet->structure ==
+          four->templateNet->structure);
+  }
+  // The depth elevation of control points is for Bezier templates.
+  Settings settings = settingsFor(PatchType::TemplateGBS, 4);
+  settings.templateInterior = Settings::TemplateInterior::Elevation;
+  CHECK_NOTHROW(Evaluator().evaluate(model, settings));
+  settings.templateType = Settings::TemplateType::BSpline;
+  CHECK_THROWS_AS(Evaluator().evaluate(model, settings), af::Error);
+  CHECK_THROWS_AS(Evaluator().evaluate(samples::load("VShape_hole.mgbs"), settings), af::Error);
+}
+
+TEST_CASE("template types: the Hybrid patch interpolates the ribbons like the GBS patch") {
+  for (const char* file : {"cagd86.gbp", "patch-1.mgbs", "DoubleVB.gbs"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    const auto gbs = Evaluator().evaluate(model, samples::settingsFor(PatchType::CurvedDomainGBS));
+    const auto hybrid = Evaluator().evaluate(model, settingsFor(PatchType::HybridGBS, 4));
+    // The same domain and mesh ...
+    REQUIRE(hybrid->surface.triangles == gbs->surface.triangles);
+    CHECK(hybrid->domain == gbs->domain);
+    // ... the same boundary, another interior.
+    const double size = gbs->surface.bounds().diagonal();
+    std::set<af::Index> boundary;
+    for (const auto& edge : samples::boundaryEdges(gbs->surface)) boundary.insert(edge[0]);
+    double onBoundary = 0, inside = 0;
+    for (std::size_t v = 0; v < gbs->surface.points.size(); ++v) {
+      const double d = (hybrid->surface.points[v] - gbs->surface.points[v]).norm();
+      (boundary.count(af::Index(v)) ? onBoundary : inside) = std::max(boundary.count(af::Index(v)) ? onBoundary : inside, d);
+    }
+    CHECK(onBoundary < 1e-9 * size);
+    CHECK(inside > 1e-6 * size);
+    CHECK(inside < 0.2 * size);
+  }
+}
+
+TEST_CASE("template types: placing interior control points") {
+  for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS}) {
+    CAPTURE(int(type));
+    PatchModel model = samples::load("cagd86.gbp");
+    const Settings settings = settingsFor(type, 5);
+    Evaluator evaluator;
+    const auto before = evaluator.evaluate(model, settings);
+    const auto& net = *before->templateNet;
+    const double size = before->surface.bounds().diagonal();
+    const std::size_t vertex = firstInterior(net);
+    const af::Vec3 to = net.points[vertex] + af::Vec3(0.02, -0.03, 0.1) * size;
+
+    // Only interior control points can be placed, and only where there are any.
+    const auto exterior = std::size_t(std::find(net.interior.begin(), net.interior.end(), char(0)) - net.interior.begin());
+    REQUIRE(exterior < net.interior.size());
+    PatchModel untouched = model;
+    CHECK_THROWS_AS(moveTemplatePoint(untouched, *before, exterior, to), af::Error);
+    CHECK_THROWS_AS(moveTemplatePoint(untouched, *before, net.points.size(), to), af::Error);
+    CHECK_THROWS_AS(moveTemplatePoint(untouched, *before, vertex, af::Vec3(0, std::nan(""), 0)), af::Error);
+    const auto gbs = Evaluator().evaluate(model, samples::settingsFor(PatchType::CurvedDomainGBS));
+    CHECK_THROWS_AS(moveTemplatePoint(untouched, *gbs, 0, to), af::Error);
+    CHECK(untouched.templatePoints.empty());
+    CHECK(untouched.templateStructure == 0);
+
+    CHECK(moveTemplatePoint(model, *before, vertex, to) == Change::Interior);
+    CHECK(model.templatePoints.size() == 1);
+    CHECK(model.templateStructure == net.structure);
+    const auto after = evaluator.evaluate(model, settings, Change::Interior);
+    const auto& moved = *after->templateNet;
+    // The point is where it was put, and marked; the patch follows; the
+    // domain, the boundary of the patch and the exterior of the net stay.
+    CHECK((moved.points[vertex] - to).norm() < 1e-12 * size);
+    CHECK(moved.placed[vertex]);
+    CHECK(std::count(moved.placed.begin(), moved.placed.end(), char(1)) == 1);
+    CHECK(moved.structure == net.structure);
+    CHECK(after->domain == before->domain);
+    CHECK(after->surface.triangles == before->surface.triangles);
+    CHECK(samples::distance(after->surface.points, before->surface.points) > 1e-3 * size);
+    for (const auto& edge : samples::boundaryEdges(before->surface))
+      CHECK((after->surface.points[edge[0]] - before->surface.points[edge[0]]).norm() < 1e-9 * size);
+    bool othersFollow = false;
+    for (std::size_t v = 0; v < net.points.size(); ++v) {
+      const double d = (moved.points[v] - net.points[v]).norm();
+      if (!net.interior[v]) CHECK(d < 1e-9 * size);
+      else if (v != vertex) othersFollow |= d > 1e-6 * size;
+    }
+    CHECK(othersFollow);  // (the smoothing lets them)
+
+    // An interior update gives what a fresh evaluation gives.
+    const auto fresh = Evaluator().evaluate(model, settings);
+    CHECK(samples::distance(after->surface.points, fresh->surface.points) < 1e-9 * size);
+    CHECK(samples::distance(moved.points, fresh->templateNet->points) < 1e-9 * size);
+
+    // The placed point stays through an edit of the ribbons (an interior
+    // row: the domain and the template stay) ...
+    const Handle inner{Handle::Control, 0, 0, 2, 2};
+    REQUIRE(move(model, inner, position(model, inner) + af::Vec3(0, 0, 0.05 * size)) == Change::Interior);
+    const auto edited = evaluator.evaluate(model, settings, Change::Interior);
+    CHECK((edited->templateNet->points[vertex] - to).norm() < 1e-12 * size);
+    CHECK(samples::distance(edited->surface.points, Evaluator().evaluate(model, settings)->surface.points) < 1e-9 * size);
+    // ... and through a change of the resolution (the same template) ...
+    Settings finer = settings;
+    finer.resolution = 17;
+    const auto refined = evaluator.evaluate(model, finer);
+    CHECK(refined->warning.empty());
+    CHECK((refined->templateNet->points[vertex] - to).norm() < 1e-12 * size);
+    // ... but means nothing in the template of another depth: it is left
+    // out, with a note, and forgotten when a point of that template is placed.
+    Settings deeper = settings;
+    deeper.patchDepth = 6;
+    const auto other = evaluator.evaluate(model, deeper);
+    CHECK(other->warning.find("another template") != std::string::npos);
+    CHECK(std::count(other->templateNet->placed.begin(), other->templateNet->placed.end(), char(1)) == 0);
+    PatchModel plain = model;
+    plain.templatePoints.clear();
+    CHECK(samples::distance(other->surface.points, Evaluator().evaluate(plain, deeper)->surface.points) < 1e-9 * size);
+    CHECK(model.templatePoints.size() == 1);  // kept: going back to depth 5 finds it again
+    CHECK(evaluator.evaluate(model, settings)->templateNet->placed[vertex]);
+    const std::size_t second = firstInterior(*other->templateNet);
+    moveTemplatePoint(model, *other, second, other->templateNet->points[second] + af::Vec3(0, 0, 0.1 * size));
+    CHECK(model.templatePoints.size() == 1);
+    CHECK(model.templatePoints.count(other->templateNet->places[second]) == 1);
+    CHECK(model.templateStructure == other->templateNet->structure);
+  }
+}
+
+TEST_CASE("template types: placed points are kept by every way of setting the interior") {
+  using Interior = Settings::TemplateInterior;
+  for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS})
+    for (Interior interior : {Interior::Smoothing, Interior::Elevation, Interior::GuideGBS, Interior::GuideBiharmonic}) {
+      CAPTURE(int(type));
+      CAPTURE(int(interior));
+      PatchModel model = samples::load("cagd86.gbp");
+      Settings settings = settingsFor(type, 5);
+      settings.templateInterior = interior;
+      Evaluator evaluator;
+      const auto before = evaluator.evaluate(model, settings);
+      const double size = before->surface.bounds().diagonal();
+      const std::size_t vertex = firstInterior(*before->templateNet);
+      const af::Vec3 to = before->templateNet->points[vertex] + af::Vec3(0, 0, 0.1 * size);
+      moveTemplatePoint(model, *before, vertex, to);
+      const auto after = evaluator.evaluate(model, settings, Change::Interior);
+      CHECK((after->templateNet->points[vertex] - to).norm() < 1e-12 * size);
+      CHECK(samples::distance(after->surface.points, before->surface.points) > 1e-4 * size);
+    }
+}
+
+TEST_CASE("template types: the depth a Hybrid patch needs") {
+  const PatchModel three = samples::load("cagd86.gbp"), two = samples::load("patch-1.mgbs");
+  REQUIRE(three.loops[0][0].rows.size() == 3);
+  REQUIRE(two.loops[0][0].rows.size() == 2);
+  CHECK(hybridDepth(three) == 5);
+  CHECK(hybridDepth(two) == 4);
+  const auto deficiency = [](const PatchModel& model, PatchType type, int depth, std::string& warning) {
+    const auto e = Evaluator().evaluate(model, settingsFor(type, depth));
+    warning = e->warning;
+    const auto d = e->field({FieldId::Deficiency});
+    return *std::min_element(d.begin(), d.end());
+  };
+  std::string warning;
+  // Below that depth the exterior weighs more than 1 inside, which is said.
+  CHECK(deficiency(three, PatchType::HybridGBS, 4, warning) < -0.1);
+  CHECK(warning.find("negative weight") != std::string::npos);
+  CHECK(deficiency(three, PatchType::HybridGBS, 5, warning) > -0.01);
+  CHECK(warning.empty());
+  CHECK(deficiency(two, PatchType::HybridGBS, 4, warning) > -0.01);
+  CHECK(warning.empty());
+  // The template patch has its own two exterior rows, whatever the ribbons.
+  CHECK(deficiency(three, PatchType::TemplateGBS, 4, warning) > -0.01);
+  CHECK(warning.empty());
+}
+
+TEST_CASE("template types: fields") {
+  for (const char* file : {"cagd86.gbp", "DoubleVB.gbs", "VShape_hole.mgbs"})
+    for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS}) {
+      INFO(std::string(file));
+      CAPTURE(int(type));
+      const PatchModel model = samples::load(file);
+      // (Depth 5: cagd86.gbp has ribbons of three rows, see hybridDepth().)
+      const auto e = Evaluator().evaluate(model, settingsFor(type, 5));
+      CHECK(e->warning.empty());
+      const auto gbs = Evaluator().evaluate(model, samples::settingsFor(PatchType::CurvedDomainGBS));
+      const std::size_t n = e->surface.points.size();
+      CHECK(e->has(FieldId::S));
+      CHECK(e->has(FieldId::H));
+      CHECK(e->has(FieldId::SideBlend));
+      CHECK(e->has(FieldId::Deficiency));
+      // Only the Hybrid patch blends the control points of the ribbons as they are.
+      CHECK(e->has(FieldId::ControlBlend) == (type == PatchType::HybridGBS));
+      if (type == PatchType::TemplateGBS) CHECK_THROWS_AS(e->field({FieldId::ControlBlend, 0, 0, 0, 0}), af::Error);
+      else CHECK(e->field({FieldId::ControlBlend, 0, 0, 0, 0}).size() == n);
+
+      // The side blends and the deficiency make up 1; the deficiency is what
+      // the interior control points get: none on the boundary, some inside.
+      std::vector<double> total(n, 0.0);
+      for (int loop = 0; loop < e->loops(); ++loop)
+        for (int side = 0; side < e->sides(loop); ++side) {
+          const auto blend = e->field({FieldId::SideBlend, loop, side});
+          REQUIRE(blend.size() == n);
+          for (std::size_t v = 0; v < n; ++v) {
+            CHECK(blend[v] >= -1e-12);
+            total[v] += blend[v];
+          }
+          if (e->domain == gbs->domain) {  // (a hole is not placed the same way twice)
+            CHECK(e->field({FieldId::S, loop, side}) == gbs->field({FieldId::S, loop, side}));
+            CHECK(e->field({FieldId::H, loop, side}) == gbs->field({FieldId::H, loop, side}));
+          }
+        }
+      const auto deficiency = e->field({FieldId::Deficiency});
+      std::set<af::Index> boundary;
+      for (const auto& edge : samples::boundaryEdges(e->surface)) boundary.insert(edge[0]);
+      double largest = 0;
+      for (std::size_t v = 0; v < n; ++v) {
+        CHECK(total[v] + deficiency[v] == doctest::Approx(1.0).epsilon(1e-12));
+        if (boundary.count(af::Index(v))) CHECK(std::abs(deficiency[v]) < 1e-9);
+        largest = std::max(largest, deficiency[v]);
+      }
+      CHECK(largest > 0.05);
+    }
+}

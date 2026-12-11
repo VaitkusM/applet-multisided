@@ -14,7 +14,7 @@ namespace {
 // Every combination of domain and parameterization offered for `type`.
 std::vector<Settings> combinations(PatchType type, int resolution) {
   Settings settings = samples::settingsFor(type, resolution);
-  if (type == PatchType::CurvedDomainGBS) return {settings};
+  if (overCurvedDomain(type)) return {settings};
   std::vector<Settings> all;
   for (DomainType domain : domains(type))
     for (ParamType parameterization : parameterizations(type)) {
@@ -90,7 +90,7 @@ void checkEvaluation(const PatchModel& model, const Settings& settings, const Ev
   CHECK(meshArea.normalized().dot(loopArea.normalized()) > 0.9);
 
   // The outline: one polyline per side, joined around each loop.
-  const std::size_t loops = settings.type == PatchType::CurvedDomainGBS ? model.loops.size() : 1;
+  const std::size_t loops = overCurvedDomain(settings.type) ? model.loops.size() : 1;
   REQUIRE(e.loops() == int(loops));
   std::size_t first = 0;
   for (int l = 0; l < e.loops(); ++l) {
@@ -118,7 +118,9 @@ void checkEvaluation(const PatchModel& model, const Settings& settings, const Ev
     offCurve = std::max(offCurve, d);
     longest = std::max(longest, (mesh.points[edge[1]] - mesh.points[edge[0]]).norm());
   }
-  CHECK(offCurve < 1e-4 * size);
+  // (The template patch has its own exterior control points, fitted to the
+  // ribbons: it approximates the boundary curves unless they are Bezier.)
+  CHECK(offCurve < (settings.type == PatchType::TemplateGBS ? 1e-2 : 1e-4) * size);
   for (const auto& curve : curves)
     for (std::size_t i = 0; i < curve.size(); i += 8) {
       double d = std::numeric_limits<double>::infinity();
@@ -195,7 +197,7 @@ TEST_CASE("every offered combination evaluates, interpolates the boundary and ha
       // surface normal at a corner from the two tangents there, so they are
       // ill-defined for it (some combinations give non-finite points, which
       // the Evaluator reports); only CD-GBS, which merges such sides, is checked.
-      if (std::string(sample.file) == "pd-pocket.mgbs" && type != PatchType::CurvedDomainGBS) continue;
+      if (std::string(sample.file) == "pd-pocket.mgbs" && !overCurvedDomain(type)) continue;
       for (const Settings& settings : combinations(type, 8)) {
         INFO(std::string(sample.file));
         CAPTURE(int(type));
@@ -205,7 +207,7 @@ TEST_CASE("every offered combination evaluates, interpolates the boundary and ha
         checkEvaluation(model, settings, *evaluation);
         checkFields(*evaluation);
         CHECK(evaluation->has(FieldId::Deficiency) ==
-              (type == PatchType::Midpoint || type == PatchType::GeneralizedBezier || type == PatchType::CurvedDomainGBS));
+              (type == PatchType::Midpoint || type == PatchType::GeneralizedBezier || overCurvedDomain(type)));
         CHECK(evaluation->midpoint.has_value() == (type == PatchType::Midpoint));
       }
     }
@@ -540,8 +542,8 @@ TEST_CASE("h-widths are reported per evaluated side") {
     INFO(std::string(sample.file));
     const PatchModel model = samples::load(sample.file);
     for (PatchType type : sample.types) {
-      if (std::string(sample.file) == "pd-pocket.mgbs" && type != PatchType::CurvedDomainGBS) continue;
-      if (type != PatchType::CurvedDomainGBS) {
+      if (std::string(sample.file) == "pd-pocket.mgbs" && !overCurvedDomain(type)) continue;
+      if (!overCurvedDomain(type)) {
         CHECK(fresh(model, samples::settingsFor(type, 4))->hWidths.empty());
         continue;
       }

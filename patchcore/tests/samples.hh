@@ -31,17 +31,21 @@ inline std::vector<PatchType> with(std::vector<PatchType> types, std::initialize
   return types;
 }
 
+// The types over the curved domain, which every model with ribbons offers.
+inline const std::initializer_list<PatchType> kCurved{PatchType::CurvedDomainGBS, PatchType::TemplateGBS,
+                                                      PatchType::HybridGBS};
+
 inline const std::vector<Sample> kSamples{
     {"cagd86.lop", 1, 5, kTransfinite},
     {"pocket6sided.lop", 1, 6, kTransfinite},
-    {"cagd86.gbp", 1, 5, with(kTransfinite, {PatchType::GeneralizedBezier, PatchType::CurvedDomainGBS})},
-    {"Pocket6.gbp", 1, 6, with(kTransfinite, {PatchType::GeneralizedBezier, PatchType::CurvedDomainGBS})},
-    {"patch-1.mgbs", 1, 4, with(kTransfinite, {PatchType::CurvedDomainGBS})},
-    {"pd-pocket.mgbs", 1, 8, with(kTransfinite, {PatchType::CurvedDomainGBS})},  // two smooth corners
-    {"DoubleVB.gbs", 1, 8, with(kTransfinite, {PatchType::CurvedDomainGBS})},
-    {"Pocket.cgb", 1, 8, with(kTransfinite, {PatchType::CurvedDomainGBS})},
-    {"threeloops.mlp", 3, 4, {PatchType::CurvedDomainGBS}},
-    {"VShape_hole.mgbs", 2, 6, {PatchType::CurvedDomainGBS}},
+    {"cagd86.gbp", 1, 5, with(with(kTransfinite, {PatchType::GeneralizedBezier}), kCurved)},
+    {"Pocket6.gbp", 1, 6, with(with(kTransfinite, {PatchType::GeneralizedBezier}), kCurved)},
+    {"patch-1.mgbs", 1, 4, with(kTransfinite, kCurved)},
+    {"pd-pocket.mgbs", 1, 8, with(kTransfinite, kCurved)},  // two smooth corners
+    {"DoubleVB.gbs", 1, 8, with(kTransfinite, kCurved)},
+    {"Pocket.cgb", 1, 8, with(kTransfinite, kCurved)},
+    {"threeloops.mlp", 3, 4, kCurved},
+    {"VShape_hole.mgbs", 2, 6, kCurved},
 };
 
 inline std::string path(const std::string& file) { return std::string(PATCH_DATA_DIR) + "/" + file; }
@@ -62,7 +66,7 @@ inline patch::Settings settingsFor(PatchType type, int resolution = 12) {
   patch::Settings settings;
   settings.type = type;
   settings.resolution = resolution;
-  if (type != PatchType::CurvedDomainGBS) {
+  if (!patch::overCurvedDomain(type)) {
     settings.domain = patch::domains(type).front();
     settings.parameterization = patch::parameterizations(type).front();
   }

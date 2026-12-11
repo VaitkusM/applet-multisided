@@ -15,7 +15,7 @@ std::vector<DomainType> domains(PatchType type) {
     case PatchType::GeneralizedCoons:
     case PatchType::Midpoint:
     case PatchType::GeneralizedBezier: return {Regular, Circular, Angular};
-    case PatchType::CurvedDomainGBS: break;
+    default: break;  // the curved domain is computed from the ribbons
   }
   return {};
 }
@@ -38,9 +38,16 @@ std::vector<ParamType> parameterizations(PatchType type) {
     case PatchType::GeneralizedCoons: return {Interconnected, Barycentric, MeanValue, ConstrainedBarycentric};
     case PatchType::Midpoint:
     case PatchType::GeneralizedBezier: return {Barycentric, MeanValue, ConstrainedBarycentric};
-    case PatchType::CurvedDomainGBS: break;
+    default: break;
   }
   return {};
+}
+
+int hybridDepth(const PatchModel& model) {
+  std::size_t rows = 2;
+  for (const auto& loop : model.loops)
+    for (const Side& side : loop) rows = std::max(rows, side.rows.size());
+  return std::max(4, int(2 * rows) - 1);
 }
 
 Settings defaults(const PatchModel& model) {
@@ -100,6 +107,18 @@ std::vector<SideValues> Evaluation::sideValues(std::size_t vertex) const {
   return source->sideValues(vertex);
 }
 
+Change moveTemplatePoint(PatchModel& model, const Evaluation& evaluation, std::size_t vertex, const af::Vec3& to) {
+  const auto& net = evaluation.templateNet;
+  if (!net || vertex >= net->points.size() || !net->interior[vertex])
+    throw af::Error("the patch has no such interior control point");
+  if (!to.allFinite()) throw af::Error("a control point must be at a finite position");
+  // Points placed in a template of another structure mean nothing in this one.
+  if (model.templateStructure != net->structure) model.templatePoints.clear();
+  model.templateStructure = net->structure;
+  model.templatePoints[net->places[vertex]] = to;
+  return Change::Interior;
+}
+
 std::vector<af::TriMesh> Evaluation::ribbonSurfaces(double length, int along, int across) const {
   if (!(length > 0 && length <= 1)) throw af::Error("the length of the ribbon surfaces must be in (0, 1]");
   // (The upper bound keeps the vertex indices far from overflow.)
@@ -128,7 +147,9 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
   if (const std::string problem = defect(model); !problem.empty()) throw af::Error(problem);
   if (!contains(availableTypes(model), settings.type))
     throw af::Error("the model cannot be shown as this patch type");
-  const bool cdgbs = settings.type == PatchType::CurvedDomainGBS;
+  const bool cdgbs = overCurvedDomain(settings.type);
+  if (hasTemplateNet(settings.type) && (settings.patchDepth < 4 || settings.patchDepth > 10))
+    throw af::Error("the depth of a template patch must be between 4 and 10");
   if (!cdgbs && !(contains(domains(settings.type), settings.domain) &&
                   contains(parameterizations(settings.type), settings.parameterization)))
     throw af::Error("this domain or parameterization is not valid for the patch type");
@@ -141,7 +162,7 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
     throw af::Error("an h-width setting is not a number");
 
   State& state = *state_;
-  const bool sameBackend = state.valid && cdgbs == (state.settings.type == PatchType::CurvedDomainGBS);
+  const bool sameBackend = state.valid && cdgbs == overCurvedDomain(state.settings.type);
   if (!state.valid || state.settings != settings) change = Change::Everything;
   // If this evaluation fails, the backend may be left half-updated: the next
   // one must start from scratch.

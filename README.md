@@ -4,7 +4,8 @@ A browser applet for viewing and editing **one ribbon-based multi-sided
 surface patch**: side-based, generalized Coons, midpoint and Generalized
 Bezier patches from [transfinite](https://github.com/salvipeter/transfinite),
 and Generalized B-spline patches over curved domains, with holes, from
-[libcdgbs](https://github.com/VaitkusM/libcdgbs).  Built on
+[libcdgbs](https://github.com/VaitkusM/libcdgbs) — also with the interior
+control points of a medial-axis template (Template GBS, Hybrid GBS).  Built on
 [applet-framework](https://github.com/VaitkusM/applet-framework): the same
 C++ runs in the browser (WebAssembly) and on the desktop.
 
@@ -21,9 +22,9 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   (`.bzr`), which are simply displayed. Open a file, drop it onto the page, or
   pick one of the bundled samples.
 - **Shows the same data as different patches.** *Type* switches between
-  side-based, generalized Coons, midpoint, Generalized Bezier and curved-domain
-  GBS patches, as far as the data allows; a curve loop gets ribbons generated
-  for the curved-domain patch. For the first four, *Domain* (regular, circular,
+  side-based, generalized Coons, midpoint, Generalized Bezier, curved-domain
+  GBS, Template GBS and Hybrid GBS patches, as far as the data allows; a curve
+  loop gets ribbons generated for the patches over the curved domain. For the first four, *Domain* (regular, circular,
   angular polygon) and *Parameters* (bilinear, Wachspress, mean value,
   interconnected, parallel, constrained barycentric) offer every combination
   that is valid for the type.
@@ -31,6 +32,19 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   ribbon rows or the control net (yellow) are dragged in 3D; the patch follows
   while dragging. Transfinite ribbons have a length slider per side, and the
   midpoint patch a draggable central point.
+- **Adds interior control.** *Template GBS* and *Hybrid GBS* are libcdgbs's
+  patches with the interior control points of the medial-axis template of
+  the curved domain. *Template depth* (4 to 8) sets how many there are,
+  *Template type* the Bezier or B-spline kind of template, *Interior* how
+  they are computed: by smoothing the control net, by depth elevation
+  (Bezier templates), or by a fit to the GBS or the biharmonic surface of the
+  ribbons. The Template patch has its own control net, shown whole in the
+  class colours, and only approximates the ribbons; the Hybrid patch keeps
+  the ribbons, which it interpolates, and shows the interior points of the
+  net. Drag an interior control point and it stays where you put it (shown
+  in white) while the others follow; *Reset interior points* forgets that.
+  For the Hybrid patch the ribbons are given the depth as their cross-degree,
+  as the library asks; it starts at a depth with room for the ribbons' rows.
 - **Inspects the construction.** The *Domain* window shows the parametric
   domain with its mesh. Under *Inspect*, tick what to see as iso-lines, on the
   surface and in the domain at once: the distance parameter `h` and the side
@@ -91,9 +105,18 @@ Julia like every applet of the framework
 ([embedding](https://github.com/VaitkusM/applet-framework/blob/main/docs/embedding.md),
 [scripting](https://github.com/VaitkusM/applet-framework/blob/main/docs/scripting.md)).
 Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
-`patch.inspect`, `patch.examine` and `patch.field`; `af.call('help')` describes them.
+`patch.inspect`, `patch.examine`, `patch.net` and `patch.field`; `af.call('help')` describes them.
 
 ## Limits of this version
+
+- Template GBS and Hybrid GBS use libcdgbs's defaults for the smoothing
+  order, the weight of the guide fit and the template's own `mu` rule; the
+  subdivision surface of the template is not offered. An interior control
+  point placed by hand is remembered by its place in the net (side, row,
+  column): it is left out, with a note, while a template of another depth or
+  structure is shown. On a domain with holes these patches can look poor
+  near a hole at low depths. Patches cannot be saved, and neither can the
+  placed points.
 
 - One patch at a time; patches cannot be saved.
 - The transfinite types compute their ribbons from the boundary curves; inner

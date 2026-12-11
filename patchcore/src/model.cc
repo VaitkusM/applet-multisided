@@ -76,7 +76,7 @@ std::vector<PatchType> availableTypes(const PatchModel& model) {
   const auto isRibbon = [](const Side& side) { return side.rows.size() >= 2; };
   if (std::all_of(model.loops.begin(), model.loops.end(),
                   [&](const auto& loop) { return std::all_of(loop.begin(), loop.end(), isRibbon); }))
-    types.push_back(PatchType::CurvedDomainGBS);
+    types.insert(types.end(), {PatchType::CurvedDomainGBS, PatchType::TemplateGBS, PatchType::HybridGBS});
   return types;
 }
 
@@ -155,7 +155,7 @@ struct NetPoint {
 };
 template <class Visit>
 void forEachNetSegment(const PatchModel& model, PatchType type, Visit&& visit) {
-  const std::size_t loops = type == PatchType::CurvedDomainGBS ? model.loops.size()
+  const std::size_t loops = overCurvedDomain(type) ? model.loops.size()
                                                                : std::min<std::size_t>(model.loops.size(), 1);
   for (std::size_t l = 0; l < loops; ++l)
     for (std::size_t s = 0; s < model.loops[l].size(); ++s) {
@@ -180,7 +180,7 @@ std::vector<Handle> handles(const PatchModel& model, PatchType type) {
   const auto available = availableTypes(model);
   if (std::find(available.begin(), available.end(), type) == available.end()) return result;
 
-  const int loops = type == PatchType::CurvedDomainGBS ? int(model.loops.size()) : 1;
+  const int loops = overCurvedDomain(type) ? int(model.loops.size()) : 1;
   const auto shown = [&](const Ref& r) { return r.row == 0 || !isTransfinite(type); };
   const double tolerance = coincidenceTolerance(model);
   for (Ref r; r.loop < loops; ++r.loop) {

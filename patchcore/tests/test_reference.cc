@@ -4,6 +4,7 @@
 
 #include <io.hh>  // transfinite's readers
 #include <libcdgbs/SurfGBS.hpp>
+#include <libcdgbs/TemplatePatch.hpp>
 #include <transfinite/domain.hh>
 #include <transfinite/surface-generalized-bezier.hh>
 #include <transfinite/surface-generalized-coons.hh>
@@ -38,8 +39,16 @@ std::vector<af::Vec3> transfiniteReference(const char* file, int resolution) {
 // patchcore adds: the domain boundary is rounded to single precision before
 // meshing (see CdgbsBackend::rebuild).  Without that step Triangle places
 // some vertices elsewhere, on this as on any other change in the last bits.
+//
+// With `options` the result is the template or Hybrid GBS patch of
+// libcdgbs::evaluateTemplatePatchMesh() instead (the ribbons loaded with the
+// depth as their cross-degree for the Hybrid kind, as that asks for), and
+// `net`, if given, receives the control point of every template vertex as
+// libcdgbs::writeTemplateOBJ() draws the net.
 std::vector<af::Vec3> cdgbsReference(const std::string& file, int resolution,
-                                     std::vector<std::array<double, 2>>& hWidths) {
+                                     std::vector<std::array<double, 2>>& hWidths,
+                                     const libcdgbs::TemplatePatchOptions* options = nullptr,
+                                     std::vector<af::Vec3>* net = nullptr) {
   using libcdgbs::SurfGBS;
   const auto read = [&](SurfGBS& surf, const SurfGBS::InputParams& params) {
     const std::string format = af::formatOf(file), path = samples::path(file);
@@ -65,6 +74,8 @@ std::vector<af::Vec3> cdgbsReference(const std::string& file, int resolution,
     }
   params = SurfGBS::InputParams();
   params.target_length = length / double(sides) / resolution;
+  if (options && options->kind == libcdgbs::TemplatePatchOptions::Kind::Hybrid)
+    params.cross_degree = std::size_t(options->depth);
 
   SurfGBS surf;
   REQUIRE(read(surf, params));
@@ -75,7 +86,29 @@ std::vector<af::Vec3> cdgbsReference(const std::string& file, int resolution,
   surf.compute_domain_mesh();
   REQUIRE(surf.compute_local_parameters());
   surf.compute_blend_functions();
-  REQUIRE(surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS));
+  if (options) {
+    libcdgbs::TemplatePatch patch;
+    std::string error;
+    const bool ok = libcdgbs::evaluateTemplatePatchMesh(surf, *options, surf.meshSurface, &patch, &error);
+    REQUIRE_MESSAGE(ok, error);
+    if (net)
+      for (std::size_t v = 0; v < patch.tpl.vertices.size(); ++v) {
+        Geometry::Point3D point = patch.cps.interior[v];
+        if (patch.layers.layer[v] < 2) {
+          point = Geometry::Point3D(0, 0, 0);
+          std::size_t copies = 0;
+          for (const auto& e : patch.layers.entries[v])
+            if (e.row == patch.layers.layer[v]) {
+              point += patch.cps.exterior[e.side][std::size_t(e.row)][std::size_t(e.col)];
+              ++copies;
+            }
+          point = point / double(copies);
+        }
+        net->push_back(samples::vec(point));
+      }
+  } else {
+    REQUIRE(surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS));
+  }
   for (const auto& loop : surf.h_widths) hWidths.insert(hWidths.end(), loop.begin(), loop.end());
   std::vector<af::Vec3> result;
   for (const auto v : surf.meshSurface.vertices()) {
@@ -154,6 +187,69 @@ TEST_CASE("ribbon files evaluate as libcdgbs evaluates them") {
   }
 }
 
+// The template and the Hybrid GBS patch are assembled here from the library's
+// steps (so that an interior change need not repeat those that depend on the
+// domain alone); the library's own pipeline must give the same.
+TEST_CASE("template and Hybrid GBS patches evaluate as libcdgbs evaluates them") {
+  using Options = libcdgbs::TemplatePatchOptions;
+  using Interior = Settings::TemplateInterior;
+  struct Case {
+    const char* file;
+    PatchType type;
+    int depth;
+    Settings::TemplateType templateType;
+    Interior interior;
+  };
+  const PatchType T = PatchType::TemplateGBS, H = PatchType::HybridGBS;
+  const auto Auto = Settings::TemplateType::Auto, Bezier = Settings::TemplateType::Bezier,
+             BSpline = Settings::TemplateType::BSpline;
+  const std::vector<Case> cases{
+      {"cagd86.gbp", T, 4, Auto, Interior::Smoothing},      {"cagd86.gbp", H, 4, Auto, Interior::Smoothing},
+      {"cagd86.gbp", T, 5, Auto, Interior::Elevation},      {"cagd86.gbp", H, 6, Auto, Interior::Elevation},
+      {"cagd86.gbp", T, 5, BSpline, Interior::GuideGBS},    {"cagd86.gbp", H, 5, BSpline, Interior::Smoothing},
+      {"Pocket6.gbp", H, 5, Auto, Interior::GuideGBS},      {"Pocket6.gbp", T, 4, Bezier, Interior::GuideBiharmonic},
+      {"patch-1.mgbs", T, 6, Auto, Interior::Smoothing},    {"patch-1.mgbs", H, 4, Auto, Interior::GuideBiharmonic},
+      {"pd-pocket.mgbs", T, 4, Auto, Interior::Smoothing},  {"pd-pocket.mgbs", H, 5, Auto, Interior::GuideGBS},
+      {"DoubleVB.gbs", T, 5, Auto, Interior::GuideGBS},     {"DoubleVB.gbs", H, 4, Auto, Interior::Smoothing},
+      {"Pocket.cgb", H, 5, Auto, Interior::Smoothing},      {"threeloops.mlp", T, 4, Auto, Interior::Smoothing},
+      {"threeloops.mlp", H, 5, Auto, Interior::Smoothing},  {"VShape_hole.mgbs", T, 5, Auto, Interior::GuideGBS},
+      {"VShape_hole.mgbs", H, 4, Auto, Interior::Smoothing},
+  };
+  for (const Case& c : cases) {
+    INFO(std::string(c.file));
+    CAPTURE(int(c.type));
+    CAPTURE(c.depth);
+    CAPTURE(int(c.interior));
+    const int resolution = 10;
+    Settings settings = samples::settingsFor(c.type, resolution);
+    settings.patchDepth = c.depth;
+    settings.templateType = c.templateType;
+    settings.templateInterior = c.interior;
+    const auto evaluation = Evaluator().evaluate(samples::load(c.file), settings);
+    const double size = evaluation->surface.bounds().diagonal();
+
+    Options options;
+    options.depth = c.depth;
+    options.kind = c.type == H ? Options::Kind::Hybrid : Options::Kind::Template;
+    options.type = c.templateType == Auto ? Options::Type::Auto
+                   : c.templateType == Bezier ? Options::Type::Bezier
+                                              : Options::Type::BSpline;
+    options.interior = c.interior == Interior::Smoothing   ? Options::Interior::Smoothing
+                       : c.interior == Interior::Elevation ? Options::Interior::Elevation
+                       : c.interior == Interior::GuideGBS  ? Options::Interior::GuideGBS
+                                                           : Options::Interior::GuideBiharmonic;
+    std::vector<af::Vec3> reference, net;
+    std::vector<std::array<double, 2>> hWidths;
+    {
+      const QuietStdout quiet;
+      reference = cdgbsReference(c.file, resolution, hWidths, &options, &net);
+    }
+    CHECK(samples::distance(evaluation->surface.points, reference) < 1e-9 * size);
+    REQUIRE(evaluation->templateNet);
+    CHECK(samples::distance(evaluation->templateNet->points, net) < 1e-9 * size);
+  }
+}
+
 // --- Desktop build = WebAssembly build -----------------------------------------
 //
 // Both builds must reproduce the vertex positions below (computed by the
@@ -190,13 +286,14 @@ void forEachReproducible(Visit visit) {
   for (const auto& sample : samples::kSamples)
     for (PatchType type : sample.types) {
       if (sample.loops > 1) continue;
-      if (std::string(sample.file) == "pd-pocket.mgbs" && type != PatchType::CurvedDomainGBS) continue;
+      if (std::string(sample.file) == "pd-pocket.mgbs" && !overCurvedDomain(type)) continue;
       visit(sample.file, type);
     }
 }
 
 const PatchType SB = PatchType::SideBased, GC = PatchType::GeneralizedCoons, MP = PatchType::Midpoint,
-                GB = PatchType::GeneralizedBezier, CD = PatchType::CurvedDomainGBS;
+                GB = PatchType::GeneralizedBezier, CD = PatchType::CurvedDomainGBS, TG = PatchType::TemplateGBS,
+                HG = PatchType::HybridGBS;
 const std::vector<Digest> kDigests{
 #include "digests.inc"
 };
@@ -204,7 +301,7 @@ const std::vector<Digest> kDigests{
 }  // namespace
 
 TEST_CASE("print the digests" * doctest::skip()) {
-  const char* names[] = {"SB", "GC", "MP", "GB", "CD"};
+  const char* names[] = {"SB", "GC", "MP", "GB", "CD", "TG", "HG"};
   forEachReproducible([&](const char* file, PatchType type) {
     const Digest d = digestOf(file, type);
     std::printf("    {\"%s\", %s, %zu, {%.15g, %.15g, %.15g}},\n", file, names[int(type)], d.vertices, d.sum.x(),

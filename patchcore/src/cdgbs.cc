@@ -15,6 +15,8 @@
 #include <libcdgbs/TemplatePatch.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -124,6 +126,9 @@ struct Input {
     params.use_h_widths = settings.hWidths != HWidths::Off;
     params.base_refined_mu = settings.baseRefinedMu;
     params.displacement = settings.displacement;
+    // The exterior of a Hybrid GBS patch is the GBS patch whose cross-degree
+    // is the depth of the template; the library rescales the ribbons to it.
+    if (settings.type == PatchType::HybridGBS) params.cross_degree = std::size_t(settings.patchDepth);
     // SurfGBS::merge_smooth_corners() assumes what it merges to be Bezier
     // ribbons of one degree and one number of rows, without checking it all.
     const std::vector<Side>& outer = model.loops[0];
@@ -352,6 +357,129 @@ private:
   Ribbons ribbons_;
 };
 
+// The class of every vertex of a template from its distances to the sides,
+// counted in template rows (-1: beyond the medial axis as seen from that
+// side).
+std::vector<NetClass> templateClasses(const libcdgbs::MedialTemplate& tpl) {
+  std::vector<NetClass> classes;
+  const auto distances = libcdgbs::templateSideDistances(tpl);
+  for (std::size_t v = 0; v < tpl.vertices.size(); ++v) {
+    int nearest = std::numeric_limits<int>::max(), near = 0;
+    for (const auto& ofSide : distances) {
+      if (ofSide[v] < 0) continue;
+      nearest = std::min(nearest, ofSide[v]);
+      near += ofSide[v] <= 1;
+    }
+    const bool middle = tpl.depth % 2 == 0 && nearest == tpl.depth / 2;
+    classes.push_back(middle      ? NetClass::Middle
+                      : near >= 2 ? NetClass::Corner
+                      : near == 1 ? NetClass::Outer
+                                  : NetClass::Interior);
+  }
+  return classes;
+}
+
+// The template a TemplateGBS or HybridGBS patch is built on, with everything
+// about it that depends on the domain alone.  It is kept over interior
+// changes and shared, unchanging, with the Evaluations made from it.
+struct TemplateStage {
+  int depth = 0;
+  libcdgbs::MedialTemplateOptions::Type type = libcdgbs::MedialTemplateOptions::Type::Bezier;  // as resolved
+  libcdgbs::MedialTemplate tpl;
+  libcdgbs::TemplateLayers layers;
+  libcdgbs::TemplateBlendFunctions blends;
+  std::vector<NetClass> classes;  // templateClasses(tpl)
+  std::vector<std::array<int, 3>> places;  // Evaluation::TemplateNet::places
+  std::uint64_t structure = 0;    // Evaluation::TemplateNet::structure
+};
+
+// A number that tells templates of different structure apart (FNV-1a over
+// the depth, the type and the rows and columns of every side).  The numbering
+// of the vertices is not part of it: that depends on the mesh of the domain.
+std::uint64_t structureOf(const TemplateStage& stage) {
+  std::uint64_t hash = 14695981039346656037ull;
+  const auto add = [&hash](std::uint64_t value) {
+    for (int byte = 0; byte < 8; ++byte) {
+      hash ^= (value >> (8 * byte)) & 0xff;
+      hash *= 1099511628211ull;
+    }
+  };
+  add(std::uint64_t(stage.depth));
+  add(std::uint64_t(stage.type));
+  add(stage.layers.rows.size());
+  for (const auto& rows : stage.layers.rows) {
+    add(rows.size());
+    add(rows.empty() ? 0 : rows[0].size());
+  }
+  return hash;
+}
+
+// The fields of a patch with a template.  The local parameters are those of
+// the curved domain.  HybridGBS: the sides are the ribbons with their GBS
+// blends, as in CurvedDomainGBS — only that the patch does not divide by
+// their sum but gives what is missing from 1 to the interior control points.
+// TemplateGBS: the sides are the exterior control points of the template
+// (rows 0 and 1) with the template's own blending functions.
+class TemplateSource final : public Source {
+public:
+  TemplateSource(CdgbsSource gbs, std::shared_ptr<const Frame> frame, std::shared_ptr<const TemplateStage> stage,
+                 bool hybrid)
+      : gbs_(std::move(gbs)), frame_(std::move(frame)), stage_(std::move(stage)), hybrid_(hybrid) {}
+
+  int loops() const override { return gbs_.loops(); }
+  int sides(int loop) const override { return gbs_.sides(loop); }
+  // The control points of the model are those of the ribbons, which only
+  // the Hybrid patch blends as they are.
+  bool has(FieldId::Kind kind) const override { return kind != FieldId::ControlBlend || (hybrid_ && gbs_.has(kind)); }
+
+  std::vector<double> field(const FieldId& id) const override {
+    if (hybrid_ || id.kind == FieldId::S || id.kind == FieldId::H) return gbs_.field(id);
+    const libcdgbs::TemplateBlendFunctions& blends = stage_->blends;
+    std::vector<double> values(blends.exterior_sum.size(), 0.0);
+    if (id.kind == FieldId::Deficiency) {
+      for (std::size_t v = 0; v < values.size(); ++v) values[v] = 1.0 - blends.exterior_sum[v];
+    } else {  // SideBlend (there is no ControlBlend, see has())
+      const std::size_t side = frame_->loops[std::size_t(id.loop)].first + std::size_t(id.side);
+      for (const auto& row : blends.exterior[side])
+        for (const auto& column : row)
+          for (std::size_t v = 0; v < values.size(); ++v) values[v] += column[v];
+    }
+    return values;
+  }
+
+  std::vector<SideValues> sideValues(std::size_t vertex) const override {
+    std::vector<SideValues> values = gbs_.sideValues(vertex);  // s and h; for the Hybrid patch all of it
+    if (hybrid_) return values;
+    const libcdgbs::TemplateBlendFunctions& blends = stage_->blends;
+    const double depth = double(blends.depth);
+    for (std::size_t side = 0; side < values.size() && side < blends.exterior.size(); ++side) {
+      SideValues& v = values[side];
+      v.blend = 0;
+      for (const auto& row : blends.exterior[side])
+        for (const auto& column : row) v.blend += column[vertex];
+      // As libcdgbs::templateBlendFunctions() forms the exterior functions,
+      // mu * N_j(s) * B_k(h) for the rows k = 0 and 1 at the cross-degree
+      // `depth`, with mu left out.
+      const double h = std::clamp(frame_->domain.h[side][vertex], 0.0, 1.0);
+      const std::vector<double> basis = libcdgbs::templateSideBasis(blends, side, frame_->domain.s[side][vertex]);
+      const double along = std::accumulate(basis.begin(), basis.end(), 0.0);
+      const double across = std::pow(1.0 - h, depth) + depth * h * std::pow(1.0 - h, depth - 1.0);
+      v.plain = along * across;
+    }
+    return values;
+  }
+
+  std::vector<af::TriMesh> ribbonSurfaces(double length, int along, int across) const override {
+    return gbs_.ribbonSurfaces(length, along, across);
+  }
+
+private:
+  CdgbsSource gbs_;
+  std::shared_ptr<const Frame> frame_;
+  std::shared_ptr<const TemplateStage> stage_;
+  bool hybrid_;
+};
+
 class CdgbsBackend final : public Backend {
 public:
   Evaluation evaluate(const PatchModel& model, const Settings& settings, Change change) override {
@@ -359,22 +487,33 @@ public:
     Input input(model, settings);
     if (change != Change::Interior || !surf_ || !updateRibbons(input)) rebuild(input, model, settings);
 
-    // The patch is the blend-weighted mean of the control points
-    // (SurfGBS::evaluate_mesh_gbs, without the copy of the mesh).
-    libcdgbs::TemplateExteriorPart sums;
-    surf_->gbs_exterior_part(sums);
     Evaluation result;
     const auto& domain = frame_->domain;
-    std::size_t undefined = 0;
-    for (std::size_t v = 0; v < domain.points.size(); ++v) {
-      result.domain.push_back(fromGeom(domain.points[v]));
-      if (sums.sum[v] > 0) {
-        result.surface.points.push_back(fromGeom(sums.points[v] / sums.sum[v]));
-      } else {  // as the library does: the vertex stays where it is in the domain
-        result.surface.points.emplace_back(domain.points[v][0], domain.points[v][1], 0.0);
-        ++undefined;
+    std::ostringstream notes;
+    const bool withTemplate = hasTemplateNet(settings.type);
+    if (withTemplate) {
+      result.surface.points = templatePatch(model, settings, result, notes);
+      if (settings.type == PatchType::HybridGBS && settings.patchDepth < hybridDepth(model))
+        notes << "The ribbons have more rows than a template of depth " << settings.patchDepth
+              << " leaves room for: the interior control points get a negative weight in places. Depth "
+              << hybridDepth(model) << " or more avoids that.\n";
+    } else {
+      // The patch is the blend-weighted mean of the control points
+      // (SurfGBS::evaluate_mesh_gbs, without the copy of the mesh).
+      libcdgbs::TemplateExteriorPart sums;
+      surf_->gbs_exterior_part(sums);
+      std::size_t undefined = 0;
+      for (std::size_t v = 0; v < domain.points.size(); ++v) {
+        if (sums.sum[v] > 0) {
+          result.surface.points.push_back(fromGeom(sums.points[v] / sums.sum[v]));
+        } else {  // as the library does: the vertex stays where it is in the domain
+          result.surface.points.emplace_back(domain.points[v][0], domain.points[v][1], 0.0);
+          ++undefined;
+        }
       }
+      if (undefined > 0) notes << "The blend sum is zero at " << undefined << " vertices.\n";
     }
+    for (const Geometry::Point2D& p : domain.points) result.domain.push_back(fromGeom(p));
     for (const auto& t : domain.tris)
       result.surface.triangles.push_back({af::Index(t[0]), af::Index(t[1]), af::Index(t[2])});
     orientTriangles(result);
@@ -383,16 +522,22 @@ public:
       for (const Geometry::Point2D& p : side) polyline.push_back(fromGeom(p));
     }
 
-    std::ostringstream notes;
-    if (undefined > 0) notes << "The blend sum is zero at " << undefined << " vertices.\n";
     if (settings.templateDepth > 0) {
-      result.medialTemplate = medialTemplate(result, settings.templateDepth, notes);
-      result.templateOverlay = templateOverlay(result, settings, notes);
+      // For display: the template of the patch if it has one, else the one asked for.
+      const auto type = withTemplate ? stage_->type : libcdgbs::templateTypeFor(*surf_);
+      const int depth = withTemplate ? stage_->depth : settings.templateDepth;
+      result.medialTemplate = withTemplate ? liftedTemplate(stage_->tpl, stage_->classes, result)
+                                           : medialTemplate(result, depth, type, notes);
+      result.templateOverlay = templateOverlay(result, settings.templateOverlay, depth, type, notes);
     }
     result.warning = notes.str() + quiet.messages();
     while (!result.warning.empty() && result.warning.back() == '\n') result.warning.pop_back();
     result.hWidths = frame_->hWidths;
-    result.source = std::make_shared<CdgbsSource>(surf_, frame_, std::move(input.ribbons));
+    CdgbsSource gbs(surf_, frame_, std::move(input.ribbons));
+    if (withTemplate)
+      result.source = std::make_shared<TemplateSource>(std::move(gbs), frame_, stage_,
+                                                       settings.type == PatchType::HybridGBS);
+    else result.source = std::make_shared<CdgbsSource>(std::move(gbs));
     return result;
   }
 
@@ -421,6 +566,8 @@ private:
     surf_ = std::move(surf);
     templates_.clear();
     axis_.reset();
+    stage_.reset();
+    base_.reset();
   }
 
   // The h-widths, which compute_local_parameters() reads (and nothing else
@@ -465,64 +612,224 @@ private:
     return input;
   }
 
-  // libcdgbs's medial-axis template of the domain at `depth`.  It lives in
-  // the domain, so it is built once per frame and depth; this takes several
-  // times longer than an interior update of the patch.
+  // libcdgbs's medial-axis template of the domain at `depth`, of the given
+  // type.  It lives in the domain, so it is built once per frame, depth and
+  // type; this takes several times longer than an interior update of the
+  // patch.
+  using TemplateKind = libcdgbs::MedialTemplateOptions::Type;
   struct BuiltTemplate {
     std::optional<libcdgbs::MedialTemplate> tpl;
     std::string error;  // why there is none
+    std::vector<NetClass> classes;
   };
-  const BuiltTemplate& builtTemplate(const Evaluation& patch, int depth) {
-    const auto found = templates_.find(depth);
+  const BuiltTemplate& builtTemplate(const Evaluation& patch, int depth, TemplateKind type) {
+    const std::pair<int, int> key{depth, int(type)};
+    const auto found = templates_.find(key);
     if (found != templates_.end()) return found->second;
     BuiltTemplate built;
     libcdgbs::MedialTemplateOptions options;
     options.depth = depth;
     // As libcdgbs's own template pipeline (evaluateTemplatePatchMesh).
     options.refinement = libcdgbs::MedialTemplateOptions::Refinement::Lattice;
-    options.type = libcdgbs::templateTypeFor(*surf_);
+    options.type = type;
     built.tpl = libcdgbs::buildMedialTemplate(templateInput(patch), options, &built.error);
-    return templates_.emplace(depth, std::move(built)).first->second;
+    if (built.tpl) built.classes = templateClasses(*built.tpl);
+    return templates_.emplace(key, std::move(built)).first->second;
   }
 
   // The medial-axis template of the domain, lifted to the patch as it is
   // now.  A failure is a note, not an error: the patch itself is fine.
-  std::optional<Evaluation::Template> medialTemplate(const Evaluation& patch, int depth, std::ostream& notes) {
-    const BuiltTemplate& built = builtTemplate(patch, depth);
+  std::optional<Evaluation::Template> medialTemplate(const Evaluation& patch, int depth, TemplateKind type,
+                                                     std::ostream& notes) {
+    const BuiltTemplate& built = builtTemplate(patch, depth, type);
     if (!built.tpl) {
       notes << "No medial template of depth " << depth << ": " << built.error << "\n";
       return std::nullopt;
     }
-    const libcdgbs::MedialTemplate& tpl = *built.tpl;
+    return liftedTemplate(*built.tpl, built.classes, patch);
+  }
+
+  // A template of the domain with the classes of its vertices, as it lies
+  // on the patch.
+  Evaluation::Template liftedTemplate(const libcdgbs::MedialTemplate& tpl, const std::vector<NetClass>& classes,
+                                      const Evaluation& patch) const {
     const libcdgbs::TemplateDomain& domain = frame_->domain;
     Geometry::PointVector world;
     for (const af::Vec3& p : patch.surface.points) world.push_back(toGeom(p));
     Evaluation::Template result;
     const libcdgbs::DomainLocator locator(domain.points, domain.tris);
+    result.vertexClasses = classes;
+    for (const auto& vertex : tpl.vertices) {
+      result.domainVertices.push_back(fromGeom(vertex.uv));
+      result.surfaceVertices.push_back(fromGeom(locator.lift(world, vertex.uv)));
+    }
+    for (const auto& edge : tpl.edges)
+      addPolyline(result, edge.polyline, edgeClass(classes[edge.a], classes[edge.b]), locator, world);
+    return result;
+  }
 
-    // The class of every vertex from its distances to the sides, counted in
-    // template rows (-1: beyond the medial axis as seen from that side).
-    const auto distances = libcdgbs::templateSideDistances(tpl);
-    for (std::size_t v = 0; v < tpl.vertices.size(); ++v) {
-      int nearest = std::numeric_limits<int>::max(), near = 0;
-      for (const auto& ofSide : distances) {
-        if (ofSide[v] < 0) continue;
-        nearest = std::min(nearest, ofSide[v]);
-        near += ofSide[v] <= 1;
+  // The TemplateGBS or HybridGBS patch at the vertices of the domain mesh,
+  // and its control net (result.templateNet).  The steps and their order are
+  // those of libcdgbs::evaluateTemplatePatchMesh(), with the library's
+  // defaults for what the settings do not have; what depends on the domain
+  // alone (template, rows, blending functions) is kept in stage_, so that an
+  // interior change only repeats the control points and the evaluation.
+  std::vector<af::Vec3> templatePatch(const PatchModel& model, const Settings& settings, Evaluation& result,
+                                      std::ostream& notes) {
+    using Interior = Settings::TemplateInterior;
+    const bool hybrid = settings.type == PatchType::HybridGBS;
+    const libcdgbs::TemplateDomain& domain = frame_->domain;
+    const std::size_t vertices = domain.points.size();
+    const libcdgbs::TemplatePatchOptions defaults;
+    const TemplateKind type = settings.templateType == Settings::TemplateType::Auto     ? libcdgbs::templateTypeFor(*surf_)
+                              : settings.templateType == Settings::TemplateType::Bezier ? TemplateKind::Bezier
+                                                                                         : TemplateKind::BSpline;
+    if (settings.templateInterior == Interior::Elevation && type != TemplateKind::Bezier)
+      throw af::Error("the depth elevation of control points is for the Bezier type of template");
+    if (surf_->blend_functions.size() != vertices) throw af::Error("the blend functions of the patch are missing");
+    if (hybrid)
+      for (const auto& loop : surf_->deg_h)
+        for (std::size_t degree : loop)
+          if (degree != std::size_t(settings.patchDepth))
+            throw af::Error("the ribbons could not be given the depth of the template as their cross-degree");
+
+    libcdgbs::MedialTemplateOptions medial;
+    medial.depth = settings.patchDepth;
+    medial.refinement = libcdgbs::MedialTemplateOptions::Refinement::Lattice;
+    medial.type = type;
+    std::string why;
+    if (!stage_ || stage_->depth != settings.patchDepth || stage_->type != type) {
+      auto stage = std::make_shared<TemplateStage>();
+      stage->depth = settings.patchDepth;
+      stage->type = type;
+      auto tpl = libcdgbs::buildMedialTemplate(domain, medial, &why);
+      if (!tpl) throw af::Error("no template of depth " + std::to_string(medial.depth) + ": " + why);
+      stage->tpl = std::move(*tpl);
+      auto layers = libcdgbs::templateLayers(stage->tpl, domain, &why);
+      if (!layers) throw af::Error("the rows of the template: " + why);
+      stage->layers = std::move(*layers);
+      libcdgbs::TemplateBlendOptions blendOptions;
+      blendOptions.type = type;
+      blendOptions.mu = defaults.mu;
+      blendOptions.interior_mu = defaults.interior_mu;
+      auto blends = libcdgbs::templateBlendFunctions(stage->tpl, stage->layers, domain, blendOptions, &why);
+      if (!blends) throw af::Error("the blending functions of the template: " + why);
+      stage->blends = std::move(*blends);
+      stage->classes = templateClasses(stage->tpl);
+      for (const auto& entries : stage->layers.entries) {
+        std::array<int, 3> place{std::numeric_limits<int>::max(), 0, 0};  // {row, side, column} while comparing
+        for (const auto& entry : entries)
+          place = std::min(place, std::array<int, 3>{entry.row, int(entry.side), entry.col});
+        stage->places.push_back({place[1], place[0], place[2]});
       }
-      const bool middle = tpl.depth % 2 == 0 && nearest == tpl.depth / 2;
-      result.vertexClasses.push_back(middle      ? NetClass::Middle
-                                     : near >= 2 ? NetClass::Corner
-                                     : near == 1 ? NetClass::Outer
-                                                 : NetClass::Interior);
-      result.domainVertices.push_back(fromGeom(tpl.vertices[v].uv));
-      result.surfaceVertices.push_back(fromGeom(locator.lift(world, tpl.vertices[v].uv)));
+      stage->structure = structureOf(*stage);
+      stage_ = std::move(stage);
+      base_.reset();
+    }
+    const TemplateStage& stage = *stage_;
+    const std::size_t count = stage.tpl.vertices.size();
+
+    // The interior control points placed by hand, if they are of this template.
+    std::vector<std::pair<std::size_t, Geometry::Point3D>> placed;
+    if (model.templateStructure == stage.structure) {
+      const auto& rows = stage.layers.rows;
+      for (const auto& [place, point] : model.templatePoints) {
+        const auto side = std::size_t(place[0]), row = std::size_t(place[1]), column = std::size_t(place[2]);
+        if (place[0] < 0 || place[1] < 0 || place[2] < 0 || side >= rows.size() || row >= rows[side].size() ||
+            column >= rows[side][row].size())
+          continue;
+        const std::size_t vertex = rows[side][row][column];
+        if (vertex < count && stage.layers.layer[vertex] >= 2) placed.emplace_back(vertex, toGeom(point));
+      }
+    } else if (!model.templatePoints.empty()) {
+      notes << "The interior control points placed by hand belong to another template and are not used.\n";
     }
 
-    for (const auto& edge : tpl.edges)
-      addPolyline(result, edge.polyline, edgeClass(result.vertexClasses[edge.a], result.vertexClasses[edge.b]),
-                  locator, world);
-    return result;
+    // Control points: the exterior from the ribbons, the interior as asked.
+    const libcdgbs::TemplateBoundary boundary = surf_->template_boundary();
+    libcdgbs::TemplateControlPoints cps;
+    if (!libcdgbs::fitTemplateExterior(stage.layers, stage.blends, boundary, cps, nullptr, &why))
+      throw af::Error("the exterior control points of the template: " + why);
+    if (settings.templateInterior == Interior::Elevation) {
+      if (!base_) {
+        libcdgbs::MedialTemplateOptions baseOptions = medial;
+        baseOptions.depth = 2;
+        auto base = libcdgbs::buildMedialTemplate(domain, baseOptions, &why);
+        if (!base) throw af::Error("depth elevation: " + why);
+        base_ = std::move(*base);
+      }
+      if (!libcdgbs::elevateTemplateControlPoints(*base_, stage.tpl, stage.layers, domain, boundary, cps, &why))
+        throw af::Error("depth elevation: " + why);
+    } else {
+      libcdgbs::TemplateInteriorOptions interior;
+      interior.order = defaults.smoothing_order;
+      interior.fixed = placed;
+      if (!libcdgbs::placeTemplateInterior(stage.tpl, stage.layers, stage.blends, domain, interior, cps, &why))
+        throw af::Error("the interior control points of the template: " + why);
+    }
+    // (Already in place after a smoothing; an elevation knows nothing of them.)
+    std::vector<char> fixed(count, 0);
+    for (const auto& [vertex, point] : placed) {
+      fixed[vertex] = 1;
+      cps.interior[vertex] = point;
+    }
+
+    // The exterior part, the guide fit, the patch.
+    libcdgbs::TemplateExteriorPart exterior;
+    if (hybrid) {
+      if (!surf_->gbs_exterior_part(exterior)) throw af::Error("the blend functions of the patch are missing");
+    } else {
+      exterior = libcdgbs::templateExteriorPart(stage.layers, stage.blends, cps);
+    }
+    if (settings.templateInterior == Interior::GuideGBS || settings.templateInterior == Interior::GuideBiharmonic) {
+      libcdgbs::Mesh guideMesh;
+      const bool biharmonic = settings.templateInterior == Interior::GuideBiharmonic;
+      if (!surf_->evaluate_mesh(guideMesh, true, biharmonic ? SurfGBS::BIHARMONIC : SurfGBS::GBS) ||
+          guideMesh.n_vertices() != vertices)
+        throw af::Error("the guide surface could not be evaluated");
+      Geometry::PointVector guide;
+      guide.reserve(vertices);
+      for (std::size_t v = 0; v < vertices; ++v) {
+        const auto& q = guideMesh.point(guideMesh.vertex_handle(static_cast<unsigned int>(v)));
+        guide.emplace_back(q[0], q[1], q[2]);
+      }
+      if (!libcdgbs::fitHybridInteriorToGuide(stage.blends, exterior, guide, defaults.guide_regularization,
+                                              cps.interior, &why, &fixed))
+        throw af::Error("the fit to the guide surface: " + why);
+    }
+    const Geometry::PointVector points = libcdgbs::evaluateHybridPatch(stage.blends, cps.interior, exterior);
+    if (points.size() != vertices) throw af::Error("the patch could not be evaluated");
+
+    // The control net: an interior vertex at its control point, an exterior
+    // one at the mean of its control points of the smallest row (as
+    // libcdgbs::writeTemplateOBJ draws it).
+    Evaluation::TemplateNet& net = result.templateNet.emplace();
+    net.classes = stage.classes;
+    net.places = stage.places;
+    net.structure = stage.structure;
+    net.placed.assign(fixed.begin(), fixed.end());
+    for (std::size_t v = 0; v < count; ++v) {
+      const int layer = stage.layers.layer[v];
+      net.interior.push_back(layer >= 2);
+      Geometry::Point3D point = cps.interior[v];
+      if (layer < 2) {
+        point = Geometry::Point3D(0.0, 0.0, 0.0);
+        std::size_t copies = 0;
+        for (const auto& entry : stage.layers.entries[v])
+          if (entry.row == layer) {
+            point += cps.exterior[entry.side][std::size_t(entry.row)][std::size_t(entry.col)];
+            ++copies;
+          }
+        point = point / double(std::max<std::size_t>(copies, 1));
+      }
+      net.points.push_back(fromGeom(point));
+    }
+    for (const auto& edge : stage.tpl.edges) net.edges.push_back({af::Index(edge.a), af::Index(edge.b)});
+
+    std::vector<af::Vec3> patch;
+    patch.reserve(vertices);
+    for (const Geometry::Point3D& p : points) patch.push_back(fromGeom(p));
+    return patch;
   }
 
   // Adds a polyline in the domain to the segments of `result`, lifted to the patch.
@@ -537,17 +844,18 @@ private:
     }
   }
 
-  // What Settings::templateOverlay asks for (see Evaluation::templateOverlay).
-  std::optional<Evaluation::Template> templateOverlay(const Evaluation& patch, const Settings& settings,
-                                                      std::ostream& notes) {
+  // What Settings::templateOverlay asks for, under a template of the given
+  // depth and type (see Evaluation::templateOverlay).
+  std::optional<Evaluation::Template> templateOverlay(const Evaluation& patch, Settings::TemplateOverlay overlay,
+                                                      int depth, TemplateKind type, std::ostream& notes) {
     using Overlay = Settings::TemplateOverlay;
-    switch (settings.templateOverlay) {
+    switch (overlay) {
       case Overlay::None: break;
       case Overlay::PreviousDepth:
-        if (settings.templateDepth > 2) return medialTemplate(patch, settings.templateDepth - 1, notes);
+        if (depth > 2) return medialTemplate(patch, depth - 1, type, notes);
         break;
       case Overlay::Base:
-        if (settings.templateDepth > 2) return medialTemplate(patch, 2, notes);
+        if (depth > 2) return medialTemplate(patch, 2, type, notes);
         break;
       case Overlay::MedialAxis: {
         if (!axis_) {  // of the domain, like the templates: traced once per frame
@@ -575,9 +883,13 @@ private:
   // What has been asked for of frame_ so far: its medial templates by depth,
   // and its medial axis (outer optional: traced; inner: unless that failed
   // with axisError_).
-  std::map<int, BuiltTemplate> templates_;
+  std::map<std::pair<int, int>, BuiltTemplate> templates_;  // by depth and type
   std::optional<std::optional<libcdgbs::MedialAxisDisplay>> axis_;
   std::string axisError_;
+  // TemplateGBS, HybridGBS: the template of the patch (see TemplateStage), and
+  // its depth-2 base once a depth elevation has asked for it.
+  std::shared_ptr<const TemplateStage> stage_;
+  std::optional<libcdgbs::MedialTemplate> base_;
 };
 
 }  // namespace

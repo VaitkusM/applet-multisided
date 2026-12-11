@@ -18,8 +18,11 @@ namespace {
 const char* const kUsage =
     "usage: patchcli <file> [options]\n"
     "  <file>               .lop, .gbp, .mgbs, .gbs, .cgb or .mlp\n"
-    "  --type <t>           sb | gc | mp | gb | cdgbs  (default: the model's default type;\n"
-    "                       cdgbs on a curve loop generates its ribbons first)\n"
+    "  --type <t>           sb | gc | mp | gb | cdgbs | template | hybrid  (default: the\n"
+    "                       model's default type; the last three generate the ribbons\n"
+    "                       of a curve loop first)\n"
+    "  --depth <n>          template, hybrid: depth of the template, 4 ... 10 (default:\n"
+    "                       4, for hybrid the smallest that has room for the ribbons)\n"
     "  --res <n>            resolution (default 30)\n"
     "  --template <depth>   cdgbs: also build the medial template\n"
     "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
@@ -37,7 +40,9 @@ const TypeName kTypes[] = {{"sb", patch::PatchType::SideBased},
                            {"gc", patch::PatchType::GeneralizedCoons},
                            {"mp", patch::PatchType::Midpoint},
                            {"gb", patch::PatchType::GeneralizedBezier},
-                           {"cdgbs", patch::PatchType::CurvedDomainGBS}};
+                           {"cdgbs", patch::PatchType::CurvedDomainGBS},
+                           {"template", patch::PatchType::TemplateGBS},
+                           {"hybrid", patch::PatchType::HybridGBS}};
 
 const char* nameOf(patch::PatchType type) {
   return std::find_if(std::begin(kTypes), std::end(kTypes), [&](const TypeName& t) { return t.type == type; })->name;
@@ -64,7 +69,7 @@ void writeFile(const std::string& path, const std::string& data) {
 
 int run(int argc, char** argv) {
   std::string file, out, domainOut, field, type, hWidths = "auto";
-  int resolution = 30, repeat = 1, templateDepth = 0;
+  int resolution = 30, repeat = 1, templateDepth = 0, patchDepth = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto value = [&]() -> std::string {
@@ -74,6 +79,7 @@ int run(int argc, char** argv) {
     if (arg == "--type") type = value();
     else if (arg == "--res") resolution = std::atoi(value().c_str());
     else if (arg == "--template") templateDepth = std::atoi(value().c_str());
+    else if (arg == "--depth") patchDepth = std::atoi(value().c_str());
     else if (arg == "--hwidths") hWidths = value();
     else if (arg == "--out") out = value();
     else if (arg == "--domain-out") domainOut = value();
@@ -97,16 +103,18 @@ int run(int argc, char** argv) {
       const auto types = patch::availableTypes(model);
       return std::find(types.begin(), types.end(), named->type) != types.end();
     };
-    if (named->type == patch::PatchType::CurvedDomainGBS && !offered()) patch::generateRibbons(model);
+    if (patch::overCurvedDomain(named->type) && !offered()) patch::generateRibbons(model);
     if (!offered()) throw af::Error(file + " cannot be shown as " + type);
     settings.type = named->type;
-    if (settings.type != patch::PatchType::CurvedDomainGBS) {
+    if (!patch::overCurvedDomain(settings.type)) {
       settings.domain = patch::domains(settings.type).front();
       settings.parameterization = patch::parameterizations(settings.type).front();
     }
   }
   settings.resolution = resolution;
   settings.templateDepth = templateDepth;
+  if (patchDepth != 0) settings.patchDepth = patchDepth;
+  else if (settings.type == patch::PatchType::HybridGBS) settings.patchDepth = patch::hybridDepth(model);
   if (hWidths != "off" && hWidths != "auto") throw af::Error("unknown h-widths '" + hWidths + "'");
   settings.hWidths = hWidths == "off" ? patch::HWidths::Off : patch::HWidths::Automatic;
 

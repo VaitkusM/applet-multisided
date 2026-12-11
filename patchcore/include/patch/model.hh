@@ -9,6 +9,9 @@
 
 #include <af/geom/types.hh>
 
+#include <array>
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -22,7 +25,21 @@ enum class PatchType {
   Midpoint,           ///< transfinite: corner interpolants plus a central point
   GeneralizedBezier,  ///< control-point based: Generalized Bezier (GB) patch
   CurvedDomainGBS,    ///< Generalized B-spline patch over a curved domain (libcdgbs)
+  /// The same ribbons and curved domain, with an interior control structure
+  /// from the medial-axis template of the domain (libcdgbs):
+  TemplateGBS,        ///< the template patch, which approximates the ribbons with the template's own exterior
+  HybridGBS,          ///< the Hybrid GBS patch: the ribbons as in CurvedDomainGBS, the template's interior
 };
+
+/// The types evaluated over libcdgbs's curved domain, from ribbons with at
+/// least two rows; they take every loop of the model.
+constexpr bool overCurvedDomain(PatchType type) {
+  return type == PatchType::CurvedDomainGBS || type == PatchType::TemplateGBS || type == PatchType::HybridGBS;
+}
+/// The types with the interior control points of a template.
+constexpr bool hasTemplateNet(PatchType type) {
+  return type == PatchType::TemplateGBS || type == PatchType::HybridGBS;
+}
 
 /// One boundary side: a B-spline ribbon.
 ///
@@ -68,13 +85,25 @@ struct BezierNet {
 
 struct PatchModel {
   /// loops[0] is the outer boundary, its sides in order; further loops are
-  /// holes (PatchType::CurvedDomainGBS only).
+  /// holes (the types overCurvedDomain() only).
   std::vector<std::vector<Side>> loops;
   /// Present if the model is a Generalized Bezier control net (read from .gbp).
   std::optional<BezierNet> net;
   /// Midpoint patch: the point the patch passes through at the centre of its
   /// domain; nullopt = chosen automatically (see Evaluation::midpoint).
   std::optional<af::Vec3> midpoint;
+  /// TemplateGBS, HybridGBS: the interior control points of the template that
+  /// have been placed by hand (see Evaluation::templateNet and
+  /// moveTemplatePoint() in evaluator.hh); the others are computed.  A point
+  /// is named by its place in the control net, {side, row, column}: the
+  /// template's vertices form a grid of rows and columns along every side of
+  /// the evaluated patch (sides in the running order of Evaluation::outline,
+  /// row 0 on the boundary), and this is the place with the smallest row,
+  /// then side, then column that the vertex has.  The points belong to the
+  /// template with the structure `templateStructure` and are left out of
+  /// the evaluation of any other.
+  std::map<std::array<int, 3>, af::Vec3> templatePoints;
+  std::uint64_t templateStructure = 0;
 };
 
 // --- Files -------------------------------------------------------------------
@@ -104,9 +133,10 @@ PatchModel load(std::string_view data, std::string_view format);
 ///  - SideBased, GeneralizedCoons, Midpoint: a single loop of 3 or more clamped
 ///    sides (only rows[0] is used; the ribbons are computed from the loop);
 ///  - GeneralizedBezier: a model with a `net` of consistent structure;
-///  - CurvedDomainGBS: every side has at least two rows.  A curve loop does
-///    not qualify until generateRibbons() has been called on it — there is no
-///    implicit ribbon generation.
+///  - CurvedDomainGBS, TemplateGBS, HybridGBS: every side has at least two
+///    rows.  A curve loop does not qualify until generateRibbons() has been
+///    called on it — there is no implicit ribbon generation.  (Whether the
+///    domain has a template of the wanted depth is found out by evaluating.)
 /// Empty for a model that is not valid at all.
 std::vector<PatchType> availableTypes(const PatchModel& model);
 
@@ -145,7 +175,9 @@ struct Handle {
 ///  - transfinite types: the boundary control points (row 0) of loop 0, and for
 ///    Midpoint the midpoint if PatchModel::midpoint is set;
 ///  - GeneralizedBezier: all control points of loop 0 and the centre;
-///  - CurvedDomainGBS: all control points of all loops.
+///  - CurvedDomainGBS, TemplateGBS, HybridGBS: all control points of all
+///    loops (the ribbons; the interior control points of a template are not
+///    part of the model until they are moved, see Evaluation::templateNet).
 /// Empty if `type` is not available for the model.
 std::vector<Handle> handles(const PatchModel& model, PatchType type);
 

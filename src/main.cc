@@ -44,7 +44,22 @@ constexpr std::array kTypeNames{
     Name{"Midpoint", "midpoint"},
     Name{"Generalized Bezier", "generalizedBezier"},
     Name{"Curved-domain GBS", "curvedDomainGBS"},
+    Name{"Template GBS", "templateGBS"},
+    Name{"Hybrid GBS", "hybridGBS"},
 };
+// Indexed by patch::Settings::TemplateType and TemplateInterior.
+constexpr std::array kTemplateTypeNames{
+    Name{"Auto", "auto"},
+    Name{"Bezier", "bezier"},
+    Name{"B-spline", "bspline"},
+};
+constexpr std::array kInteriorNames{
+    Name{"Smoothing", "smoothing"},
+    Name{"Depth elevation", "elevation"},
+    Name{"GBS guide", "gbsGuide"},
+    Name{"Biharmonic guide", "biharmonicGuide"},
+};
+constexpr int kMinPatchDepth = 4, kMaxPatchDepth = 8;  // of a template patch, in the interface
 constexpr std::array kDomainNames{
     Name{"Regular polygon", "regular"},
     Name{"Circular (arc lengths)", "circular"},
@@ -133,6 +148,13 @@ constexpr const char* kHelp =
     "functions and the deficiency of their sum. Lines of the selected side "
     "are drawn in the full colour, those of other sides lighter. The levels "
     "are evenly spaced, or the values you list.\n\n"
+    "Template GBS and Hybrid GBS: patches over the curved domain with interior "
+    "control points, which belong to the medial-axis template of the domain "
+    "(its depth is chosen with the type). The Template patch has its own "
+    "control net and approximates the ribbons; the Hybrid patch keeps the "
+    "ribbons and interpolates them. The interior control points are computed "
+    "(Interior) until you drag one: it then stays where you put it, shown in "
+    "white, and the others follow. \"Reset interior points\" forgets that.\n\n"
     "Pick & Examine: with it switched on, click a point of the patch - on the "
     "surface or in the Domain window - to read the values there: s and h of "
     "every side, the sum of the blend functions of each side without and with "
@@ -237,7 +259,10 @@ private:
     return settings_.type == patch::PatchType::SideBased || settings_.type == patch::PatchType::GeneralizedCoons ||
            settings_.type == patch::PatchType::Midpoint;
   }
-  bool isCurvedDomain() const { return settings_.type == patch::PatchType::CurvedDomainGBS; }
+  // Over libcdgbs's curved domain: the curved-domain GBS patch and the two
+  // patches with a template.
+  bool isCurvedDomain() const { return patch::overCurvedDomain(settings_.type); }
+  bool hasTemplateNet() const { return patch::hasTemplateNet(settings_.type); }
 
   // The control point selected for editing, if one is.
   std::optional<patch::Handle> selectedControlPoint() const {
@@ -416,7 +441,7 @@ private:
   bool setSettings(const patch::Settings& next) {
     patch::PatchModel previous;
     bool generated = false;
-    if (next.type == patch::PatchType::CurvedDomainGBS && settings_.type != next.type) {
+    if (patch::overCurvedDomain(next.type) && !patch::overCurvedDomain(settings_.type)) {
       // A curve loop gets the ribbons that the transfinite types use for it,
       // from the curves as they are now.
       const auto available = patch::availableTypes(model_);
@@ -450,10 +475,14 @@ private:
   patch::Settings withType(patch::PatchType type) const {
     patch::Settings next = settings_;
     next.type = type;
-    if (type != patch::PatchType::CurvedDomainGBS) {
+    if (!patch::overCurvedDomain(type)) {
       next.domain = patch::domains(type).front();
       next.parameterization = patch::parameterizations(type).front();
     }
+    // A Hybrid GBS patch starts at a depth that has room for the rows of the
+    // ribbons (a curve loop gets ribbons of two rows, which any depth has).
+    if (type == patch::PatchType::HybridGBS && settings_.type != type)
+      next.patchDepth = std::clamp(std::max(next.patchDepth, patch::hybridDepth(model_)), kMinPatchDepth, kMaxPatchDepth);
     return next;
   }
 
@@ -481,6 +510,11 @@ private:
     const patch::Evaluation& e = *evaluation_;
     // Moving the vertices of an unchanged triangulation is much cheaper than
     // replacing the mesh, and is what happens on every step of a drag.
+    // The control net of a patch with a template; all of it where it is
+    // what controls the patch.
+    if (controls_->setTemplateNet(evaluation_, shown_.type == patch::PatchType::TemplateGBS) &&
+        controls_->templateVertex(editor.selectedHandle()))
+      editor.clear();  // the selected control point of the net is no more
     const bool sameMesh = e.surface.triangles == surface_->mesh().triangles;
     if (sameMesh) surface_->setPoints(e.surface.points);
     else surface_->setMesh(e.surface);
@@ -642,7 +676,7 @@ private:
   // re-evaluation: all curved domains are one kind, the polygonal ones differ
   // by their type.
   static std::pair<bool, int> domainKind(const patch::Settings& settings) {
-    const bool curved = settings.type == patch::PatchType::CurvedDomainGBS;
+    const bool curved = patch::overCurvedDomain(settings.type);
     return {curved, curved ? 0 : int(settings.domain)};
   }
 
@@ -819,7 +853,7 @@ private:
     if (x.controlBlend) {
       // A curved-domain patch divides by the sum of all blends.
       const auto normalized = Examined::share(x.controlBlend, blendTotal);
-      if (isCurvedDomain() && normalized)
+      if (settings_.type == patch::PatchType::CurvedDomainGBS && normalized)
         ImGui::Text("Selected CP blend: %.6g (normalized %.6g)", *x.controlBlend, *normalized);
       else ImGui::Text("Selected CP blend: %.6g", *x.controlBlend);
     } else if (e.has(patch::FieldId::ControlBlend)) {
@@ -1007,6 +1041,34 @@ private:
     return ImGui::SliderScalar(label, ImGuiDataType_Double, &value, &min, &max, format, ImGuiSliderFlags_AlwaysClamp);
   }
 
+  // The template of a Template GBS or Hybrid GBS patch.
+  void templateControls() {
+    bool changed = ImGui::SliderInt("Template depth", &settings_.patchDepth, kMinPatchDepth, kMaxPatchDepth,
+                                    "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("Depth of the template the patch is built on;\n4 is the lowest with interior control points");
+    using Settings = patch::Settings;
+    changed |= combo("Template type", settings_.templateType,
+                     {Settings::TemplateType::Auto, Settings::TemplateType::Bezier, Settings::TemplateType::BSpline},
+                     kTemplateTypeNames);
+    ImGui::SetItemTooltip("Auto: Bezier if the domain has no holes and every ribbon\nis a single Bezier span, B-spline otherwise");
+    changed |= combo("Interior", settings_.templateInterior,
+                     {Settings::TemplateInterior::Smoothing, Settings::TemplateInterior::Elevation,
+                      Settings::TemplateInterior::GuideGBS, Settings::TemplateInterior::GuideBiharmonic},
+                     kInteriorNames);
+    ImGui::SetItemTooltip("How the interior control points that were not placed by hand are set:\n"
+                          "by smoothing the control net, by depth elevation (Bezier type only),\n"
+                          "or by a fit to the GBS or the biharmonic surface of the ribbons");
+    if (changed) evaluate(patch::Change::Everything);
+    // Interior control points dragged by the user stay where they were put.
+    ImGui::BeginDisabled(model_.templatePoints.empty());
+    if (ImGui::Button("Reset interior points")) {
+      model_.templatePoints.clear();
+      evaluate(patch::Change::Interior);
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Forget where interior control points were dragged to:\nall of them are computed again");
+  }
+
   void patchSection() {
     ImGui::PushID("patch");
     ImGui::TextUnformatted(fileName_.c_str());
@@ -1019,7 +1081,8 @@ private:
     std::vector<patch::PatchType> types = patch::availableTypes(model_);
     const bool curveLoop = model_.loops.size() == 1 && !model_.net;
     if (curveLoop && std::find(types.begin(), types.end(), patch::PatchType::CurvedDomainGBS) == types.end())
-      types.push_back(patch::PatchType::CurvedDomainGBS);
+      types.insert(types.end(), {patch::PatchType::CurvedDomainGBS, patch::PatchType::TemplateGBS,
+                                 patch::PatchType::HybridGBS});
     patch::PatchType type = settings_.type;
     if (combo("Type", type, types, kTypeNames)) {
       setSettings(withType(type));
@@ -1036,13 +1099,19 @@ private:
     }
     if (ImGui::SliderInt("Resolution", &settings_.resolution, 4, 80)) evaluate(patch::Change::Everything);
 
+    if (hasTemplateNet()) templateControls();
     if (isCurvedDomain()) {
-      // The mu weights of the blends: the library's corner-based ones or the
-      // base-refined variant.
-      int mu = settings_.baseRefinedMu ? 1 : 0;
-      bool changed = ImGui::Combo("Mu weights", &mu, "Corner\0Base-refined\0");
-      settings_.baseRefinedMu = mu == 1;
-      changed |= ImGui::Checkbox("Displacement eval.", &settings_.displacement);
+      bool changed = false;
+      // The blends of the ribbons, which the template patch does not use (it
+      // has its own exterior control points, fitted to the ribbons).
+      if (settings_.type != patch::PatchType::TemplateGBS) {
+        // The mu weights of the blends: the library's corner-based ones or
+        // the base-refined variant.
+        int mu = settings_.baseRefinedMu ? 1 : 0;
+        changed |= ImGui::Combo("Mu weights", &mu, "Corner\0Base-refined\0");
+        settings_.baseRefinedMu = mu == 1;
+        changed |= ImGui::Checkbox("Displacement eval.", &settings_.displacement);
+      }
       changed |= ImGui::Checkbox("Merge smooth corners", &settings_.mergeSmoothCorners);
       if (changed) evaluate(patch::Change::Everything);
       hWidthControls();
@@ -1155,7 +1224,8 @@ private:
     templates |= ImGui::Checkbox("2D", &showDomainTemplate_);
     ImGui::SetItemTooltip("In the domain");
     if (wantedTemplateDepth() > 0) {
-      templates |= ImGui::SliderInt("Template depth", &templateDepth_, 2, 8);
+      // (A patch with a template shows its own, of the depth chosen above.)
+      if (!hasTemplateNet()) templates |= ImGui::SliderInt("Template depth", &templateDepth_, 2, 8);
       int overlay = int(templateOverlay_);
       if (ImGui::BeginCombo("Overlay", kOverlayNames[std::size_t(overlay)].label)) {
         for (int i = 0; i < int(kOverlayNames.size()); ++i)
@@ -1352,6 +1422,19 @@ private:
         controls_->moveHandle(editor.selectedHandle(), p);
         if (const auto change = controls_->takeChange()) edited(*change);
       }
+    } else if (const auto vertex = editor.selectedObject() == controls_ ? controls_->templateVertex(editor.selectedHandle())
+                                                                        : std::nullopt;
+               vertex && evaluation_->templateNet && *vertex < evaluation_->templateNet->points.size()) {
+      // An interior control point of the template net.
+      const patch::Evaluation::TemplateNet& net = *evaluation_->templateNet;
+      const std::array<int, 3>& place = net.places[*vertex];
+      ImGui::Text("Template: side %d, row %d, point %d", place[0], place[1], place[2]);
+      ImGui::TextDisabled(net.placed[*vertex] ? "Placed by hand" : "Computed; drag it to place it");
+      af::Vec3 p = net.points[*vertex];
+      if (ImGui::InputScalarN("Position", ImGuiDataType_Double, p.data(), 3, nullptr, nullptr, "%.5g")) {
+        controls_->moveHandle(editor.selectedHandle(), p);
+        if (const auto change = controls_->takeChange()) edited(*change);
+      }
     } else {
       ImGui::TextDisabled("Shift-click a control point.");
     }
@@ -1465,6 +1548,7 @@ private:
     af::commands().add(
         "patch.info",
         "Get {file, type, domain, parameterization, resolution, types, sides, vertices, triangles, handles, hWidths, "
+        "depth, templateType, interior, netPoints, interiorPoints, placedPoints (the types with a template), "
         "deficiency: [min, max] | null, "
         "isolines, seconds, warning}.",
         [this](const af::Json&, const af::Arrays&) {
@@ -1483,6 +1567,15 @@ private:
           r["triangles"] = evaluation_->surface.triangles.size();
           r["handles"] = controls_->patchHandles().size();
           r["hWidths"] = evaluation_->hWidths;
+          // A patch with a template: its settings and the size of its control net.
+          if (const auto& net = evaluation_->templateNet) {
+            r["depth"] = settings_.patchDepth;
+            r["templateType"] = kTemplateTypeNames[std::size_t(settings_.templateType)].key;
+            r["interior"] = kInteriorNames[std::size_t(settings_.templateInterior)].key;
+            r["netPoints"] = net->points.size();
+            r["interiorPoints"] = std::count(net->interior.begin(), net->interior.end(), char(1));
+            r["placedPoints"] = std::count(net->placed.begin(), net->placed.end(), char(1));
+          }
           // [min, max] of the weight deficiency while it is shown, else null.
           r["deficiency"] = deficiencyRange_ ? af::Json{deficiencyRange_->first, deficiencyRange_->second} : af::Json();
           // Iso-line segments drawn at the moment, per kind of field.
@@ -1495,7 +1588,10 @@ private:
     af::commands().add(
         "patch.set",
         "Set any of {type, domain, parameterization, resolution, baseRefinedMu, displacement, mergeSmoothCorners, "
-        "hWidths: off|automatic|manual, hWidthAngle, hWidthRatio, hWidthValues: [[previous, next], ...]}.",
+        "hWidths: off|automatic|manual, hWidthAngle, hWidthRatio, hWidthValues: [[previous, next], ...]}; for the "
+        "types with a template also {depth: 4 ... 10, templateType: auto|bezier|bspline, interior: smoothing|"
+        "elevation|gbsGuide|biharmonicGuide, resetInterior: true (forget the interior control points placed by "
+        "hand)}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
           // Read everything first: a bad request must change nothing.
@@ -1516,7 +1612,19 @@ private:
             for (auto& widths : next.hWidthValues)
               for (double& w : widths) w = std::clamp(w, kMinHWidth, kMaxHWidth);
           }
-          if (!setSettings(next)) throw af::Error(error_);
+          next.patchDepth = args.value("depth", next.patchDepth);
+          if (next.patchDepth < 4 || next.patchDepth > 10) throw af::Error("depth must be 4 ... 10");
+          if (args.contains("templateType"))
+            next.templateType = parse<patch::Settings::TemplateType>(args["templateType"], kTemplateTypeNames, "template type");
+          if (args.contains("interior"))
+            next.templateInterior = parse<patch::Settings::TemplateInterior>(args["interior"], kInteriorNames, "interior");
+          // (All or nothing: the placed points come back if the rest fails.)
+          const auto placed = model_.templatePoints;
+          if (args.value("resetInterior", false)) model_.templatePoints.clear();
+          if (!setSettings(next)) {
+            model_.templatePoints = placed;
+            throw af::Error(error_);
+          }
           fitDomain_ = true;
           requestRedraw();
           return af::Reply{};
@@ -1589,6 +1697,37 @@ private:
           syncLevelText();
           inspectorChanged();
           return af::Reply{};
+        });
+
+    af::commands().add(
+        "patch.net",
+        "Get the control net of a patch with a template: arrays points (N x 3), edges (M x 2), classes (0 corner, "
+        "1 outer, 2 interior, 3 middle), interior and placed (0 / 1 per point), places (N x 3: side, row, column); "
+        "result {firstHandle, vertices}: the interior point vertices[k] is handle firstHandle + k of object "
+        "\"control points\" (object.moveHandle places it).",
+        [this](const af::Json&, const af::Arrays&) {
+          requirePatch();
+          if (!evaluation_->templateNet) throw af::Error("this patch type has no template");
+          const patch::Evaluation::TemplateNet& net = *evaluation_->templateNet;
+          std::vector<double> points;
+          std::vector<std::int32_t> edges, classes, places, interior(net.interior.begin(), net.interior.end()),
+              placed(net.placed.begin(), net.placed.end());
+          for (const af::Vec3& p : net.points) points.insert(points.end(), {p.x(), p.y(), p.z()});
+          for (const auto& edge : net.edges) edges.insert(edges.end(), {std::int32_t(edge[0]), std::int32_t(edge[1])});
+          for (patch::NetClass c : net.classes) classes.push_back(std::int32_t(c));
+          for (const auto& place : net.places) places.insert(places.end(), place.begin(), place.end());
+          af::Reply reply;
+          reply.arrays.add<double>("points", points, {net.points.size(), 3});
+          reply.arrays.add<std::int32_t>("edges", edges, {net.edges.size(), 2});
+          reply.arrays.add<std::int32_t>("classes", classes);
+          reply.arrays.add<std::int32_t>("interior", interior);
+          reply.arrays.add<std::int32_t>("placed", placed);
+          reply.arrays.add<std::int32_t>("places", places, {net.places.size(), 3});
+          reply.result["firstHandle"] = controls_->firstTemplateHandle();
+          reply.result["vertices"] = af::Json::array();
+          for (std::size_t k = 0; controls_->templateVertex(controls_->firstTemplateHandle() + k); ++k)
+            reply.result["vertices"].push_back(*controls_->templateVertex(controls_->firstTemplateHandle() + k));
+          return reply;
         });
 
     af::commands().add(

@@ -57,7 +57,7 @@ struct Settings {
   /// (mean arc length of the sides) / resolution, whatever the scale of the model.
   int resolution = 30;
 
-  // CurvedDomainGBS only.
+  // The types overCurvedDomain().
   HWidths hWidths = HWidths::Automatic;
   /// Automatic h-widths: a side's window on a neighbour ends at the first
   /// sample of the neighbour (in the domain, counted from the common corner)
@@ -88,7 +88,27 @@ struct Settings {
   /// a joint the merged side has the control points of the earlier side, so
   /// rows >= 1 of the later side's column 0 have no effect.
   bool mergeSmoothCorners = true;
-  /// > 0: also build libcdgbs's medial-axis template of this depth.
+  // TemplateGBS and HybridGBS (the fields of libcdgbs::TemplatePatchOptions).
+  /// Depth of the template the patch is built on, 4 to 10; 4 is the lowest
+  /// that has interior control points.  For HybridGBS the ribbons are loaded
+  /// with this as their cross-degree (libcdgbs rescales their inner rows so
+  /// that the cross-derivatives on the boundary stay).
+  int patchDepth = 4;
+  /// Bezier or B-spline template; Auto: Bezier if the domain has no holes
+  /// and every ribbon is a single Bezier span (and no sides were merged),
+  /// B-spline otherwise.
+  enum class TemplateType { Auto, Bezier, BSpline };
+  TemplateType templateType = TemplateType::Auto;
+  /// How the interior control points that were not placed by hand are set:
+  /// by smoothing the control net, by depth elevation from the ribbons
+  /// (Bezier type only), or by smoothing followed by a fit to the GBS or to
+  /// the biharmonic surface of the same ribbons.
+  enum class TemplateInterior { Smoothing, Elevation, GuideGBS, GuideBiharmonic };
+  TemplateInterior templateInterior = TemplateInterior::Smoothing;
+
+  /// > 0: also give libcdgbs's medial-axis template for display — of this
+  /// depth for CurvedDomainGBS; for TemplateGBS and HybridGBS the template
+  /// of the patch itself (of depth patchDepth, whatever the value here).
   int templateDepth = 0;
   /// With a template (templateDepth > 0): what to build along with it, to be
   /// shown under it for comparison.
@@ -106,6 +126,13 @@ struct Settings {
 /// The domain types valid for a patch type, the library's default first; empty
 /// for CurvedDomainGBS, whose domain is computed from the ribbons.
 std::vector<DomainType> domains(PatchType type);
+
+/// The smallest depth at which the Hybrid GBS patch of `model` gives its
+/// interior control points no negative weight: the ribbons enter with all
+/// their rows at the depth as cross-degree, and r rows need a cross-degree of
+/// 2 r - 1 for their blends to stay below 1 together (two rows: any depth
+/// from 4; three rows: 5).  At least 4, the smallest depth there is.
+int hybridDepth(const PatchModel& model);
 
 /// The parameterizations valid for a patch type, the library's default first;
 /// empty for CurvedDomainGBS.
@@ -183,6 +210,35 @@ struct Evaluation {
   /// Midpoint patch: the point of the patch at the centre of its domain,
   /// automatic or user-set (assign it to PatchModel::midpoint to edit it).
   std::optional<af::Vec3> midpoint;
+  /// TemplateGBS, HybridGBS: the control net of the template the patch is
+  /// built on, one point per vertex of the template.
+  ///  - An INTERIOR vertex (two or more rows from every side) has one control
+  ///    point, which can be placed by hand with moveTemplatePoint(); the ones
+  ///    not placed are computed (Settings::templateInterior), following the
+  ///    placed ones where that is by smoothing.
+  ///  - The other vertices are exterior.  TemplateGBS: their control points
+  ///    are fitted to the ribbons, one per side the vertex is exterior for;
+  ///    `points` has their mean, for display.  HybridGBS: the exterior of the
+  ///    patch is the ribbons themselves; the fitted points are still given,
+  ///    but the patch does not use them.
+  struct TemplateNet {
+    std::vector<af::Vec3> points;
+    std::vector<NetClass> classes;                ///< one per vertex
+    std::vector<char> interior;                   ///< one per vertex: can be placed
+    std::vector<char> placed;                     ///< one per vertex: was placed by hand (PatchModel::templatePoints)
+    /// One per vertex: its place {side, row, column} in the grids of rows
+    /// and columns the template has along the sides — the one with the
+    /// smallest row, then side, then column (a vertex generally belongs to
+    /// the grids of several sides).  It names the vertex in
+    /// PatchModel::templatePoints, whatever the mesh of the domain.
+    std::vector<std::array<int, 3>> places;
+    std::vector<std::array<af::Index, 2>> edges;  ///< the edges of the template
+    /// Tells templates of different structure apart (depth, type, and the
+    /// numbers of rows and columns along every side): points placed in one
+    /// are not used in another.
+    std::uint64_t structure = 0;
+  };
+  std::optional<TemplateNet> templateNet;
   /// The medial-axis template (see Settings::templateDepth) in the domain
   /// and lifted to the patch: its edges as line segments (two points each)
   /// and its vertices, each with the class it is customarily coloured by.
@@ -254,6 +310,13 @@ struct Evaluation {
 
   std::shared_ptr<const Source> source;  ///< internal; set by the Evaluator
 };
+
+/// Places interior control point `vertex` of the template net of
+/// `evaluation`, an evaluation of `model`, at `to` (PatchModel::templatePoints).
+/// Points placed in a template of another structure are forgotten.  Returns
+/// what changed (Change::Interior).  Throws af::Error if the evaluation has no
+/// such interior control point.
+Change moveTemplatePoint(PatchModel& model, const Evaluation& evaluation, std::size_t vertex, const af::Vec3& to);
 
 /// Evaluates models, keeping the state of the libraries between calls so that
 /// a control point dragged by the user costs as little as possible.
