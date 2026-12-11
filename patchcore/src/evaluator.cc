@@ -95,6 +95,11 @@ std::vector<double> Evaluation::field(const FieldId& id) const {
   return source->field(id);
 }
 
+std::vector<SideValues> Evaluation::sideValues(std::size_t vertex) const {
+  if (!source || vertex >= surface.points.size()) throw af::Error("the patch has no such vertex");
+  return source->sideValues(vertex);
+}
+
 std::vector<af::TriMesh> Evaluation::ribbonSurfaces(double length, int along, int across) const {
   if (!(length > 0 && length <= 1)) throw af::Error("the length of the ribbon surfaces must be in (0, 1]");
   // (The upper bound keeps the vertex indices far from overflow.)

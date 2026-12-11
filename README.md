@@ -42,6 +42,18 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   sides other than the selected one are drawn lighter. While the weight
   deficiency is shown, its minimum and maximum are printed too. *Level surf.*
   lifts the domain by one of the shown fields (a level surface).
+- **Examines a point.** With *Pick & Examine* switched on, a click on the
+  surface or in the Domain window picks the point there (a drag still moves
+  the view), marks it in both, and a window lists what the patch is made of
+  at it: `s` and `h` of every side; the sum of the blend functions of each
+  side's control points without and with the weights `mu` (Generalized
+  Bezier and curved-domain patches; the one blend of the side for the other
+  types), each also normalized, that is, divided by the sum over all sides;
+  the weight deficiency; the blend of the selected control point. The
+  libraries compute these at the vertices of the mesh: inside a triangle the
+  values of its corners are interpolated linearly, as for the iso-lines, and
+  *Snap to mesh vertex* shows the computed values of the nearest vertex
+  instead. The point stays picked while the patch is edited.
 - **Shows what you ask for** (*Show*): control points and nets, the inner
   rows of the ribbons' nets, the ribbons themselves as translucent surfaces
   in their side's colour, the boundary curves, and — for curved-domain
@@ -76,7 +88,7 @@ Julia like every applet of the framework
 ([embedding](https://github.com/VaitkusM/applet-framework/blob/main/docs/embedding.md),
 [scripting](https://github.com/VaitkusM/applet-framework/blob/main/docs/scripting.md)).
 Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
-`patch.inspect` and `patch.field`; `af.call('help')` describes them.
+`patch.inspect`, `patch.examine` and `patch.field`; `af.call('help')` describes them.
 
 ## Limits of this version
 

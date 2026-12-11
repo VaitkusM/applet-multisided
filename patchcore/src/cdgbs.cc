@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <iostream>
 #include <limits>
+#include <numeric>
 #include <sstream>
 
 namespace patch {
@@ -270,6 +271,48 @@ public:
       for (std::size_t v = 0; v < values.size(); ++v)
         for (std::size_t column : columns) values[v] += blends[v][loop][side][std::size_t(id.row)][column];
     }
+    return values;
+  }
+
+  std::vector<SideValues> sideValues(std::size_t vertex) const override {
+    const SurfGBS& surf = *surf_;
+    const auto& domain = frame_->domain;
+    std::vector<SideValues> values;
+    for (std::size_t loop = 0; loop < frame_->loops.size(); ++loop)
+      for (std::size_t side = 0; side < frame_->loops[loop].count; ++side) {
+        SideValues& v = values.emplace_back();
+        const std::size_t index = frame_->loops[loop].first + side;
+        v.s = domain.s[index][vertex];
+        v.h = domain.h[index][vertex];
+        for (const auto& row : surf.blend_functions[vertex][loop][side])
+          for (double blend : row) v.blend += blend;
+
+        // The same sum as SurfGBS::compute_blend_functions() forms it, at the
+        // s and h it takes, with every weight mu left out.
+        const bool closed = loop < surf.periodic_ribbon.size() && surf.periodic_ribbon[loop];
+        const bool c1Loop = surf.periodic[loop] && !closed;  // the C1 Bezier loops of merge_inner_c1
+        const std::size_t degree = surf.deg_h[loop][side], rows = surf.num_rows[loop][side];
+        const auto& hs = surf.side_deformed[loop][side] ? surf.h_coords_deformed : surf.h_coords;
+        const double s = std::clamp(surf.blend_s(vertex, loop, side), 0.0, 1.0);
+        const double h = surf.blend_h(loop, side, hs[vertex][loop][side]);
+        Geometry::DoubleVector knots(degree + 1, 0.0);
+        knots.insert(knots.end(), degree + 1, 1.0);
+        const Geometry::BSBasis bernstein(degree, knots);
+        Geometry::DoubleVector inH, inS;
+        bernstein.basisFunctions(bernstein.findSpan(h), h, inH);
+        inH.resize(std::max(inH.size(), rows), 0.0);  // layers beyond the cross-degree have no polynomial
+        const double across = std::accumulate(inH.begin(), inH.begin() + std::ptrdiff_t(rows), 0.0);
+        double along = 0;
+        if (c1Loop) {
+          const auto all = SurfGBS::periodicC1CubicBSplineBasis(s, surf.num_sides[loop]);
+          along = all[2 * side] + all[2 * side + 1];
+        } else {
+          const Geometry::BSBasis& basis = surf.ribbons[loop][side].basisU();
+          basis.basisFunctions(basis.findSpan(s), s, inS);
+          along = std::accumulate(inS.begin(), inS.end(), 0.0);
+        }
+        v.plain = along * across;
+      }
     return values;
   }
 

@@ -9,6 +9,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace patch {
@@ -137,10 +138,27 @@ struct FieldId {
   int loop = 0, side = 0, row = 0, column = 0;
 };
 
+/// What one side of the evaluated patch has at one point of the patch: its
+/// local parameters and its weight, the values of FieldId::S, H and SideBlend
+/// there.
+struct SideValues {
+  double s = 0, h = 0;
+  double blend = 0;
+  /// GeneralizedBezier and CurvedDomainGBS, whose `blend` is a sum of control
+  /// point blends that carry the weights mu (which share the control points
+  /// near a corner between the two sides meeting there): the same sum without
+  /// those weights, i.e. of the plain products of the basis functions in s
+  /// and h over the side's control points,
+  ///     sum_j N_j(s) * sum_{k < layers} B_k(h),
+  /// with s and h as the blends take them.  Nothing for the other types,
+  /// whose blends are not built from such weights.
+  std::optional<double> plain;
+};
+
 class Source;  // internal: what an Evaluation computes its fields and ribbon surfaces from
 
 /// The result of Evaluator::evaluate().  The meshes, outline, h-widths and
-/// template are plain data and stay valid for good.  field() and
+/// template are plain data and stay valid for good.  field(), sideValues() and
 /// ribbonSurfaces() read the state of the Evaluator that made the result: ask
 /// for them before evaluating again with that Evaluator (a later update
 /// overwrites the control points and ribbons they are computed from).
@@ -187,6 +205,11 @@ struct Evaluation {
   /// One value per surface vertex, computed on request.  Throws af::Error if
   /// the kind is not available or the indices are out of range.
   std::vector<double> field(const FieldId& id) const;
+  /// The values of every side at one surface vertex, in the order of
+  /// `outline` (the sides of loop 0, then those of loop 1, ...); they agree
+  /// with field() of S, H and SideBlend at that vertex.  Throws af::Error if
+  /// there is no such vertex.
+  std::vector<SideValues> sideValues(std::size_t vertex) const;
 
   /// The ribbon of every side as a small mesh for display, one per side of
   /// the MODEL in patch::ribbonIndex() order (only loop 0 for the transfinite

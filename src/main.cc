@@ -17,6 +17,7 @@
 #include <patch/evaluator.hh>
 
 #include "controls.hh"
+#include "examine.hh"
 #include "inspect.hh"
 
 #include <algorithm>
@@ -106,6 +107,7 @@ const af::Vec3 kDomainBackground{0.13, 0.14, 0.17};
 const af::Vec3 kDomainColor{0.55, 0.6, 0.7};
 const af::Vec3 kNeutralColor{0.85, 0.85, 0.85};  // sides of a patch whose colours mean something else
 const af::Vec3 kSideColor{1.0, 0.45, 0.7};       // the selected side, in the domain
+const af::Vec3 kPickColor{1.0, 1.0, 1.0};        // the point picked to examine
 
 constexpr const char* kHelp =
     "Views: drag rotates, right-drag pans, the wheel zooms - in the main view "
@@ -120,6 +122,12 @@ constexpr const char* kHelp =
     "functions and the deficiency of their sum. Lines of the selected side "
     "are drawn in the full colour, those of other sides lighter. The levels "
     "are evenly spaced, or the values you list.\n\n"
+    "Pick & Examine: with it switched on, click a point of the patch - on the "
+    "surface or in the Domain window - to read the values there: s and h of "
+    "every side, the sum of the blend functions of each side without and with "
+    "the weights mu, each also normalized (divided by the sum over all "
+    "sides), the weight deficiency and the blend of the selected control "
+    "point. Dragging still moves the view.\n\n"
     "Colours: every side has its own colour for its control points, control "
     "net, ribbon and boundary curve. In a Generalized Bezier net and in the "
     "medial template, where the sides share points, the colour tells the "
@@ -197,6 +205,18 @@ private:
   // The control point whose blend is shown, to notice when the selection changes.
   std::optional<patch::Handle> lastControlPoint_;
 
+  // "Pick & Examine": the values at a point of the patch picked with a click.
+  bool examine_ = false;                // the mode: clicks pick, the window is shown
+  bool snapPick_ = false;               // examine the nearest mesh vertex instead of the point itself
+  std::optional<af::MeshPoint> pick_;   // the picked point, as picked
+  af::Vec2 pickDomain_ = af::Vec2::Zero();  // where it is in the domain, to find it again in another mesh
+  std::pair<bool, int> pickKind_{};     // domainKind() of the patch it was picked in
+  std::optional<Examined> examined_;    // what is shown for it
+  std::shared_ptr<af::PointsObject> surfaceMark_, domainMark_;  // the point in the two views
+  enum class PickTarget { None, Surface, Domain };
+  PickTarget pressed_ = PickTarget::None;  // where the left button went down, for a click to pick
+  bool domainHovered_ = false;             // the pointer is over the domain view, this frame
+
   bool showHelp_ = false;
 
   bool isTransfinite() const {
@@ -254,6 +274,8 @@ private:
     hasPatch_ = false;
     fileName_ = name;
     evaluation_.reset();
+    pick_.reset();
+    examined_.reset();
     scene.clear();
     domainScene_.clear();
     editor.clear();
@@ -285,6 +307,7 @@ private:
     refineAfterDrag_ = false;
     generatedRibbons_ = false;
     editor.clear();
+    pick_.reset();  // a point of the previous patch
 
     const auto sideColor = [this](int group) { return look_.color(patch::Grouping::Ribbon, group, kNeutralColor); };
     const auto classColor = [this](int group) { return look_.color(patch::Grouping::Class, group, kNeutralColor); };
@@ -297,6 +320,7 @@ private:
     surfaceIso_ = scene.add<GroupedLinesObject>("iso-lines", isoColor);
     surfaceTemplate_ = scene.add<GroupedLinesObject>("medial template", classColor);
     controls_ = scene.add<ControlsObject>(model_, look_);
+    surfaceMark_ = scene.add<af::PointsObject>("picked point");
     ribbons_ = scene.add<RibbonsObject>(look_);  // translucent: last
 
     domainScene_.clear();
@@ -307,6 +331,9 @@ private:
     sideMark_->width = 6.0f;
     domainIso_ = domainScene_.add<GroupedLinesObject>("iso-lines", isoColor);
     domainTemplate_ = domainScene_.add<GroupedLinesObject>("medial template", classColor);
+    domainMark_ = domainScene_.add<af::PointsObject>("picked point");
+    surfaceMark_->color = domainMark_->color = kPickColor;
+    surfaceMark_->visible = domainMark_->visible = false;
 
     controls_->innerRows = showRibbonNets_;
     controls_->refresh(settings_.type);
@@ -426,8 +453,17 @@ private:
     const patch::Evaluation& e = *evaluation_;
     // Moving the vertices of an unchanged triangulation is much cheaper than
     // replacing the mesh, and is what happens on every step of a drag.
-    if (e.surface.triangles == surface_->mesh().triangles) surface_->setPoints(e.surface.points);
+    const bool sameMesh = e.surface.triangles == surface_->mesh().triangles;
+    if (sameMesh) surface_->setPoints(e.surface.points);
     else surface_->setMesh(e.surface);
+    // The point picked to examine stays the same point of the mesh while the
+    // mesh stays; in another mesh over the same kind of domain it is found
+    // again by its position there (it is given up if that is now outside);
+    // in another kind of domain its coordinates mean nothing.
+    if (pick_) {
+      if (domainKind(shown_) != pickKind_) pick_.reset();
+      else if (!sameMesh) pick_ = af::locate(pickDomain_, e.domain, e.surface.triangles, 1e-6);
+    }
     inspector_.side = std::clamp(inspector_.side, 0, std::max(sideCount(e) - 1, 0));
 
     // Sides in their ribbon colours, on the patch and around the domain.
@@ -555,7 +591,234 @@ private:
     const bool perSide = inspector_.h.any() || inspector_.s.any() || inspector_.sideBlend.any();
     if (perSide && inspector_.side < int(e.outline.size()))
       sideMark_->addPolyline(flat(e.outline[std::size_t(inspector_.side)]));
+    refreshExamination();  // (the picked point sits on the domain as it is drawn now)
     requestRedraw();
+  }
+
+  // --- Pick & Examine -------------------------------------------------------------------------------
+
+  // What tells whether positions in the domain still mean the same after a
+  // re-evaluation: all curved domains are one kind, the polygonal ones differ
+  // by their type.
+  static std::pair<bool, int> domainKind(const patch::Settings& settings) {
+    const bool curved = settings.type == patch::PatchType::CurvedDomainGBS;
+    return {curved, curved ? 0 : int(settings.domain)};
+  }
+
+  // Examine `at`, a point of the mesh of evaluation_.
+  void setPick(const af::MeshPoint& at) {
+    pick_ = at;
+    pickKind_ = domainKind(shown_);
+    refreshExamination();
+  }
+
+  // Bring the examined values and the marks of the picked point up to date
+  // with pick_, the evaluation, the selection and the domain as it is drawn.
+  void refreshExamination() {
+    examined_.reset();
+    if (hasPatch_ && evaluation_ && pick_) {
+      try {
+        const patch::Evaluation& e = *evaluation_;
+        examined_ = examine(e, snapPick_ ? snapped(*pick_) : *pick_, selectedControlPoint());
+        pickDomain_ = af::interpolate<af::Vec2>(*pick_, e.surface.triangles, e.domain);
+      } catch (const af::Error&) {
+        pick_.reset();  // not a point of this mesh
+        examined_.reset();
+      }
+    }
+    if (!surfaceMark_ || !domainMark_) return;
+    std::vector<af::Vec3> onSurface, inDomain;
+    if (examined_) {
+      onSurface.push_back(examined_->position);
+      // In the domain as it is drawn: flat, or lifted to a level surface.
+      const af::TriMesh& domain = domainMesh_->mesh();
+      inDomain.push_back(af::interpolate<af::Vec3>(examined_->at, domain.triangles, domain.points));
+    }
+    surfaceMark_->setPoints(std::move(onSurface));
+    domainMark_->setPoints(std::move(inDomain));
+    requestRedraw();
+  }
+
+  // A plain click — the left button released where it went down, no modifier
+  // held — on the surface or in the domain view picks the point there.  Drags
+  // are left to the views, clicks with Shift or Ctrl to the editing.
+  void examineInput() {
+    if (!examine_ || !hasPatch_ || !evaluation_) {
+      pressed_ = PickTarget::None;
+      return;
+    }
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+      const bool plain = !(io.KeyShift || io.KeyCtrl || io.KeySuper || io.KeyAlt);
+      const bool overSurface = !io.WantCaptureMouse && view.rect.contains(io.MousePos.x, io.MousePos.y);
+      pressed_ = !plain ? PickTarget::None
+                 : domainHovered_ ? PickTarget::Domain
+                 : overSurface ? PickTarget::Surface
+                 : PickTarget::None;
+    }
+    if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left)) return;
+    const PickTarget target = std::exchange(pressed_, PickTarget::None);
+    // (Zero until the pointer has moved further than a click may.)
+    const ImVec2 dragged = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+    if (target == PickTarget::None || dragged.x != 0.0f || dragged.y != 0.0f) return;
+
+    // Both meshes have the triangles of the patch, so a point of either is a
+    // point of the patch.
+    const af::Vec2 mouse{io.MousePos.x, io.MousePos.y};
+    const af::View& in = target == PickTarget::Surface ? view : domainView_;
+    const af::TriMesh& mesh = target == PickTarget::Surface ? evaluation_->surface : domainMesh_->mesh();
+    const af::Ray ray = in.ray(mouse);
+    try {
+      if (const auto hit = af::intersect(ray.origin, ray.direction, mesh.points, mesh.triangles)) setPick(*hit);
+      else status("No point of the patch there");
+    } catch (const af::Error& e) {
+      status(e.what());
+    }
+  }
+
+  // The window of the mode: the values at the picked point.
+  void examineWindow() {
+    // At the top left of the main view: the window grows to the right and
+    // downwards with what it shows.
+    ImGui::SetNextWindowPos({view.rect.x + 12.0f, view.rect.y + 12.0f}, ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Pick & Examine", &examine_, ImGuiWindowFlags_AlwaysAutoResize)) {
+      if (ImGui::Checkbox("Snap to mesh vertex", &snapPick_)) refreshExamination();
+      ImGui::SetItemTooltip("Show the values computed at the nearest vertex of the mesh,\n"
+                            "instead of interpolating them inside the picked triangle");
+      ImGui::SameLine();
+      ImGui::BeginDisabled(!pick_);
+      if (ImGui::Button("Clear")) {
+        pick_.reset();
+        refreshExamination();
+      }
+      ImGui::EndDisabled();
+      if (examined_) examinedValues(*examined_);
+      else ImGui::TextDisabled("Click a point of the patch, in the main view\nor in the Domain window.");
+    }
+    ImGui::End();
+  }
+
+  void examinedValues(const Examined& x) {
+    const patch::Evaluation& e = *evaluation_;
+    const char* number = "%.6g";
+    ImGui::Text("Domain   %.6g, %.6g", x.domain.x(), x.domain.y());
+    ImGui::Text("Surface  %.6g, %.6g, %.6g", x.position.x(), x.position.y(), x.position.z());
+    if (x.vertex) {
+      ImGui::Text("Mesh vertex %u", unsigned(*x.vertex));
+    } else if (x.at.triangle < e.surface.triangles.size()) {
+      const auto& t = e.surface.triangles[x.at.triangle];
+      ImGui::Text("In the triangle of vertices %u, %u, %u (interpolated)", unsigned(t[0]), unsigned(t[1]), unsigned(t[2]));
+    }
+
+    // One row per side.  Where the blends carry the weights mu: the side's
+    // sum without and with them, each also as a share of its column's total.
+    const bool mu = !x.sides.empty() && x.sides.front().plain.has_value();
+    const std::optional<double> plainTotal = x.plainTotal();
+    const double blendTotal = x.blendTotal();
+    const auto cell = [number](std::optional<double> value) {
+      ImGui::TableNextColumn();
+      if (value) ImGui::Text(number, *value);
+      else ImGui::TextDisabled("-");
+    };
+    const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
+    if (ImGui::BeginTable("sides", mu ? 7 : 4, flags)) {
+      ImGui::TableSetupColumn("side");
+      ImGui::TableSetupColumn("s");
+      ImGui::TableSetupColumn("h");
+      if (mu) {
+        ImGui::TableSetupColumn("no mu");
+        ImGui::TableSetupColumn("with mu");
+        ImGui::TableSetupColumn("no mu, norm.");
+        ImGui::TableSetupColumn("with mu, norm.");
+      } else {
+        ImGui::TableSetupColumn("blend");
+      }
+      ImGui::TableHeadersRow();
+      double plainShares = 0, blendShares = 0;
+      for (std::size_t i = 0; i < x.sides.size(); ++i) {
+        const Examined::Side& side = x.sides[i];
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::Text("%d", int(i));
+        cell(side.s);
+        cell(side.h);
+        if (mu) {
+          const auto plainShare = Examined::share(side.plain, plainTotal);
+          const auto blendShare = Examined::share(side.blend, blendTotal);
+          plainShares += plainShare.value_or(0.0);
+          blendShares += blendShare.value_or(0.0);
+          cell(side.plain);
+          cell(side.blend);
+          cell(plainShare);
+          cell(blendShare);
+        } else {
+          cell(side.blend);
+        }
+      }
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted("sum");
+      ImGui::TableNextColumn();
+      ImGui::TableNextColumn();
+      if (mu) {
+        cell(plainTotal);
+        cell(blendTotal);
+        cell(plainTotal && *plainTotal > 0.0 ? std::optional<double>(plainShares) : std::nullopt);
+        cell(blendTotal > 0.0 ? std::optional<double>(blendShares) : std::nullopt);
+      } else {
+        cell(blendTotal);
+      }
+      ImGui::EndTable();
+    }
+    if (mu) {
+      ImGui::TextDisabled("(?) the columns");
+      ImGui::SetItemTooltip(
+          "no mu, with mu: the sum of the blend functions of the side's control\n"
+          "points, without and with the weights mu that share the control points\n"
+          "near a corner between the two sides meeting there.\n"
+          "norm.: divided by the sum of that column over all sides.");
+    }
+    if (const std::optional<double> deficiency = x.deficiency()) ImGui::Text("Weight deficiency  %.6g", *deficiency);
+    if (x.controlBlend) {
+      // A curved-domain patch divides by the sum of all blends.
+      const auto normalized = Examined::share(x.controlBlend, blendTotal);
+      if (isCurvedDomain() && normalized)
+        ImGui::Text("Selected CP blend  %.6g  (normalized %.6g)", *x.controlBlend, *normalized);
+      else ImGui::Text("Selected CP blend  %.6g", *x.controlBlend);
+    } else if (e.has(patch::FieldId::ControlBlend)) {
+      ImGui::TextDisabled("Shift-click a control point to see its blend here.");
+    }
+  }
+
+  // The examination as a script sees it.
+  af::Json examinationJson() const {
+    const auto orNull = [](std::optional<double> value) { return value ? af::Json(*value) : af::Json(); };
+    af::Json r;
+    r["on"] = examine_;
+    r["snap"] = snapPick_;
+    r["picked"] = examined_.has_value();
+    if (!examined_) return r;
+    const Examined& x = *examined_;
+    r["vertex"] = x.vertex ? af::Json(*x.vertex) : af::Json();
+    r["triangle"] = x.at.triangle;
+    r["weights"] = {x.at.weights[0], x.at.weights[1], x.at.weights[2]};
+    r["domain"] = {x.domain.x(), x.domain.y()};
+    r["position"] = {x.position.x(), x.position.y(), x.position.z()};
+    const std::optional<double> plainTotal = x.plainTotal();
+    const double blendTotal = x.blendTotal();
+    r["sides"] = af::Json::array();
+    for (const Examined::Side& side : x.sides)
+      r["sides"].push_back({{"s", side.s},
+                            {"h", side.h},
+                            {"blend", side.blend},
+                            {"blendNormalized", orNull(Examined::share(side.blend, blendTotal))},
+                            {"plain", orNull(side.plain)},
+                            {"plainNormalized", orNull(Examined::share(side.plain, plainTotal))}});
+    r["blendTotal"] = blendTotal;
+    r["plainTotal"] = orNull(plainTotal);
+    r["deficiency"] = orNull(x.deficiency());
+    r["controlBlend"] = orNull(x.controlBlend);
+    return r;
   }
 
   // After the inspector changed: redraw the fields; refit the domain view if
@@ -602,7 +865,10 @@ private:
       appearanceSection();
       endSidebar();
     }
+    domainHovered_ = false;
     if (hasPatch_ && showDomain_) domainWindow();
+    examineInput();  // after the windows: it needs to know what the pointer is over
+    if (hasPatch_ && examine_) examineWindow();
   }
 
   // Once per frame, before the interface is built.
@@ -613,11 +879,13 @@ private:
       refineAfterDrag_ = false;
       evaluate(patch::Change::Everything);
     }
-    // The blend of the selected control point follows the selection.
-    if (inspector_.controlBlend) {
-      const std::optional<patch::Handle> selected = selectedControlPoint();
-      if (selected != lastControlPoint_) showFields();
+    // The blend of the selected control point follows the selection: its
+    // iso-lines if they are shown (which also brings the examined values up
+    // to date), else just its value at the picked point.
+    if (const std::optional<patch::Handle> selected = selectedControlPoint(); selected != lastControlPoint_) {
       lastControlPoint_ = selected;
+      if (inspector_.controlBlend) showFields();
+      else refreshExamination();
     }
 
     // Visibility and look can change at any time: apply them to the objects.
@@ -633,6 +901,11 @@ private:
     surfaceIso_->width = domainIso_->width = look_.isoWidth;
     domainIso_->visible = showDomainIso_;
     ribbons_->visible = showRibbonSurfaces_;
+    // The picked point, a little larger than the control points.
+    for (const auto& mark : {surfaceMark_, domainMark_}) {
+      mark->visible = examine_ && examined_.has_value();
+      mark->size = std::max(10.0f, 1.5f * style.pointSize);
+    }
 
     // The domain: plain, with its triangles if wanted, and lines drawn the
     // same way as in the main view.
@@ -890,6 +1163,9 @@ private:
     const patch::Evaluation& e = *evaluation_;
     bool changed = false;
 
+    ImGui::Checkbox("Pick & Examine", &examine_);
+    ImGui::SetItemTooltip("Click a point of the surface or of the domain\nto see the values of the fields there");
+
     const int sides = sideCount(e);
     changed |= ImGui::SliderInt("Side", &inspector_.side, 0, std::max(sides - 1, 0));
 
@@ -1042,8 +1318,9 @@ private:
       ImGui::SameLine();
       ImGui::Checkbox("Iso-lines", &showDomainIso_);
       ImGui::SetItemTooltip("The iso-lines chosen under Inspect, in the domain");
-      viewWidget(domainView_, kDomainBackground,
-                 [this](af::Renderer& renderer) { domainScene_.draw(renderer, domainView_, domainStyle_); });
+      domainHovered_ = viewWidget(domainView_, kDomainBackground, [this](af::Renderer& renderer) {
+        domainScene_.draw(renderer, domainView_, domainStyle_);
+      });
       if (fitDomain_) {  // after viewWidget(): the view's rectangle is known
         setDomainCamera();
         fitDomain_ = false;
@@ -1253,6 +1530,57 @@ private:
           syncLevelText();
           inspectorChanged();
           return af::Reply{};
+        });
+
+    af::commands().add(
+        "patch.examine",
+        "Pick & Examine. Set any of {on: bool, snap: bool} and pick a point with one of {vertex: index}, "
+        "{triangle: index, weights: [a, b, c]}, {domain: [u, v]}, or {clear: true}; returns {on, snap, picked} and "
+        "for a picked point {vertex | null, triangle, weights, domain, position, sides: [{s, h, blend, "
+        "blendNormalized, plain, plainNormalized}], blendTotal, plainTotal, deficiency, controlBlend}. plain is the "
+        "side's blend sum without the weights mu, blend the one with them; null where the patch type has none.",
+        [this](const af::Json& args, const af::Arrays&) {
+          requirePatch();
+          const patch::Evaluation& e = *evaluation_;
+          const auto& triangles = e.surface.triangles;
+          const bool on = args.value("on", examine_);
+          const bool snap = args.value("snap", snapPick_);
+          const bool clear = args.value("clear", false);
+          const int given = int(args.contains("vertex")) + int(args.contains("triangle")) + int(args.contains("domain"));
+          if (given > 1 || (given == 1 && clear))
+            throw af::Error("give one of vertex, triangle (with weights), domain or clear");
+          std::optional<af::MeshPoint> at;
+          if (args.contains("vertex")) {
+            const std::int64_t vertex = args["vertex"].get<std::int64_t>();
+            for (std::size_t t = 0; t < triangles.size() && !at; ++t)
+              for (int i = 0; i < 3 && !at; ++i)
+                if (std::int64_t(triangles[t][std::size_t(i)]) == vertex) at = af::MeshPoint{t, af::Vec3::Unit(i)};
+            if (!at) throw af::Error("the patch has no such vertex");
+          } else if (args.contains("triangle")) {
+            const std::int64_t triangle = args["triangle"].get<std::int64_t>();
+            if (triangle < 0 || std::size_t(triangle) >= triangles.size()) throw af::Error("the patch has no such triangle");
+            const std::vector<double> w = args.at("weights").get<std::vector<double>>();
+            if (w.size() != 3) throw af::Error("weights must be three numbers");
+            const af::Vec3 weights{w[0], w[1], w[2]};
+            if (!weights.allFinite() || weights.minCoeff() < 0.0 || !(weights.sum() > 0.0))
+              throw af::Error("weights must be non-negative and not all zero");
+            at = af::MeshPoint{std::size_t(triangle), weights / weights.sum()};
+          } else if (args.contains("domain")) {
+            const std::vector<double> uv = args["domain"].get<std::vector<double>>();
+            if (uv.size() != 2) throw af::Error("domain must be two numbers");
+            at = af::locate({uv[0], uv[1]}, e.domain, triangles);
+            if (!at) throw af::Error("that position is outside the domain");
+          }
+          examine_ = on;
+          snapPick_ = snap;
+          if (at) setPick(*at);
+          else {
+            if (clear) pick_.reset();
+            refreshExamination();
+          }
+          af::Reply reply;
+          reply.result = examinationJson();
+          return reply;
         });
 
     af::commands().add(

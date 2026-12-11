@@ -16,6 +16,7 @@
 #include <transfinite/surface-generalized-coons.hh>
 #include <transfinite/surface-midpoint.hh>
 #include <transfinite/surface-side-based.hh>
+#include <transfinite/utilities.hh>
 
 #include <Eigen/LU>
 
@@ -229,6 +230,29 @@ public:
     std::vector<double> values;
     values.reserve(uvs_.size());
     for (const Point2D& uv : uvs_) values.push_back(value(uv));
+    return values;
+  }
+
+  std::vector<SideValues> sideValues(std::size_t vertex) const override {
+    const Point2D& uv = uvs_[vertex];
+    const Point2DVector sds = surface_->parameterization()->mapToRibbons(uv);
+    const DoubleVector blends = blends_.sideBlends(uv);
+    std::vector<SideValues> values(sds.size());
+    for (std::size_t i = 0; i < sds.size(); ++i) {
+      values[i].s = sds[i][0];
+      values[i].h = sds[i][1];
+      values[i].blend = blends[i];
+      if (bezier_) {
+        // SurfaceGeneralizedBezier::weight() without what it does at the
+        // corners and on the diagonals: the Bernstein products of the side's
+        // rows, all of them.
+        const std::size_t d = bezier_->degree();
+        double along = 0, across = 0;
+        for (std::size_t j = 0; j <= d; ++j) along += bernstein(j, d, sds[i][0]);
+        for (std::size_t k = 0; k < bezier_->layers(); ++k) across += bernstein(k, d, sds[i][1]);
+        values[i].plain = along * across;
+      }
+    }
     return values;
   }
 

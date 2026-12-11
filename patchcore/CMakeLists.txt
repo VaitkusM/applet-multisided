@@ -44,7 +44,8 @@ patchcore_program(patchcore_tests
   tests/test_model.cc
   tests/test_evaluation.cc
   tests/test_reference.cc
-  tests/test_ribbons.cc)
+  tests/test_ribbons.cc
+  tests/test_sides.cc)
 target_link_libraries(patchcore_tests PRIVATE
   doctest::doctest ams_transfinite_utils ams_libcdgbs)
 target_compile_definitions(patchcore_tests PRIVATE
