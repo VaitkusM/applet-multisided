@@ -25,6 +25,7 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -66,7 +67,7 @@ constexpr std::array kFieldNames{
     Name{"h-lines", "h"},
     Name{"s-lines", "s"},
     Name{"Side blends", "sideBlend"},
-    Name{"Blend of the selected control point", "controlBlend"},
+    Name{"Selected CP blend", "controlBlend"},
     Name{"Weight deficiency", "deficiency"},
 };
 
@@ -189,6 +190,7 @@ private:
   Inspector inspector_;
   bool lifted_ = false;                          // the domain is a height field right now
   std::array<int, kFieldTypes> isoSegments_{};   // segments drawn per field type
+  std::optional<std::pair<double, double>> deficiencyRange_;  // min and max of the shown weight deficiency
   std::string inspectNote_;                      // what could not be shown, and why
   // Text of the level lists as edited (Inspector::Levels::list holds the same).
   std::array<std::array<char, 128>, 4> levelText_{};
@@ -483,6 +485,7 @@ private:
   // the surface and in the domain, and the domain itself — flat, or lifted to
   // the height of one of the fields.
   void showFields() {
+    deficiencyRange_.reset();
     if (!evaluation_) return;
     const patch::Evaluation& e = *evaluation_;
     inspectNote_.clear();
@@ -498,6 +501,10 @@ private:
     for (const Inspector::Request& request : inspector_.requests(e, selectedControlPoint())) {
       try {
         fields.push_back({request, e.field(request.id)});
+        if (request.type == FieldType::Deficiency && !fields.back().values.empty()) {
+          const auto [lo, hi] = std::minmax_element(fields.back().values.begin(), fields.back().values.end());
+          deficiencyRange_ = {*lo, *hi};
+        }
       } catch (const af::Error& error) {
         inspectNote_ = error.what();
       }
@@ -717,8 +724,12 @@ private:
     if (ImGui::SliderInt("Resolution", &settings_.resolution, 4, 80)) evaluate(patch::Change::Everything);
 
     if (isCurvedDomain()) {
-      bool changed = ImGui::Checkbox("Base-refined corner weights", &settings_.baseRefinedMu);
-      changed |= ImGui::Checkbox("Displacement patch", &settings_.displacement);
+      // The mu weights of the blends: the library's corner-based ones or the
+      // base-refined variant.
+      int mu = settings_.baseRefinedMu ? 1 : 0;
+      bool changed = ImGui::Combo("Mu weights", &mu, "Corner\0Base-refined\0");
+      settings_.baseRefinedMu = mu == 1;
+      changed |= ImGui::Checkbox("Displacement eval.", &settings_.displacement);
       changed |= ImGui::Checkbox("Merge smooth corners", &settings_.mergeSmoothCorners);
       if (changed) evaluate(patch::Change::Everything);
       hWidthControls();
@@ -900,6 +911,12 @@ private:
       changed |= ImGui::Checkbox(kFieldNames[int(FieldType::ControlBlend)].label, &inspector_.controlBlend);
     if (e.has(patch::FieldId::Deficiency))
       changed |= ImGui::Checkbox(kFieldNames[int(FieldType::Deficiency)].label, &inspector_.deficiency);
+    // Its extremes over the vertices of the mesh (known while it is shown).
+    if (deficiencyRange_) {
+      ImGui::Indent();
+      ImGui::Text("min %.3g, max %.3g", deficiencyRange_->first, deficiencyRange_->second);
+      ImGui::Unindent();
+    }
     if (!inspectNote_.empty()) ImGui::TextWrapped("%s", inspectNote_.c_str());
 
     if (ImGui::TreeNode("Iso-line levels")) {
@@ -912,7 +929,7 @@ private:
 
     // The level surface: one of the shown fields as height over the domain.
     const char* current = inspector_.height ? kFieldNames[std::size_t(*inspector_.height)].label : "None (flat)";
-    if (ImGui::BeginCombo("Height", current)) {
+    if (ImGui::BeginCombo("Level surf.", current)) {
       if (ImGui::Selectable("None (flat)", !inspector_.height)) {
         inspector_.height.reset();
         changed = true;
@@ -1117,6 +1134,7 @@ private:
     af::commands().add(
         "patch.info",
         "Get {file, type, domain, parameterization, resolution, types, sides, vertices, triangles, handles, hWidths, "
+        "deficiency: [min, max] | null, "
         "isolines, seconds, warning}.",
         [this](const af::Json&, const af::Arrays&) {
           requirePatch();
@@ -1134,6 +1152,8 @@ private:
           r["triangles"] = evaluation_->surface.triangles.size();
           r["handles"] = controls_->patchHandles().size();
           r["hWidths"] = evaluation_->hWidths;
+          // [min, max] of the weight deficiency while it is shown, else null.
+          r["deficiency"] = deficiencyRange_ ? af::Json{deficiencyRange_->first, deficiencyRange_->second} : af::Json();
           // Iso-line segments drawn at the moment, per kind of field.
           for (int i = 0; i < kFieldTypes; ++i) r["isolines"][kFieldNames[std::size_t(i)].key] = isoSegments_[std::size_t(i)];
           r["seconds"] = evaluation_->seconds;

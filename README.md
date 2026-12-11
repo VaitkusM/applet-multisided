@@ -39,8 +39,9 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   deficiency of the blend sum — whatever the patch type has. The levels are
   evenly spaced or listed explicitly (`0.1 0.25 0.5`). h-lines are blue,
   s-lines red, blends dark magenta, the deficiency dark turquoise; lines of
-  sides other than the selected one are drawn lighter. *Height* lifts the
-  domain by one of the shown fields (a level surface).
+  sides other than the selected one are drawn lighter. While the weight
+  deficiency is shown, its minimum and maximum are printed too. *Level surf.*
+  lifts the domain by one of the shown fields (a level surface).
 - **Shows what you ask for** (*Show*): control points and nets, the inner
   rows of the ribbons' nets, the ribbons themselves as translucent surfaces
   in their side's colour, the boundary curves, and — for curved-domain
@@ -88,7 +89,7 @@ Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
 - Ribbons generated for a curve loop are generated anew each time the
   curved-domain type is chosen, so edits of their inner rows last only until
   the type is switched away and back.
-- "Blend of the selected control point" of a curved-domain patch shows the
+- "Selected CP blend" of a curved-domain patch shows the
   blend of that one point; where two ribbons share a point near a corner, the
   twin's blend is not added.
 
