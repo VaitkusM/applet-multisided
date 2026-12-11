@@ -46,6 +46,7 @@ inline const std::vector<Sample> kSamples{
     {"Pocket.cgb", 1, 8, with(kTransfinite, kCurved)},
     {"threeloops.mlp", 3, 4, kCurved},
     {"VShape_hole.mgbs", 2, 6, kCurved},
+    {"VShape.ngbs", 1, 6, with(kTransfinite, kCurved)},
 };
 
 inline std::string path(const std::string& file) { return std::string(PATCH_DATA_DIR) + "/" + file; }

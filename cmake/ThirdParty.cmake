@@ -130,12 +130,12 @@ ams_third_party(ams_libcdgbs "${AMS_EXTERN}/libcdgbs/src"
   INCLUDE "${AMS_EXTERN}/libcdgbs/include"
   FORCE_INCLUDE vector numeric iomanip
   SOURCES
-    BaseRefinement.cpp EvalBiharmonic.cpp GeomUtil.cpp LocalParameterization.cpp
-    LoopFlattener.cpp MatrixUtil.cpp MedialTemplate.cpp Mesh.cpp PeriodicBSpline.cpp
-    PeriodicRibbon.cpp ReadCGB.cpp ReadGBP.cpp ReadGBS.cpp ReadMGBS.cpp ReadMLP.cpp
-    ReadNGBS.cpp SurfGBS.cpp TemplateBlends.cpp TemplateControl.cpp TemplateDomain.cpp
-    TemplateLattice.cpp TemplatePatch.cpp TemplateSubdivision.cpp TriangleWrapper.cpp
-    WriteMGBS.cpp
+    BaseRefinement.cpp ConstrainedRibbon.cpp EvalBiharmonic.cpp GeomUtil.cpp
+    LocalParameterization.cpp LoopFlattener.cpp MatrixUtil.cpp MedialTemplate.cpp Mesh.cpp
+    PeriodicBSpline.cpp PeriodicRibbon.cpp ReadCGB.cpp ReadGBP.cpp ReadGBS.cpp ReadMGBS.cpp
+    ReadMLP.cpp ReadNGBS.cpp RibbonConstraints.cpp SurfGBS.cpp TemplateBlends.cpp
+    TemplateControl.cpp TemplateDomain.cpp TemplateLattice.cpp TemplatePatch.cpp
+    TemplateSubdivision.cpp TriangleWrapper.cpp WriteMGBS.cpp
     "${PROJECT_SOURCE_DIR}/cmake/libcdgbs_no_obj_writer.cc")
 target_link_libraries(ams_libcdgbs
   PUBLIC ams_libgeom ams_openmesh Eigen3::Eigen

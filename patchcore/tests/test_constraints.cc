@@ -1,0 +1,1244 @@
+// Constrained ribbons: the scalar functions alpha and beta of the sides, their
+// control vectors and their editing, the initial placement, the two forms of
+// the constrained ribbon, and .ngbs files — each against libcdgbs used
+// directly, in the order patchcore applies the constraints: after the domain
+// and the local parameters have been computed from the ribbons as given.
+#include "samples.hh"
+
+#include <libcdgbs/SurfGBS.hpp>
+#include <libcdgbs/TemplatePatch.hpp>
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <functional>
+
+using namespace patch;
+using libcdgbs::SurfGBS;
+
+namespace {
+
+libcdgbs::RibbonScalars toLib(const Scalars& scalars) {
+  libcdgbs::RibbonScalars result;
+  result.degree = std::size_t(scalars.degree);
+  result.knots = scalars.knots;
+  result.alpha = scalars.alpha;
+  result.beta = scalars.beta;
+  result.periodic = scalars.periodic;
+  return result;
+}
+
+bool same(const libcdgbs::RibbonScalars& a, const Scalars& b) {
+  return (a.empty() && b.empty()) || (int(a.degree) == b.degree && a.knots == b.knots && a.alpha == b.alpha &&
+                                      a.beta == b.beta && a.periodic == b.periodic);
+}
+
+// Silences what libcdgbs prints.
+struct Quiet {
+  std::streambuf *cout = std::cout.rdbuf(nullptr), *cerr = std::cerr.rdbuf(nullptr);
+  ~Quiet() {
+    std::cout.rdbuf(cout);
+    std::cerr.rdbuf(cerr);
+  }
+};
+
+bool read(SurfGBS& surf, const std::string& path, const SurfGBS::InputParams& params) {
+  const std::string format = af::formatOf(path);
+  return format == "mgbs"   ? surf.readMGBS(path, params)
+         : format == "gbs"  ? surf.readGBS(path, params)
+         : format == "ngbs" ? surf.readNGBS(path, params)
+         : format == "cgb"  ? surf.readCGB(path, params)
+         : format == "gbp"  ? surf.readGBP(path, params)
+                            : surf.readMLP(path, params);
+}
+
+// The edge length of the domain mesh that Settings::resolution stands for:
+// the mean arc length of the sides of the file, as libcdgbs reads it.
+double targetLength(const std::string& path, int resolution) {
+  SurfGBS::InputParams params;
+  params.merge_smooth_corners = false;
+  SurfGBS probe;
+  REQUIRE(read(probe, path, params));
+  double length = 0;
+  std::size_t sides = 0;
+  for (const auto& loop : probe.ribbons)
+    for (const auto& ribbon : loop) {
+      Geometry::PointVector row;
+      for (std::size_t c = 0; c < ribbon.numControlPoints()[0]; ++c) row.push_back(ribbon.controlPoint(c, 0));
+      length += Geometry::BSCurve(ribbon.basisU().degree(), ribbon.basisU().knots(), row).arcLength(0, 1);
+      ++sides;
+    }
+  return length / double(sides) / resolution;
+}
+
+struct Reference {
+  std::vector<af::Vec3> points;
+  std::vector<std::vector<libcdgbs::RibbonScalars>> constraints;  // as the library has them in the end
+  std::vector<std::vector<libcdgbs::ConstrainedRibbonReport>> reports;
+};
+
+// libcdgbs's own way from a ribbon file to a mesh (as cdgbsReference() of
+// test_reference.cc, see there for the rounding of the boundary), with
+// `constrain` called once the local parameters exist; the constraints it sets
+// are then applied.  `params` may ask for the initial placement, which the
+// library runs at the same point.  With `options`: the template or Hybrid GBS
+// patch.
+Reference reference(const std::string& path, int resolution, SurfGBS::InputParams params,
+                    const std::function<void(SurfGBS&)>& constrain,
+                    const libcdgbs::TemplatePatchOptions* options = nullptr) {
+  const Quiet quiet;
+  params.target_length = targetLength(path, resolution);
+  if (options && options->kind == libcdgbs::TemplatePatchOptions::Kind::Hybrid)
+    params.cross_degree = std::size_t(options->depth);
+  SurfGBS surf;
+  REQUIRE(read(surf, path, params));
+  surf.compute_domain_boundary();
+  for (auto& loop : surf.domain_boundary_curves)
+    for (auto& side : loop)
+      for (Eigen::Vector3d& p : side) p = p.cast<float>().cast<double>();
+  surf.compute_domain_mesh();
+  REQUIRE(surf.compute_local_parameters());
+  if (constrain) {
+    constrain(surf);
+    surf.apply_constraints();
+  }
+  surf.compute_blend_functions();
+  if (options) {
+    std::string error;
+    const bool ok = libcdgbs::evaluateTemplatePatchMesh(surf, *options, surf.meshSurface, nullptr, &error);
+    REQUIRE_MESSAGE(ok, error);
+  } else {
+    REQUIRE(surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS));
+  }
+  Reference result;
+  for (const auto v : surf.meshSurface.vertices()) {
+    const auto& p = surf.meshSurface.point(v);
+    result.points.emplace_back(p[0], p[1], p[2]);
+  }
+  result.constraints = surf.constraints;
+  result.reports = surf.constraint_reports;
+  return result;
+}
+
+// Gives the library the constraints of `model`, which are those of the sides
+// of the evaluated patch.
+std::function<void(SurfGBS&)> constraintsOf(const PatchModel& model) {
+  return [&model](SurfGBS& surf) {
+    std::size_t index = 0;
+    for (std::size_t loop = 0; loop < surf.ribbons.size(); ++loop)
+      for (std::size_t side = 0; side < surf.ribbons[loop].size(); ++side, ++index) {
+        const Scalars scalars = index < model.constraints.size() ? model.constraints[index] : Scalars{};
+        std::string problem;
+        const bool ok = surf.set_constraint(loop, side, toLib(scalars), &problem);
+        REQUIRE_MESSAGE(ok, problem);
+      }
+  };
+}
+
+// Boundary point, first cross difference and derivative of the boundary
+// curve of a clamped side of the model at s, from its control points.
+struct RibbonFrame {
+  af::Vec3 point, difference, derivative;
+};
+RibbonFrame frameOf(const Side& side, double s) {
+  const auto curve = [&](std::size_t row) {
+    Geometry::PointVector points;
+    for (const af::Vec3& p : side.rows[row]) points.push_back(samples::point(p));
+    return Geometry::BSCurve(std::size_t(side.degree), side.knots, points);
+  };
+  Geometry::VectorVector derivatives;
+  const Geometry::Point3D point = curve(0).eval(s, 1, derivatives);
+  return {samples::vec(point), samples::vec(curve(1).eval(s)) - samples::vec(point), samples::vec(derivatives[1])};
+}
+
+// The cross-degree a side of the model is blended with as CurvedDomainGBS.
+int crossDegreeOf(const Side& side) { return side.crossDegree > 0 ? side.crossDegree : 2 * int(side.rows.size()) - 1; }
+
+// Every control vector of an evaluation of `model` whose sides are the
+// model's own, clamped ones, is where the scalars put it:
+//     tip = C + alpha (Q1 - Q0) + (beta / d) C'.
+void checkVectors(const PatchModel& model, const Evaluation& e, double size) {
+  REQUIRE(e.constraintStructure == sideStructure(model));
+  std::size_t index = 0;
+  for (const auto& loop : model.loops)
+    for (const Side& side : loop) {
+      const Evaluation::Constraint& c = e.constraints[index++];
+      if (side.closed || !c.unavailable.empty()) continue;
+      CHECK(c.crossDegree == crossDegreeOf(side));
+      for (const Evaluation::ControlVector& v : c.vectors) {
+        const RibbonFrame frame = frameOf(side, v.s);
+        CHECK((v.base - frame.point).norm() < 1e-9 * size);
+        const af::Vec3 tip = frame.point + v.alpha * frame.difference + v.beta / c.crossDegree * frame.derivative;
+        CHECK((v.tip - tip).norm() < 1e-9 * size);
+        // ... in the tangent plane of the given ribbon, whose normal it has.
+        CHECK(v.normal.norm() == doctest::Approx(1.0));
+        CHECK(v.normal.cross(frame.difference.cross(frame.derivative).normalized()).norm() < 1e-9);
+        CHECK(std::abs(v.normal.dot(v.tip - v.base)) < 1e-9 * size);
+      }
+    }
+}
+
+double sizeOf(const Evaluation& e) { return e.surface.bounds().diagonal(); }
+
+// An interior (not corner) control vector of the side.
+std::size_t innerVector(const Evaluation::Constraint& c) {
+  for (std::size_t i = 1; i < c.vectors.size(); ++i)
+    if (!c.vectors[i].corner) return i;
+  FAIL("the side has no inner control vector");
+  return 0;
+}
+
+// `tip` of a vector moved along the vector: at `factor` times its length.
+af::Vec3 scaled(const Evaluation::ControlVector& v, double factor) { return v.base + factor * (v.tip - v.base); }
+
+// The same patch file with other numbers on its alpha/beta lines, which in
+// VShape.ngbs are the lines "1 0 0": `change(k)` gives the line of the k-th
+// coefficient of the file, or nothing to keep it.
+std::string withScalars(const std::string& text, const std::function<std::string(int)>& change) {
+  const std::string identity = "1.00000000 0.00000000 0.00000000";
+  std::string result;
+  std::size_t from = 0;
+  int k = 0;
+  for (std::size_t at; (at = text.find(identity, from)) != std::string::npos; from = at + identity.size(), ++k) {
+    const std::string line = change(k);
+    result += text.substr(from, at - from) + (line.empty() ? identity : line);
+  }
+  return result + text.substr(from);
+}
+
+// A file with this text, for the library's readers; removed again.
+struct TemporaryFile {
+  std::string path;
+  TemporaryFile(const std::string& name, const std::string& text)
+      : path((std::filesystem::temp_directory_path() / name).string()) {
+    std::ofstream(path, std::ios::binary) << text;
+  }
+  ~TemporaryFile() { std::remove(path.c_str()); }
+};
+
+const char* const kTwoRowFiles[] = {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs", "Pocket.cgb",
+                                    "threeloops.mlp", "VShape_hole.mgbs", "VShape.ngbs", "Pocket6.gbp"};
+
+}  // namespace
+
+TEST_CASE("constraints: a patch as loaded has none, and control vectors on its ribbons") {
+  for (const char* file : kTwoRowFiles) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    CHECK(model.constraints.empty());
+    for (PatchType type : {PatchType::CurvedDomainGBS, PatchType::TemplateGBS, PatchType::HybridGBS}) {
+      CAPTURE(int(type));
+      Settings settings = samples::settingsFor(type, 8);
+      settings.mergeSmoothCorners = false;
+      if (type == PatchType::HybridGBS) settings.patchDepth = hybridDepth(model);
+      const auto e = Evaluator().evaluate(model, settings);
+      REQUIRE(e->constraints.size() == e->outline.size());
+      CHECK(e->constraintStructure == sideStructure(model));
+      int ribbon = 0;
+      for (const Evaluation::Constraint& c : e->constraints) {
+        CHECK(c.unavailable.empty());
+        CHECK(c.ribbon == ribbon++);
+        CHECK_FALSE(c.given);
+        CHECK_FALSE(c.constrained);
+        CHECK(c.built);
+        CHECK(c.exact);
+        CHECK(c.alphaRange == std::array{1.0, 1.0});
+        CHECK(c.betaRange == std::array{0.0, 0.0});
+        CHECK(c.scalars.degree == 3);
+        CHECK(c.scalars.periodic == model.loops[std::size_t(c.loop)][std::size_t(c.side)].closed);
+        // One vector per independent coefficient; the ends of an open side
+        // are its corners, a closed side has none.
+        REQUIRE(c.vectors.size() >= 3);
+        CHECK(c.vectors.size() == c.scalars.alpha.size() - (c.scalars.periodic ? 3 : 0));
+        for (std::size_t i = 0; i < c.vectors.size(); ++i) {
+          const Evaluation::ControlVector& v = c.vectors[i];
+          CHECK(v.alpha == doctest::Approx(1.0).epsilon(1e-12));
+          CHECK(std::abs(v.beta) < 1e-12);
+          CHECK(v.corner == (!c.scalars.periodic && (i == 0 || i + 1 == c.vectors.size())));
+          CHECK(v.s >= 0.0);
+          CHECK(v.s <= 1.0);
+        }
+        if (!c.scalars.periodic) {
+          CHECK(c.vectors.front().s == 0.0);
+          CHECK(c.vectors.back().s == 1.0);
+          for (std::size_t i = 1; i < c.vectors.size(); ++i) CHECK(c.vectors[i].s > c.vectors[i - 1].s);
+        }
+      }
+      checkVectors(model, *e, sizeOf(*e));
+    }
+  }
+  SUBCASE("the other patch types have no constrained ribbons") {
+    const PatchModel model = samples::load("cagd86.lop");
+    const auto e = Evaluator().evaluate(model, samples::settingsFor(PatchType::Midpoint));
+    CHECK(e->constraints.empty());
+    PatchModel edited = model;
+    CHECK_THROWS_AS(moveControlVector(edited, *e, 0, 1, af::Vec3::Zero()), af::Error);
+    CHECK_THROWS_AS(setConstantScalars(edited, *e, 1.2, 0.0), af::Error);
+    CHECK_THROWS_AS(Evaluator().placeRibbons(edited, samples::settingsFor(PatchType::Midpoint)), af::Error);
+    CHECK(edited.constraints.empty());
+  }
+  SUBCASE("a ribbon with more than two rows cannot be constrained") {
+    const PatchModel model = samples::load("cagd86.gbp");
+    const auto e = Evaluator().evaluate(model, samples::settingsFor(PatchType::CurvedDomainGBS));
+    REQUIRE(e->constraints.size() == 5);
+    for (const Evaluation::Constraint& c : e->constraints) {
+      CHECK_FALSE(c.unavailable.empty());
+      CHECK(c.vectors.empty());
+      CHECK(c.scalars.empty());
+    }
+    PatchModel edited = model;
+    CHECK_THROWS_AS(moveControlVector(edited, *e, 0, 1, af::Vec3::Zero()), af::Error);
+    CHECK_THROWS_AS(setControlValues(edited, *e, 0, 0.5, 1.2, 0.0), af::Error);
+    CHECK_THROWS_AS(elevateScalars(edited, *e, 0), af::Error);
+    CHECK_THROWS_AS(refineScalars(edited, *e, 0), af::Error);
+    CHECK_THROWS_AS(setConstantScalars(edited, *e, 1.2, 0.0), af::Error);
+    CHECK(edited.constraints.empty());
+    // The initial placement leaves such sides alone and says so.
+    Evaluator evaluator;
+    const auto placed = evaluator.placeRibbons(edited, samples::settingsFor(PatchType::CurvedDomainGBS));
+    REQUIRE(placed.size() == 5);
+    for (const Placement& p : placed) {
+      CHECK_FALSE(p.placed);
+      CHECK_FALSE(p.note.empty());
+    }
+    const auto after = evaluator.evaluate(edited, samples::settingsFor(PatchType::CurvedDomainGBS), Change::Interior);
+    CHECK(samples::distance(after->surface.points, e->surface.points) == 0);
+  }
+}
+
+TEST_CASE("constraints: moving a control vector") {
+  const PatchModel original = samples::load("patch-1.mgbs");
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+  Evaluator evaluator;
+  const auto before = evaluator.evaluate(original, settings);
+  const double size = sizeOf(*before);
+  const int side = 1;
+  const Evaluation::Constraint& c = before->constraints[side];
+  const std::size_t index = innerVector(c);
+  const Evaluation::ControlVector vector = c.vectors[index];
+  REQUIRE(vector.s == doctest::Approx(1.0 / 3));  // Greville abscissa of a cubic Bezier coefficient
+
+  // The tangent plane of the direction blend there.
+  const RibbonFrame frame = frameOf(original.loops[0][side], vector.s);
+  const af::Vec3 normal = frame.difference.cross(frame.derivative).normalized();
+  // Longer, sheared, and off the plane.
+  const af::Vec3 target = vector.tip + 0.4 * (vector.tip - vector.base) + 0.05 * frame.derivative +
+                          0.1 * size * normal;
+
+  PatchModel model = original;
+  CHECK(moveControlVector(model, *before, side, index, target) == Change::Interior);
+  REQUIRE(model.constraints.size() == 4);
+  CHECK(model.constraintStructure == before->constraintStructure);
+  for (int i = 0; i < 4; ++i) CHECK(model.constraints[std::size_t(i)].empty() == (i != side));
+  // Only the coefficient of the vector has moved.
+  const Scalars& scalars = model.constraints[side];
+  for (std::size_t i = 0; i < scalars.alpha.size(); ++i) {
+    CHECK((scalars.alpha[i] == 1.0) == (i != index));
+    CHECK((scalars.beta[i] == 0.0) == (i != index));
+  }
+
+  const auto after = evaluator.evaluate(model, settings, Change::Interior);
+  CHECK(after->warning.empty());
+  const Evaluation::Constraint& moved = after->constraints[side];
+  CHECK(moved.given);
+  CHECK(moved.constrained);
+  CHECK(moved.built);
+  CHECK(moved.exact);
+  CHECK(moved.degree == 6);  // cubic ribbon, cubic scalars
+  CHECK(moved.alphaRange[1] > 1.0);
+  CHECK(moved.betaRange[1] > 0.0);
+  // The vector ends at the target, projected to the tangent plane.
+  const af::Vec3 off = moved.vectors[index].tip - target;
+  CHECK((off - off.dot(normal) * normal).norm() < 1e-9 * size);
+  CHECK(std::abs((moved.vectors[index].tip - vector.base).dot(normal)) < 1e-9 * size);
+  CHECK(std::abs(off.dot(normal)) > 0.09 * size);
+  checkVectors(model, *after, size);
+  // The corners of the side and the other sides are as they were.
+  for (int i = 0; i < 4; ++i) {
+    const auto& was = before->constraints[std::size_t(i)].vectors;
+    const auto& is = after->constraints[std::size_t(i)].vectors;
+    REQUIRE(was.size() == is.size());
+    for (std::size_t k = 0; k < was.size(); ++k)
+      if (i != side || was[k].corner) CHECK((was[k].tip - is[k].tip).norm() < 1e-12 * size);
+    if (i != side) CHECK_FALSE(after->constraints[std::size_t(i)].constrained);
+  }
+
+  // Same domain and mesh; the boundary of the patch stays, its interior moves.
+  REQUIRE(after->domain == before->domain);
+  REQUIRE(after->surface.triangles == before->surface.triangles);
+  std::vector<char> onBoundary(after->surface.points.size(), 0);
+  for (const auto& edge : samples::boundaryEdges(after->surface)) onBoundary[edge[0]] = onBoundary[edge[1]] = 1;
+  double boundaryMove = 0, interiorMove = 0;
+  for (std::size_t v = 0; v < onBoundary.size(); ++v) {
+    double& most = onBoundary[v] ? boundaryMove : interiorMove;
+    most = std::max(most, (after->surface.points[v] - before->surface.points[v]).norm());
+  }
+  CHECK(boundaryMove < 1e-9 * size);
+  CHECK(interiorMove > 1e-3 * size);
+
+  SUBCASE("an interior update gives what a full evaluation gives") {
+    const auto full = Evaluator().evaluate(model, settings);
+    CHECK(full->domain == after->domain);
+    CHECK(samples::distance(full->surface.points, after->surface.points) < 1e-12 * size);
+    CHECK(full->constraints[side].scalars == after->constraints[side].scalars);
+  }
+  SUBCASE("... which is what libcdgbs gives") {
+    const Reference expected = reference(samples::path("patch-1.mgbs"), settings.resolution, {}, constraintsOf(model));
+    CHECK(samples::distance(after->surface.points, expected.points) < 1e-9 * size);
+  }
+  SUBCASE("the ribbon surface of the side is the constrained ribbon") {
+    // 4 vertices along: the second is at s = 1/3; the far row is the second control row.
+    const auto strips = after->ribbonSurfaces(1.0, 4, 2);
+    REQUIRE(strips.size() == 4);
+    CHECK((strips[side].points[4 + 1] - moved.vectors[index].tip).norm() < 1e-9 * size);
+    CHECK((strips[side].points[1] - vector.base).norm() < 1e-9 * size);
+    // The others are the model's ribbons, as before.
+    const auto plain = before->ribbonSurfaces(1.0, 4, 2);
+    for (int i = 0; i < 4; ++i)
+      CHECK((samples::distance(strips[std::size_t(i)].points, plain[std::size_t(i)].points) < 1e-12 * size) == (i != side));
+    // With the vector back where it was, the constrained ribbon is the given one.
+    PatchModel reset = model;
+    moveControlVector(reset, *after, side, index, vector.tip);
+    const auto again = evaluator.evaluate(reset, settings, Change::Interior);
+    CHECK(again->constraints[side].given);
+    CHECK(samples::distance(again->ribbonSurfaces(1.0, 4, 2)[side].points, plain[side].points) < 1e-9 * size);
+    // The patch is not quite the original one, though: its ribbon is now
+    // given with degree 6, and near the corners the weights of the control
+    // points depend on the representation.  (Scalars that are 1 and 0
+    // exactly give the original, see the next subcase.)
+    CHECK(samples::distance(again->surface.points, before->surface.points) < 5e-2 * size);
+  }
+  SUBCASE("without constraints again, the patch is the original to the bit") {
+    PatchModel reset = model;
+    reset.constraints.clear();
+    const auto again = evaluator.evaluate(reset, settings, Change::Interior);
+    CHECK(samples::distance(again->surface.points, before->surface.points) == 0);
+    CHECK_FALSE(again->constraints[side].constrained);
+  }
+  SUBCASE("the control points of a constrained side have no blend of their own") {
+    CHECK_THROWS_AS(after->field({FieldId::ControlBlend, 0, side, 1, 1}), af::Error);
+    CHECK_NOTHROW(after->field({FieldId::ControlBlend, 0, 0, 1, 1}));
+    // The fields of the sides are those of the constrained ribbons.
+    const auto blend = after->field({FieldId::SideBlend, 0, side, 0, 0});
+    for (std::size_t v = 0; v < blend.size(); v += 37)
+      CHECK(after->sideValues(v)[side].blend == doctest::Approx(blend[v]).epsilon(1e-12));
+  }
+  SUBCASE("moving the direction blend moves the vectors with it") {
+    PatchModel bent = model;
+    const Handle handle{Handle::Control, 0, side, 1, 2};
+    REQUIRE(move(bent, handle, position(bent, handle) + af::Vec3(0.0, 0.0, 0.05 * size)) == Change::Interior);
+    const auto follows = evaluator.evaluate(bent, settings, Change::Interior);
+    checkVectors(bent, *follows, size);
+    CHECK(samples::distance(follows->surface.points, after->surface.points) > 1e-4 * size);
+    CHECK(follows->constraints[side].scalars == after->constraints[side].scalars);
+    // ... and back.
+    const auto back = evaluator.evaluate(model, settings, Change::Interior);
+    CHECK(samples::distance(back->surface.points, after->surface.points) < 1e-12 * size);
+  }
+  SUBCASE("what cannot be done changes nothing") {
+    PatchModel same = model;
+    const auto& vectors = after->constraints[side].vectors;
+    // A corner stays unless it is asked for.
+    CHECK_THROWS_AS(moveControlVector(same, *after, side, 0, vectors[0].tip + af::Vec3(0.1, 0.0, 0.0)), af::Error);
+    // To the other side of the boundary: alpha would be negative.
+    CHECK_THROWS_AS(moveControlVector(same, *after, side, index, 2.0 * vector.base - vector.tip), af::Error);
+    CHECK_THROWS_AS(moveControlVector(same, *after, side, index, vector.base), af::Error);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK_THROWS_AS(moveControlVector(same, *after, side, index, af::Vec3(nan, 0.0, 0.0)), af::Error);
+    CHECK_THROWS_AS(moveControlVector(same, *after, side, vectors.size(), target), af::Error);
+    CHECK_THROWS_AS(moveControlVector(same, *after, 4, 1, target), af::Error);
+    CHECK_THROWS_AS(moveControlVector(same, *after, -1, 1, target), af::Error);
+    CHECK_THROWS_AS(setControlValues(same, *after, side, 0.5, 0.0, 0.0), af::Error);
+    CHECK_THROWS_AS(setControlValues(same, *after, side, 0.5, -1.0, 0.0), af::Error);
+    CHECK_THROWS_AS(setControlValues(same, *after, side, 1.5, 1.0, 0.0), af::Error);
+    CHECK_THROWS_AS(setControlValues(same, *after, side, 0.5, nan, 0.0), af::Error);
+    CHECK_THROWS_AS(setControlValues(same, *after, side, 0.0, 1.5, 0.0), af::Error);  // a pinned corner
+    CHECK_THROWS_AS(setConstantScalars(same, *after, 0.0, 0.0), af::Error);
+    CHECK_THROWS_AS(setConstantScalars(same, *after, 1.0, nan), af::Error);
+    CHECK(same.constraints == model.constraints);
+    CHECK(same.constraintStructure == model.constraintStructure);
+  }
+  SUBCASE("a corner vector moves when it is not pinned") {
+    PatchModel corner = model;
+    moveControlVector(corner, *after, side, 0, scaled(after->constraints[side].vectors[0], 1.5), false);
+    CHECK(corner.constraints[side].alpha[0] == doctest::Approx(1.5));
+    const auto e = evaluator.evaluate(corner, settings, Change::Interior);
+    CHECK(e->constraints[side].vectors[0].alpha == doctest::Approx(1.5));
+    checkVectors(corner, *e, size);
+  }
+  SUBCASE("several edits without an evaluation in between add up") {
+    PatchModel twice = original;
+    moveControlVector(twice, *before, side, 1, scaled(c.vectors[1], 1.2));
+    moveControlVector(twice, *before, side, 2, scaled(c.vectors[2], 0.8));
+    moveControlVector(twice, *before, 3, 1, before->constraints[3].vectors[1].tip);  // where it is
+    const auto e = evaluator.evaluate(twice, settings, Change::Interior);
+    CHECK(e->constraints[side].constrained);
+    // The second edit is met; it moved another coefficient than the first,
+    // whose value at its own parameter it changes with it.
+    CHECK(e->constraints[side].vectors[2].alpha == doctest::Approx(0.8));
+    CHECK(twice.constraints[side].alpha[1] == doctest::Approx(1.45));  // 1 + 0.2 / B_1(1/3)
+    CHECK(twice.constraints[side].alpha[2] != 1.0);
+    CHECK(twice.constraints[side].alpha[0] == 1.0);
+    CHECK(twice.constraints[side].alpha[3] == 1.0);
+    CHECK(e->constraints[3].given);
+    CHECK(e->constraints[3].alphaRange[0] == doctest::Approx(1.0).epsilon(1e-12));
+    CHECK(e->constraints[3].alphaRange[1] == doctest::Approx(1.0).epsilon(1e-12));
+  }
+}
+
+TEST_CASE("constraints: edited patches evaluate as libcdgbs evaluates them, in both forms") {
+  struct Case {
+    const char* file;
+    PatchType type;
+    bool merge;
+  };
+  for (const Case& test : {Case{"patch-1.mgbs", PatchType::CurvedDomainGBS, true},
+                           Case{"pd-pocket.mgbs", PatchType::CurvedDomainGBS, true},  // a side merged from three
+                           Case{"pd-pocket.mgbs", PatchType::CurvedDomainGBS, false},
+                           Case{"DoubleVB.gbs", PatchType::CurvedDomainGBS, true},
+                           Case{"Pocket.cgb", PatchType::CurvedDomainGBS, true},
+                           Case{"threeloops.mlp", PatchType::CurvedDomainGBS, true},
+                           Case{"VShape_hole.mgbs", PatchType::CurvedDomainGBS, true},  // a closed side
+                           Case{"VShape.ngbs", PatchType::CurvedDomainGBS, true},
+                           Case{"patch-1.mgbs", PatchType::HybridGBS, true},
+                           Case{"VShape_hole.mgbs", PatchType::HybridGBS, true},
+                           Case{"Pocket.cgb", PatchType::TemplateGBS, true}}) {
+    for (const auto form : {Settings::ConstraintForm::ExactG1, Settings::ConstraintForm::ApproxNG1}) {
+      INFO(std::string(test.file));
+      CAPTURE(int(test.type));
+      CAPTURE(test.merge);
+      CAPTURE(int(form));
+      PatchModel model = samples::load(test.file);
+      Settings settings = samples::settingsFor(test.type, 8);
+      settings.mergeSmoothCorners = test.merge;
+      settings.constraintForm = form;
+      settings.patchDepth = 4;
+      Evaluator evaluator;
+      auto e = evaluator.evaluate(model, settings);
+      const double size = sizeOf(*e);
+      const int sides = int(e->constraints.size());
+
+      // On every side: more freedom on some, then a vector lengthened or
+      // shortened, and other values at a parameter of its own.
+      for (int side = 0; side < sides; ++side) {
+        if (side % 3 == 1) elevateScalars(model, *e, side);
+        if (side % 3 == 2) refineScalars(model, *e, side);
+      }
+      e = evaluator.evaluate(model, settings, Change::Interior);
+      for (int side = 0; side < sides; ++side) {
+        const Evaluation::Constraint& c = e->constraints[std::size_t(side)];
+        const std::size_t index = innerVector(c);
+        moveControlVector(model, *e, side, index, scaled(c.vectors[index], side % 2 == 0 ? 1.35 : 0.7));
+        // No shear on a side merged at smooth corners (it has knots of full
+        // multiplicity): beta has to vanish at its joints.
+        const bool merged = c.scalars.alpha.size() > 9 && !c.scalars.periodic && test.merge &&
+                            std::string(test.file) == "pd-pocket.mgbs";
+        setControlValues(model, *e, side, 0.52, 1.1, merged ? 0.0 : 0.02);
+      }
+      e = evaluator.evaluate(model, settings, Change::Interior);
+      CHECK(e->warning.empty());
+
+      libcdgbs::TemplatePatchOptions options;
+      options.kind = test.type == PatchType::HybridGBS ? libcdgbs::TemplatePatchOptions::Kind::Hybrid
+                                                        : libcdgbs::TemplatePatchOptions::Kind::Template;
+      options.depth = settings.patchDepth;
+      SurfGBS::InputParams params;
+      params.merge_smooth_corners = test.merge;
+      params.constraint_form = form == Settings::ConstraintForm::ExactG1
+                                   ? libcdgbs::ConstrainedRibbonOptions::Form::ExactG1
+                                   : libcdgbs::ConstrainedRibbonOptions::Form::ApproxNG1;
+      const Reference expected = reference(samples::path(test.file), settings.resolution, params,
+                                           constraintsOf(model), hasTemplateNet(test.type) ? &options : nullptr);
+      CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+      // ... also from scratch.
+      CHECK(samples::distance(Evaluator().evaluate(model, settings)->surface.points, e->surface.points) < 1e-12 * size);
+
+      std::size_t index = 0;
+      for (std::size_t loop = 0; loop < expected.reports.size(); ++loop)
+        for (std::size_t side = 0; side < expected.reports[loop].size(); ++side, ++index) {
+          const Evaluation::Constraint& c = e->constraints[index];
+          const libcdgbs::ConstrainedRibbonReport& report = expected.reports[loop][side];
+          CHECK(same(expected.constraints[loop][side], c.scalars));
+          CHECK(c.constrained);
+          CHECK(c.built);
+          CHECK(report.built);
+          CHECK(c.exact == report.exact);
+          CHECK(c.exact == (form == Settings::ConstraintForm::ExactG1));
+          CHECK(c.maxAngle == report.max_angle);
+          CHECK(c.meanAngle == report.mean_angle);
+          CHECK(c.refinements == int(report.refinements));
+          CHECK(c.withinTolerance == report.within_tolerance);
+          CHECK(c.withinTolerance);
+          if (form == Settings::ConstraintForm::ApproxNG1) {
+            CHECK(c.maxAngle <= settings.ng1Tolerance);
+            CHECK(c.refinements <= settings.ng1Refinements);
+          } else {
+            CHECK(c.maxAngle == 0.0);
+          }
+          // Each vector has the values of its scalars.
+          const libcdgbs::RibbonScalars scalars = toLib(c.scalars);
+          for (const Evaluation::ControlVector& v : c.vectors) {
+            CHECK(v.alpha == doctest::Approx(scalars.alphaAt(v.s)).epsilon(1e-12));
+            CHECK(v.beta == doctest::Approx(scalars.betaAt(v.s)).epsilon(1e-12));
+          }
+          CHECK(scalars.alphaAt(0.52) == doctest::Approx(1.1).epsilon(1e-9));
+        }
+      CHECK(index == e->constraints.size());
+      if (test.type == PatchType::CurvedDomainGBS && e->constraintStructure == sideStructure(model))
+        checkVectors(model, *e, size);
+    }
+  }
+}
+
+TEST_CASE("constraints: the approximate form keeps the degree of the ribbons") {
+  PatchModel model = samples::load("VShape.ngbs");
+  Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+  Evaluator evaluator;
+  auto e = evaluator.evaluate(model, settings);
+  const double size = sizeOf(*e);
+  const std::vector<af::Vec3> plain = e->surface.points;
+  for (int side = 0; side < 6; ++side) {
+    const auto& c = e->constraints[std::size_t(side)];
+    const std::size_t index = innerVector(c);
+    moveControlVector(model, *e, side, index, scaled(c.vectors[index], 1.6));
+  }
+  const auto exact = evaluator.evaluate(model, settings, Change::Interior);
+  settings.constraintForm = Settings::ConstraintForm::ApproxNG1;
+  const auto approximate = evaluator.evaluate(model, settings);
+  for (int side = 0; side < 6; ++side) {
+    const auto& x = exact->constraints[std::size_t(side)];
+    const auto& a = approximate->constraints[std::size_t(side)];
+    CHECK(x.degree == 6);
+    CHECK(x.columns > a.columns);
+    CHECK(a.degree == 3);
+    CHECK_FALSE(a.exact);
+    CHECK(a.maxAngle > 0.0);
+    CHECK(a.scalars == x.scalars);
+  }
+  // Two representations of nearly the same patch.
+  const double apart = samples::distance(exact->surface.points, approximate->surface.points);
+  CHECK(apart > 0.0);
+  CHECK(apart < 1e-2 * size);
+  CHECK(samples::distance(exact->surface.points, plain) > 1e-3 * size);
+
+  SUBCASE("a tolerance that cannot be met is reported") {
+    settings.ng1Tolerance = 1e-7;
+    settings.ng1Refinements = 0;
+    const auto coarse = evaluator.evaluate(model, settings);
+    bool missed = false;
+    for (const auto& c : coarse->constraints) {
+      CHECK(c.refinements == 0);
+      CHECK(c.built);
+      missed = missed || !c.withinTolerance;
+    }
+    CHECK(missed);
+    CHECK(coarse->warning.find("tangent plane") != std::string::npos);
+  }
+  SUBCASE("the settings are checked") {
+    for (double tolerance : {0.0, -1.0, 91.0, std::numeric_limits<double>::quiet_NaN()}) {
+      Settings bad = settings;
+      bad.ng1Tolerance = tolerance;
+      CHECK_THROWS_AS(evaluator.evaluate(model, bad), af::Error);
+    }
+    for (int refinements : {-1, 7}) {
+      Settings bad = settings;
+      bad.ng1Refinements = refinements;
+      CHECK_THROWS_AS(evaluator.evaluate(model, bad), af::Error);
+    }
+    CHECK_NOTHROW(evaluator.evaluate(model, settings));
+  }
+}
+
+TEST_CASE("constraints: more freedom keeps the functions") {
+  for (const char* file : {"patch-1.mgbs", "VShape_hole.mgbs"}) {
+    INFO(std::string(file));
+    PatchModel model = samples::load(file);
+    const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    Evaluator evaluator;
+    auto e = evaluator.evaluate(model, settings);
+    const double size = sizeOf(*e);
+    const int side = int(e->constraints.size()) - 1;  // of VShape_hole: the closed one
+    {
+      const auto& c = e->constraints[std::size_t(side)];
+      const std::size_t index = innerVector(c);
+      moveControlVector(model, *e, side, index, scaled(c.vectors[index], 1.4));
+    }
+    e = evaluator.evaluate(model, settings, Change::Interior);
+    const std::vector<af::Vec3> shape = e->surface.points;
+    const std::vector<af::Vec3> strip = e->ribbonSurfaces(1.0, 12, 3).back().points;
+    const auto valuesOf = [&](const Evaluation& evaluation) {
+      std::vector<double> values;
+      const libcdgbs::RibbonScalars scalars = toLib(evaluation.constraints[std::size_t(side)].scalars);
+      for (int i = 0; i <= 50; ++i) values.push_back(scalars.alphaAt(i / 50.0));
+      return values;
+    };
+    const std::vector<double> alpha = valuesOf(*e);
+    std::size_t vectors = e->constraints[std::size_t(side)].vectors.size();
+    int degree = e->constraints[std::size_t(side)].scalars.degree;
+    const bool periodic = e->constraints[std::size_t(side)].scalars.periodic;
+    CHECK(periodic == (std::string(file) == "VShape_hole.mgbs"));
+
+    for (const bool elevate : {true, false, true}) {
+      CAPTURE(elevate);
+      CHECK((elevate ? elevateScalars(model, *e, side) : refineScalars(model, *e, side)) == Change::Interior);
+      e = evaluator.evaluate(model, settings, Change::Interior);
+      CHECK(e->warning.empty());
+      const auto& c = e->constraints[std::size_t(side)];
+      CHECK(c.vectors.size() > vectors);
+      CHECK(c.scalars.degree == degree + (elevate ? 1 : 0));
+      CHECK(c.scalars.periodic == periodic);
+      vectors = c.vectors.size();
+      degree = c.scalars.degree;
+      const std::vector<double> now = valuesOf(*e);
+      for (std::size_t i = 0; i < alpha.size(); ++i) CHECK(now[i] == doctest::Approx(alpha[i]).epsilon(1e-9));
+      // The ribbon is the same surface in another representation.  A closed
+      // side is blended as it is; near the corners of an open one the
+      // weights of the control points follow the representation, and the
+      // patch with them, a little.
+      CHECK(samples::distance(e->ribbonSurfaces(1.0, 12, 3).back().points, strip) < 1e-9 * size);
+      CHECK(samples::distance(e->surface.points, shape) < (periodic ? 1e-9 : 2e-2) * size);
+      // A closed side: the repeated coefficients stay equal.
+      if (periodic) {
+        const std::size_t period = c.scalars.alpha.size() - std::size_t(c.scalars.degree);
+        CHECK(period == c.vectors.size());
+        for (std::size_t i = period; i < c.scalars.alpha.size(); ++i) {
+          CHECK(c.scalars.alpha[i] == c.scalars.alpha[i - period]);
+          CHECK(c.scalars.beta[i] == c.scalars.beta[i - period]);
+        }
+      }
+      // ... and the new vectors can be moved.
+      const std::size_t index = innerVector(c);
+      PatchModel moved = model;
+      moveControlVector(moved, *e, side, index, scaled(c.vectors[index], 1.2));
+      const auto after = Evaluator().evaluate(moved, settings);
+      CHECK((after->constraints[std::size_t(side)].vectors[index].tip - scaled(c.vectors[index], 1.2)).norm() <
+            1e-9 * size);
+    }
+  }
+  SUBCASE("up to a limit") {
+    PatchModel model = samples::load("patch-1.mgbs");
+    const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    Evaluator evaluator;
+    auto e = evaluator.evaluate(model, settings);
+    for (int i = 0; i < 4; ++i) elevateScalars(model, *e, 0);  // edits add up without an evaluation
+    CHECK(model.constraints[0].degree == 7);
+    CHECK(model.constraints[0].alpha.size() == 8);
+    CHECK_THROWS_AS(elevateScalars(model, *e, 0), af::Error);
+    // 64 coefficients at most, whichever way.
+    {
+      PatchModel other = samples::load("patch-1.mgbs");
+      for (int i = 0; i < 5; ++i) refineScalars(other, *e, 1);  // 3 + 32
+      CHECK(other.constraints[1].alpha.size() == 35);
+      const PatchModel full = other;
+      CHECK_THROWS_AS(elevateScalars(other, *e, 1), af::Error);  // 4 + 2 * 32 = 68 would be too many
+      CHECK_THROWS_AS(refineScalars(other, *e, 1), af::Error);   // 3 + 64
+      CHECK(other.constraints == full.constraints);
+    }
+    for (int i = 0; i < 5; ++i) refineScalars(model, *e, 0);  // 2, 4, ... 32 spans: 7 + 32 coefficients
+    CHECK(model.constraints[0].alpha.size() == 39);
+    const PatchModel refined = model;
+    CHECK_THROWS_AS(refineScalars(model, *e, 0), af::Error);  // 71 would be more than 64
+    CHECK(model.constraints == refined.constraints);
+    e = evaluator.evaluate(model, settings, Change::Interior);
+    CHECK(e->constraints[0].vectors.size() == 39);
+    CHECK(e->constraints[0].alphaRange[0] == doctest::Approx(1.0).epsilon(1e-9));
+    CHECK(e->constraints[0].alphaRange[1] == doctest::Approx(1.0).epsilon(1e-9));
+  }
+}
+
+TEST_CASE("constraints: constant scalars on every side") {
+  SUBCASE("a scaling") {
+    for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "VShape_hole.mgbs"}) {
+      INFO(std::string(file));
+      PatchModel model = samples::load(file);
+      const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+      Evaluator evaluator;
+      auto e = evaluator.evaluate(model, settings);
+      const double size = sizeOf(*e);
+      const std::vector<af::Vec3> plain = e->surface.points;
+      CHECK(setConstantScalars(model, *e, 1.3, 0.0) == Change::Interior);
+      CHECK(model.constraints.size() == e->constraints.size());
+      e = evaluator.evaluate(model, settings, Change::Interior);
+      CHECK(e->warning.empty());
+      for (const auto& c : e->constraints) {
+        CHECK(c.constrained);
+        CHECK(c.built);
+        CHECK(c.alphaRange[0] == doctest::Approx(1.3));
+        CHECK(c.alphaRange[1] == doctest::Approx(1.3));
+        CHECK(c.betaRange == std::array{0.0, 0.0});
+        for (const auto& v : c.vectors) CHECK(v.alpha == doctest::Approx(1.3));
+      }
+      CHECK(samples::distance(e->surface.points, plain) > 1e-3 * size);
+      const Reference expected = reference(samples::path(file), settings.resolution, {}, constraintsOf(model));
+      CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+      // Back to 1 and 0: the patch as given.
+      setConstantScalars(model, *e, 1.0, 0.0);
+      e = evaluator.evaluate(model, settings, Change::Interior);
+      CHECK(samples::distance(e->surface.points, plain) == 0);
+    }
+  }
+  SUBCASE("a shear, also on a side merged at smooth corners") {
+    PatchModel model = samples::load("pd-pocket.mgbs");
+    const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    Evaluator evaluator;
+    auto e = evaluator.evaluate(model, settings);
+    const double size = sizeOf(*e);
+    const auto plain = e->ribbonSurfaces(1.0, 5, 2);
+    setConstantScalars(model, *e, 1.0, 0.05);
+    e = evaluator.evaluate(model, settings, Change::Interior);
+    REQUIRE(e->constraints.size() == 6);
+    CHECK(e->warning.empty());
+    for (std::size_t side = 0; side < 6; ++side) {
+      CHECK(e->constraints[side].constrained);
+      CHECK(e->constraints[side].built);
+      CHECK(e->constraints[side].betaRange[0] == doctest::Approx(0.05));
+      CHECK(e->constraints[side].betaRange[1] == doctest::Approx(0.05));
+    }
+    // Every ribbon is sheared: its far row moved along the side, the boundary not.
+    const auto strips = e->ribbonSurfaces(1.0, 5, 2);
+    REQUIRE(strips.size() == 8);
+    for (std::size_t ribbon = 0; ribbon < 8; ++ribbon)
+      for (std::size_t i = 0; i < 5; ++i) {
+        CHECK((strips[ribbon].points[i] - plain[ribbon].points[i]).norm() < 1e-9 * size);
+        CHECK((strips[ribbon].points[5 + i] - plain[ribbon].points[5 + i]).norm() > 1e-4 * size);
+      }
+    const Reference expected = reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, [&](SurfGBS& surf) {
+      for (std::size_t side = 0; side < 6; ++side) surf.set_constraint(0, side, toLib(model.constraints[side]));
+    });
+    CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+  }
+}
+
+TEST_CASE("constraints: sides merged at smooth corners") {
+  const PatchModel original = samples::load("pd-pocket.mgbs");
+  Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+  Evaluator evaluator;
+  const auto before = evaluator.evaluate(original, settings);
+  const double size = sizeOf(*before);
+  REQUIRE(before->constraints.size() == 6);
+  CHECK(before->constraintStructure != sideStructure(original));
+  // Sides 1, 2 and 3 of the model are side 1 of the patch.
+  const Evaluation::Constraint& merged = before->constraints[1];
+  CHECK(merged.ribbon == 1);
+  CHECK(before->constraints[2].ribbon == 4);
+  REQUIRE(merged.vectors.size() == 10);  // three cubic pieces, C0 at the joints
+
+  SUBCASE("its control vectors, and its ribbon in three parts") {
+    PatchModel model = original;
+    // A vector of the middle piece.
+    const Evaluation::ControlVector& v = merged.vectors[4];
+    CHECK(v.s == doctest::Approx(1.0 / 3 + 1.0 / 9));
+    const af::Vec3 target = scaled(v, 1.5);
+    moveControlVector(model, *before, 1, 4, target);
+    const auto after = evaluator.evaluate(model, settings, Change::Interior);
+    CHECK(after->warning.empty());
+    CHECK((after->constraints[1].vectors[4].tip - target).norm() < 1e-9 * size);
+    const Reference expected = reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, constraintsOf(model));
+    CHECK(samples::distance(after->surface.points, expected.points) < 1e-9 * size);
+    // The ribbons of the three sides of the model are the three parts of
+    // the constrained ribbon: continuous, and through the moved vector
+    // (the middle part has s = 1/3 + t/3: the vector is at t = 1/3).
+    const int along = 10;
+    const auto strips = after->ribbonSurfaces(1.0, along, 2);
+    const auto plain = before->ribbonSurfaces(1.0, along, 2);
+    REQUIRE(strips.size() == 8);
+    for (std::size_t ribbon = 1; ribbon < 3; ++ribbon)
+      for (std::size_t row = 0; row < 2; ++row)
+        CHECK((strips[ribbon].points[row * along + along - 1] - strips[ribbon + 1].points[row * along]).norm() <
+              1e-9 * size);
+    CHECK((strips[2].points[std::size_t(along + 3)] - target).norm() < 1e-9 * size);
+    // Away from the edit the constrained ribbon is the given one.
+    CHECK(samples::distance(strips[1].points, plain[1].points) < 1e-9 * size);
+    CHECK(samples::distance(strips[3].points, plain[3].points) < 1e-9 * size);
+    CHECK(samples::distance(strips[2].points, plain[2].points) > 1e-3 * size);
+    for (std::size_t ribbon : {0u, 4u, 5u, 6u, 7u})
+      CHECK(samples::distance(strips[ribbon].points, plain[ribbon].points) == 0);
+
+    SUBCASE("with other sides, the constraints are left out with a note") {
+      settings.mergeSmoothCorners = false;
+      const auto unmerged = evaluator.evaluate(model, settings);
+      CHECK(unmerged->constraints.size() == 8);
+      CHECK(unmerged->warning.find("other sides") != std::string::npos);
+      for (const auto& c : unmerged->constraints) CHECK_FALSE(c.constrained);
+      CHECK(samples::distance(unmerged->surface.points, Evaluator().evaluate(original, settings)->surface.points) == 0);
+      // An edit there starts afresh, with those sides.
+      PatchModel again = model;
+      setControlValues(again, *unmerged, 2, 0.5, 1.2, 0.0);
+      CHECK(again.constraints.size() == 8);
+      CHECK(again.constraintStructure == sideStructure(again));
+      for (std::size_t side = 0; side < 8; ++side) CHECK(again.constraints[side].empty() == (side != 2));
+    }
+  }
+  SUBCASE("constraints of the model's own sides are joined") {
+    // Bezier functions on the sides of the model, as an .ngbs file gives them.
+    const auto bezier = [](std::vector<double> alpha) {
+      Scalars scalars;
+      scalars.knots = {0, 0, 0, 0, 1, 1, 1, 1};
+      scalars.alpha = std::move(alpha);
+      scalars.beta.assign(4, 0.0);
+      return scalars;
+    };
+    PatchModel model = original;
+    model.constraints.resize(8);
+    model.constraints[2] = bezier({1.0, 1.3, 1.3, 1.0});  // the middle one of the merged three
+    model.constraints[5] = bezier({1.0, 0.8, 0.8, 1.0});  // a side by itself: side 3 of the patch
+    model.constraintStructure = sideStructure(model);
+    const auto e = evaluator.evaluate(model, settings);
+    CHECK(e->warning.empty());
+    REQUIRE(e->constraints.size() == 6);
+    for (std::size_t side = 0; side < 6; ++side) CHECK(e->constraints[side].constrained == (side == 1 || side == 3));
+    CHECK(e->constraints[1].scalars.alpha == std::vector<double>{1, 1, 1, 1, 1.3, 1.3, 1, 1, 1, 1});
+    CHECK(e->constraints[3].scalars == model.constraints[5]);
+    // As the library joins them.
+    const Reference expected = reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, [&](SurfGBS& surf) {
+      libcdgbs::RibbonScalars joined;
+      const libcdgbs::RibbonScalars one = toLib(bezier({1, 1, 1, 1}));
+      REQUIRE(libcdgbs::joinScalars({one, toLib(model.constraints[2]), one}, joined));
+      REQUIRE(surf.set_constraint(0, 1, joined));
+      REQUIRE(surf.set_constraint(0, 3, toLib(model.constraints[5])));
+    });
+    CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+    // Unmerged, each side has its own.
+    settings.mergeSmoothCorners = false;
+    const auto unmerged = evaluator.evaluate(model, settings);
+    CHECK(unmerged->warning.empty());
+    for (std::size_t side = 0; side < 8; ++side) {
+      CHECK(unmerged->constraints[side].constrained == (side == 2 || side == 5));
+      if (side == 2 || side == 5) CHECK(unmerged->constraints[side].scalars == model.constraints[side]);
+    }
+    settings.mergeSmoothCorners = true;
+
+    SUBCASE("an edit turns them into those of the patch's sides") {
+      PatchModel edited = model;
+      setControlValues(edited, *e, 0, 0.5, 1.2, 0.0);
+      CHECK(edited.constraintStructure == e->constraintStructure);
+      REQUIRE(edited.constraints.size() == 6);
+      CHECK(edited.constraints[1] == e->constraints[1].scalars);
+      CHECK(edited.constraints[3] == model.constraints[5]);
+      CHECK(edited.constraints[2].empty());
+      const auto after = evaluator.evaluate(edited, settings, Change::Interior);
+      CHECK(after->warning.empty());
+      CHECK(after->constraints[0].constrained);
+      CHECK(after->constraints[1].scalars == e->constraints[1].scalars);
+    }
+    SUBCASE("functions that cannot be joined leave the side as it is, with a note") {
+      model.constraints[2].knots = {0, 0, 0, 0, 0.5, 1, 1, 1, 1};  // not Bezier
+      model.constraints[2].alpha = {1.0, 1.3, 1.3, 1.3, 1.0};
+      model.constraints[2].beta.assign(5, 0.0);
+      const auto refused = evaluator.evaluate(model, settings);
+      CHECK(refused->warning.find("cannot be joined") != std::string::npos);
+      CHECK_FALSE(refused->constraints[1].constrained);
+      CHECK(refused->constraints[3].constrained);
+    }
+  }
+}
+
+TEST_CASE("constraints: invalid scalar functions") {
+  PatchModel model = samples::load("patch-1.mgbs");
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+  const auto plain = Evaluator().evaluate(model, settings);
+  model.constraints.resize(4);
+  model.constraintStructure = sideStructure(model);
+  model.constraints[1].knots = {0, 0, 0, 0, 1, 1, 1, 1};
+  model.constraints[1].alpha = {1, 2, 2, 1};
+  model.constraints[1].beta = {0, 0, 0, 0};
+  SUBCASE("inconsistent arrays are a defect of the model") {
+    model.constraints[1].beta = {0, 0, 0};
+    CHECK_THROWS_AS(Evaluator().evaluate(model, settings), af::Error);
+    CHECK(availableTypes(model).empty());
+    model.constraints[1].beta = {0, 0, 0, std::numeric_limits<double>::infinity()};
+    CHECK_THROWS_AS(Evaluator().evaluate(model, settings), af::Error);
+  }
+  SUBCASE("functions the library refuses leave the side unconstrained, with a note") {
+    model.constraints[1].periodic = true;  // on an open side
+    const auto e = Evaluator().evaluate(model, settings);
+    CHECK(e->warning.find("keeps its ribbon") != std::string::npos);
+    CHECK_FALSE(e->constraints[1].constrained);
+    CHECK(samples::distance(e->surface.points, plain->surface.points) == 0);
+  }
+  SUBCASE("constraints of unknown sides are left out, with a note") {
+    model.constraintStructure = 12345;
+    const auto e = Evaluator().evaluate(model, settings);
+    CHECK(e->warning.find("other sides") != std::string::npos);
+    CHECK(samples::distance(e->surface.points, plain->surface.points) == 0);
+  }
+  SUBCASE("a negative alpha is evaluated, with a note") {
+    model.constraints[1].alpha = {1, -1, -1, 1};
+    const auto e = Evaluator().evaluate(model, settings);
+    CHECK(e->warning.find("not positive") != std::string::npos);
+    CHECK(e->constraints[1].constrained);
+    CHECK(e->constraints[1].alphaRange[0] < 0.0);
+  }
+  SUBCASE("fewer entries than sides: the rest is unconstrained") {
+    model.constraints.resize(2);
+    const auto e = Evaluator().evaluate(model, settings);
+    CHECK(e->warning.empty());
+    for (std::size_t side = 0; side < 4; ++side) CHECK(e->constraints[side].constrained == (side == 1));
+  }
+}
+
+TEST_CASE("constraints: the initial placement is libcdgbs's") {
+  for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs", "Pocket.cgb", "threeloops.mlp",
+                           "VShape_hole.mgbs", "VShape.ngbs"}) {
+    for (const bool alphaOnly : {false, true}) {
+      INFO(std::string(file));
+      CAPTURE(alphaOnly);
+      PatchModel model = samples::load(file);
+      const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+      Evaluator evaluator;
+      const auto plain = evaluator.evaluate(model, settings);
+      const double size = sizeOf(*plain);
+      const std::vector<Placement> placed = evaluator.placeRibbons(model, settings, alphaOnly);
+      REQUIRE(placed.size() == plain->constraints.size());
+      CHECK(model.constraints.size() == placed.size());
+      CHECK(model.constraintStructure == plain->constraintStructure);
+      const auto e = evaluator.evaluate(model, settings, Change::Interior);
+
+      // The library, asked to place the ribbons while it computes the parameters.
+      SurfGBS::InputParams params;
+      params.ribbon_init_placement = true;
+      params.init_placement_alpha_only = alphaOnly;
+      const Reference expected = reference(samples::path(file), settings.resolution, params, nullptr);
+      CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+      std::size_t index = 0, sides = 0;
+      for (const auto& loop : expected.constraints)
+        for (const libcdgbs::RibbonScalars& scalars : loop) {
+          const Placement& p = placed[index];
+          const Evaluation::Constraint& c = e->constraints[index];
+          CHECK(same(scalars, model.constraints[index]));
+          CHECK(p.placed == !scalars.empty());
+          if (p.placed) {
+            ++sides;
+            CHECK(p.note.empty());
+            CHECK(p.samples > 0);
+            CHECK(p.minAlpha > 0.0);
+            CHECK(p.minAlpha <= p.meanAlpha);
+            CHECK(p.meanAlpha <= p.maxAlpha);
+            CHECK(c.given);
+            CHECK(c.built);
+            if (alphaOnly) CHECK(c.betaRange == std::array{0.0, 0.0});
+          } else {
+            CHECK_FALSE(p.note.empty());
+            CHECK_FALSE(c.given);
+          }
+          ++index;
+        }
+      CHECK(index == placed.size());
+      CHECK(sides > 0);
+      CHECK(samples::distance(e->surface.points, plain->surface.points) > 1e-6 * size);
+    }
+  }
+}
+
+TEST_CASE("constraints: the initial placement keeps what it does not set, and the state of the evaluator") {
+  PatchModel model = samples::load("patch-1.mgbs");
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+  Evaluator evaluator;
+  auto e = evaluator.evaluate(model, settings);
+  const double size = sizeOf(*e);
+  // Alpha only: a shear set before stays.
+  setControlValues(model, *e, 2, 0.5, 1.0, 0.03);
+  const Scalars sheared = model.constraints[2];
+  const auto report = evaluator.placeRibbons(model, settings, true);
+  REQUIRE(report[2].placed);
+  CHECK(model.constraints[2].beta == sheared.beta);
+  CHECK(model.constraints[2].alpha != sheared.alpha);
+  // The evaluator was left with the constraints it had been given: an
+  // interior update with the new ones is a full evaluation of them.
+  const auto placed = evaluator.evaluate(model, settings, Change::Interior);
+  CHECK(samples::distance(placed->surface.points, Evaluator().evaluate(model, settings)->surface.points) < 1e-12 * size);
+  // Placing again finds the same: the domain does not depend on the constraints.
+  PatchModel again = model;
+  evaluator.placeRibbons(again, settings, true);
+  for (std::size_t side = 0; side < 4; ++side) {
+    REQUIRE(again.constraints[side].alpha.size() == model.constraints[side].alpha.size());
+    for (std::size_t i = 0; i < again.constraints[side].alpha.size(); ++i)
+      CHECK(again.constraints[side].alpha[i] == doctest::Approx(model.constraints[side].alpha[i]).epsilon(1e-9));
+  }
+  // With the template types too.
+  for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS}) {
+    CAPTURE(int(type));
+    PatchModel other = samples::load("patch-1.mgbs");
+    const Settings s = samples::settingsFor(type, 8);
+    const auto plain = evaluator.evaluate(other, s);
+    CHECK(evaluator.placeRibbons(other, s).size() == 4);
+    const auto after = evaluator.evaluate(other, s, Change::Interior);
+    CHECK(after->warning.empty());
+    CHECK(samples::distance(after->surface.points, plain->surface.points) > 1e-6 * size);
+    for (const auto& c : after->constraints) CHECK(c.constrained);
+  }
+}
+
+TEST_CASE("constraints: .ngbs files") {
+  const std::string text = samples::read("VShape.ngbs");
+  SUBCASE("the sample: ribbons as libcdgbs reads them, no constraints") {
+    const PatchModel model = load(text, "ngbs");
+    CHECK(model.constraints.empty());
+    const Quiet quiet;
+    SurfGBS::InputParams params;
+    params.merge_smooth_corners = false;
+    SurfGBS surf;
+    REQUIRE(surf.readNGBS(samples::path("VShape.ngbs"), params));
+    REQUIRE(surf.ribbons.size() == model.loops.size());
+    for (std::size_t loop = 0; loop < model.loops.size(); ++loop) {
+      REQUIRE(surf.ribbons[loop].size() == model.loops[loop].size());
+      for (std::size_t i = 0; i < model.loops[loop].size(); ++i) {
+        const Side& side = model.loops[loop][i];
+        const SurfGBS::Ribbon& ribbon = surf.ribbons[loop][i];
+        CHECK(std::size_t(side.degree) == ribbon.basisU().degree());
+        CHECK(side.knots == ribbon.basisU().knots());
+        CHECK(std::size_t(crossDegreeOf(side)) == surf.input_cross_degree(loop, i));
+        REQUIRE(side.rows.size() == ribbon.numControlPoints()[1]);
+        REQUIRE(std::size_t(side.columns()) == ribbon.numControlPoints()[0]);
+        for (std::size_t row = 0; row < side.rows.size(); ++row)
+          for (std::size_t column = 0; column < side.rows[row].size(); ++column)
+            CHECK(side.rows[row][column] == samples::vec(ribbon.controlPoint(column, row)));
+      }
+    }
+  }
+  SUBCASE("... and the patch as libcdgbs evaluates the file") {
+    const PatchModel model = load(text, "ngbs");
+    const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 10);
+    const auto e = Evaluator().evaluate(model, settings);
+    const Reference expected = reference(samples::path("VShape.ngbs"), settings.resolution, {}, nullptr);
+    CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * sizeOf(*e));
+  }
+  SUBCASE("stored alpha and beta become the constraints of the sides") {
+    // Side 0 has seven coefficients: a bump of alpha and a little shear in
+    // the middle; side 1 (five) a constant scaling.
+    const std::string edited = withScalars(text, [](int k) -> std::string {
+      if (k >= 2 && k <= 4) return "1.25000000 0.01000000 0.00000000";
+      if (k >= 7 && k < 12) return "0.80000000 0.00000000 0.00000000";
+      return "";
+    });
+    REQUIRE(edited != text);
+    const PatchModel model = load(edited, "ngbs");
+    REQUIRE(model.constraints.size() == 6);
+    CHECK(model.constraintStructure == sideStructure(model));
+    CHECK(model.constraints[0].alpha == std::vector<double>{1, 1, 1.25, 1.25, 1.25, 1, 1});
+    CHECK(model.constraints[0].beta == std::vector<double>{0, 0, 0.01, 0.01, 0.01, 0, 0});
+    CHECK(model.constraints[0].degree == 3);
+    CHECK(model.constraints[0].knots.size() == 11);
+    CHECK_FALSE(model.constraints[0].periodic);
+    CHECK(model.constraints[1].alpha == std::vector<double>(5, 0.8));
+    // The other sides keep their functions as stored: 1 and 0.
+    for (std::size_t side = 2; side < 6; ++side) {
+      CHECK(toLib(model.constraints[side]).isIdentity());
+      CHECK_FALSE(model.constraints[side].empty());
+    }
+    // The ribbons are those of the plain file.
+    CHECK(model.loops[0][0].rows == load(text, "ngbs").loops[0][0].rows);
+
+    // The library reads the same functions from the file ...
+    const TemporaryFile file("patchcore-test-constrained.ngbs", edited);
+    {
+      const Quiet quiet;
+      SurfGBS surf;
+      REQUIRE(surf.readNGBS(file.path, {}));
+      REQUIRE(surf.constraints.size() == 1);
+      REQUIRE(surf.constraints[0].size() == 6);
+      // (It leaves a side whose functions are 1 and 0 without a constraint.)
+      for (std::size_t side = 0; side < 6; ++side)
+        CHECK(same(surf.constraints[0][side], side < 2 ? model.constraints[side] : Scalars{}));
+    }
+    // ... and evaluates them to the same patch once they are applied where
+    // patchcore applies them: after the domain has been built.
+    const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 10);
+    const auto e = Evaluator().evaluate(model, settings);
+    const double size = sizeOf(*e);
+    CHECK(e->warning.empty());
+    CHECK(e->constraints[0].constrained);
+    CHECK(e->constraints[0].alphaRange[1] > 1.2);
+    CHECK(e->constraints[1].alphaRange[0] == doctest::Approx(0.8));
+    CHECK(e->constraints[1].alphaRange[1] == doctest::Approx(0.8));
+    CHECK_FALSE(e->constraints[2].constrained);
+    const Reference expected =
+        reference(samples::path("VShape.ngbs"), settings.resolution, {}, [&](SurfGBS& surf) {
+          REQUIRE(surf.set_constraint(0, 0, toLib(model.constraints[0])));
+          REQUIRE(surf.set_constraint(0, 1, toLib(model.constraints[1])));
+        });
+    CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+    // The library's reader applies them before: the same patch, the domain
+    // of a patch without holes being that of the tangent planes.
+    CHECK(samples::distance(e->surface.points, reference(file.path, settings.resolution, {}, nullptr).points) <
+          1e-9 * size);
+    CHECK(samples::distance(e->surface.points, Evaluator().evaluate(load(text, "ngbs"), settings)->surface.points) >
+          1e-4 * size);
+  }
+  SUBCASE("broken files are reported") {
+    CHECK_THROWS_AS(load("", "ngbs"), af::Error);
+    CHECK_THROWS_AS(load("# only a comment\n", "ngbs"), af::Error);
+    CHECK_THROWS_AS(load(text.substr(0, text.size() / 2), "ngbs"), af::Error);
+    // Too few knots for the degree of the alpha/beta functions.
+    const std::string header = "\n0 1.00000000 3\n3\n";
+    const std::size_t at = text.find(header);
+    REQUIRE(at != std::string::npos);
+    std::string broken = text;
+    broken.replace(at, header.size(), "\n0 1.00000000 3\n9\n");
+    CHECK_THROWS_AS(load(broken, "ngbs"), af::Error);
+  }
+}
+
+// --- Desktop build = WebAssembly build -----------------------------------------
+// As in test_reference.cc: the vertices of patches with placed ribbons, in
+// both forms, computed by the desktop build on arm64 macOS.  To regenerate:
+//   patchcore_tests --no-skip -tc="print the digests of constrained patches"
+
+namespace {
+
+struct Digest {
+  const char* file;
+  bool exact;
+  std::size_t vertices;
+  af::Vec3 sum;
+};
+
+Digest digestOf(const char* file, bool exact) {
+  PatchModel model = samples::load(file);
+  Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+  settings.constraintForm = exact ? Settings::ConstraintForm::ExactG1 : Settings::ConstraintForm::ApproxNG1;
+  Evaluator evaluator;
+  evaluator.placeRibbons(model, settings);
+  const auto evaluation = evaluator.evaluate(model, settings, Change::Interior);
+  af::Vec3 sum = af::Vec3::Zero();
+  const auto& points = evaluation->surface.points;
+  for (std::size_t i = 0; i < points.size(); ++i) sum += std::cos(double(i)) * points[i];
+  return {file, exact, points.size(), sum};
+}
+
+// (Domains without holes: see test_reference.cc.)
+const char* const kDigestFiles[] = {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs", "Pocket.cgb", "VShape.ngbs"};
+
+const std::vector<Digest> kDigests{
+#include "digests_constrained.inc"
+};
+
+}  // namespace
+
+TEST_CASE("print the digests of constrained patches" * doctest::skip()) {
+  for (const char* file : kDigestFiles)
+    for (const bool exact : {true, false}) {
+      const Digest d = digestOf(file, exact);
+      std::printf("    {\"%s\", %s, %zu, {%.15g, %.15g, %.15g}},\n", file, exact ? "true" : "false", d.vertices,
+                  d.sum.x(), d.sum.y(), d.sum.z());
+    }
+}
+
+TEST_CASE("constraints: the desktop and the WebAssembly build give the same vertices") {
+  std::size_t checked = 0;
+  for (const char* file : kDigestFiles)
+    for (const bool exact : {true, false}) {
+      INFO(std::string(file));
+      CAPTURE(exact);
+      const auto expected = std::find_if(kDigests.begin(), kDigests.end(), [&](const Digest& d) {
+        return std::string(d.file) == file && d.exact == exact;
+      });
+      REQUIRE(expected != kDigests.end());
+      const Digest actual = digestOf(file, exact);
+      CHECK(actual.vertices == expected->vertices);
+      const double size = samples::load(file).loops[0][0].rows[0][0].norm() + 1;  // scale of the coordinates
+      CHECK((actual.sum - expected->sum).norm() < 1e-9 * size);
+      ++checked;
+    }
+  CHECK(checked == kDigests.size());
+}

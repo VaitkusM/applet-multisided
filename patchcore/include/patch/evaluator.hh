@@ -120,6 +120,22 @@ struct Settings {
   };
   TemplateOverlay templateOverlay = TemplateOverlay::None;
 
+  // Constrained ribbons (PatchModel::constraints; the fields of
+  // libcdgbs::ConstrainedRibbonOptions).
+  /// The form of the ribbon with the cross-derivative alpha D + beta R_s:
+  ///  - ExactG1: the product itself.  With scalars of degree a on a ribbon of
+  ///    degree p it has degree p + a (6 for cubics) and knots of raised
+  ///    multiplicity; the boundary curve is degree-elevated, not changed.
+  ///  - ApproxNG1: degree, knots and boundary row of the given ribbon are
+  ///    kept and the second row is the least-squares approximation of the
+  ///    exact one.  The tangent plane then deviates by a small angle; while
+  ///    that exceeds ng1Tolerance, every knot span is halved and the fit
+  ///    repeated, at most ng1Refinements times.
+  enum class ConstraintForm { ExactG1, ApproxNG1 };
+  ConstraintForm constraintForm = ConstraintForm::ExactG1;
+  double ng1Tolerance = 0.1;  ///< degrees, in (0, 90]
+  int ng1Refinements = 3;     ///< 0 to 6
+
   bool operator==(const Settings&) const = default;
 };
 
@@ -268,6 +284,66 @@ struct Evaluation {
   /// (last) part: there the window is the smaller of the width and 1 / n,
   /// which these values do not show.
   std::vector<std::array<double, 2>> hWidths;
+
+  /// A control vector of a constrained ribbon: the cross-derivative
+  /// R_h = alpha D + beta R_s of the side at parameter `s`, drawn from the
+  /// boundary point `base` and divided by the side's cross-degree, so that
+  /// `tip` is on the second control row of the ribbon as the model has it
+  /// (for alpha = 1, beta = 0: on the curve of rows[1]).
+  struct ControlVector {
+    double s = 0;
+    af::Vec3 base = af::Vec3::Zero(), tip = af::Vec3::Zero();
+    /// Unit normal of the tangent plane of the direction blend at `base`,
+    /// D x R_s normalized: the plane the vector stays in (zero where the
+    /// ribbon has no tangent plane).
+    af::Vec3 normal = af::Vec3::Zero();
+    double alpha = 1, beta = 0;  ///< the scalars at s
+    /// At an end of an open side, where the cross-derivative is that of the
+    /// corner: moved only if asked to (see moveControlVector()).
+    bool corner = false;
+  };
+  /// The types overCurvedDomain(): one side of the evaluated patch as a
+  /// constrained ribbon (see PatchModel::constraints).
+  struct Constraint {
+    int loop = 0, side = 0;
+    /// patch::ribbonIndex() of the first side of the model that the side
+    /// consists of (several where smooth corners were merged).
+    int ribbon = 0;
+    /// Why the side cannot be constrained (its ribbon needs exactly two
+    /// rows); empty if it can.  The rest is then as for an unconstrained side.
+    std::string unavailable;
+    /// The scalar functions in effect: those of the model, or alpha = 1,
+    /// beta = 0 in the default basis — cubic over the breakpoints of the
+    /// ribbon, i.e. Bezier functions for a Bezier ribbon, periodic for a
+    /// closed side.  Empty if `unavailable`.
+    Scalars scalars;
+    bool given = false;        ///< the model has scalars for the side (else the default ones)
+    bool constrained = false;  ///< they are other than alpha = 1, beta = 0
+    std::array<double, 2> alphaRange{1, 1}, betaRange{0, 0};  ///< {min, max} over the side
+    /// The cross-degree the control vectors are drawn with: the one of the
+    /// model's side.
+    int crossDegree = 3;
+    /// One control vector per independent coefficient of the scalars, at its
+    /// Greville abscissa — where that coefficient controls the functions
+    /// most directly.  Empty if `unavailable`.
+    std::vector<ControlVector> vectors;
+
+    // What the side is blended with (libcdgbs::ConstrainedRibbonReport).
+    bool built = true;   ///< false: the constrained ribbon could not be built, and the side has its given ribbon
+    bool exact = true;   ///< the ribbon has the cross-derivative alpha D + beta R_s exactly
+    /// ApproxNG1: the angle between the tangent planes of the ribbon and of
+    /// the direction blend along the side, in degrees; how often the knots
+    /// were refined; and whether Settings::ng1Tolerance was met.
+    double maxAngle = 0, meanAngle = 0;
+    int refinements = 0;
+    bool withinTolerance = true;
+    int degree = 0, columns = 0;  ///< of the ribbon along the side
+  };
+  /// One per side, in the order of `outline`; empty for the other types.
+  std::vector<Constraint> constraints;
+  /// What stands for the sides of this patch in PatchModel::constraintStructure.
+  std::uint64_t constraintStructure = 0;
+
   std::string warning;  ///< non-fatal notes of the libraries, for the user; usually empty
   double seconds = 0;   ///< wall time of this evaluation
 
@@ -290,7 +366,9 @@ struct Evaluation {
   /// types): a strip from the boundary curve into the patch.
   ///  - CurvedDomainGBS: the B-spline surface of the side's rows (the ribbon
   ///    as libcdgbs is given it) for the cross parameter v in [0, length];
-  ///    v = 1 reaches the last control row.
+  ///    v = 1 reaches the last control row.  A side with a constrained
+  ///    ribbon (Evaluation::constraints) shows that ribbon instead, the one
+  ///    the patch is blended from, to the same scale.
   ///  - SideBased, GeneralizedCoons, Midpoint: transfinite's ribbon of the
   ///    side, curve(s) + d * crossDerivative(s) — honouring the side's
   ///    multiplier and handler — for d in [0, length / 3], so that length 1
@@ -317,6 +395,60 @@ struct Evaluation {
 /// what changed (Change::Interior).  Throws af::Error if the evaluation has no
 /// such interior control point.
 Change moveTemplatePoint(PatchModel& model, const Evaluation& evaluation, std::size_t vertex, const af::Vec3& to);
+
+// --- Constrained ribbons -------------------------------------------------------
+// Editing of PatchModel::constraints.  `evaluation` is an evaluation of
+// `model`, `side` counts its sides in the order of Evaluation::outline.  Each
+// function leaves the model's constraints as those of the sides of that
+// evaluation (PatchModel::constraintStructure), returns what changed —
+// Change::Interior, after which an evaluation gives exactly what a full one
+// does: the domain of the patch does not depend on the constraints — and
+// throws af::Error, changing nothing, if the side does not exist or cannot be
+// constrained (Evaluation::Constraint::unavailable) or the edit is not
+// possible.  They need the evaluator of `evaluation` to be in the state in
+// which it made it (see Evaluation).
+
+/// Moves the tip of control vector `vector` of the side to `tip`: alpha and
+/// beta at its parameter become the components of the new vector in the
+/// basis (D, R_s).  What `tip` has out of the tangent plane is dropped, so
+/// the vector — and the patch — keep the tangent plane of the direction
+/// blend.  The scalars change locally: only the coefficient the vector
+/// belongs to moves.  A vector at a corner is moved only with `pinCorners`
+/// false.  alpha must stay positive: a tip on the other side of the boundary
+/// is an error.
+Change moveControlVector(PatchModel& model, const Evaluation& evaluation, int side, std::size_t vector,
+                         const af::Vec3& tip, bool pinCorners = true);
+
+/// Makes alpha(s) and beta(s) of the side take the given values, s in [0, 1],
+/// by moving the one or two coefficients whose Greville abscissae surround s
+/// (libcdgbs::setScalarValues); with `pinCorners` never the first and last
+/// coefficient of an open side.  alpha must be positive.
+Change setControlValues(PatchModel& model, const Evaluation& evaluation, int side, double s, double alpha,
+                        double beta, bool pinCorners = true);
+
+/// Gives every side that can be constrained the constant functions `alpha`
+/// (positive) and `beta`, in the default basis; what the sides had is lost.
+Change setConstantScalars(PatchModel& model, const Evaluation& evaluation, double alpha, double beta);
+
+/// More freedom for the scalars of a side without changing the functions:
+/// the degree raised by one (up to 7), or every knot span halved; either way
+/// up to 64 coefficients.  The side then has more control vectors.  The patch itself
+/// may still change a little in the exact form, whose ribbon follows the
+/// scalars in degree and knots: the weights that share the control points
+/// near a corner between two sides depend on those.
+Change elevateScalars(PatchModel& model, const Evaluation& evaluation, int side);
+Change refineScalars(PatchModel& model, const Evaluation& evaluation, int side);
+
+/// What Evaluator::placeRibbons() found for one side
+/// (libcdgbs::SurfGBS::InitialPlacementSide).
+struct Placement {
+  bool placed = false;  ///< the scalars of the side were set
+  int samples = 0;      ///< points of the isoline found
+  int extended = 0;     ///< samples that took the values of a neighbour (next to reflex corners)
+  double fitError = 0;  ///< largest deviation of the scalars from a sample
+  double meanAlpha = 1, minAlpha = 1, maxAlpha = 1;
+  std::string note;     ///< why the side was left alone, if it was
+};
 
 /// Evaluates models, keeping the state of the libraries between calls so that
 /// a control point dragged by the user costs as little as possible.
@@ -346,6 +478,25 @@ public:
   /// meshing failure, ...).  The evaluator stays usable after a failure.
   std::shared_ptr<const Evaluation> evaluate(const PatchModel& model, const Settings& settings,
                                              Change change = Change::Everything);
+
+  /// The initial placement of the ribbons (Section 4.1 of the paper named at
+  /// PatchModel::constraints, libcdgbs::SurfGBS::compute_initial_placement):
+  /// with d the cross-degree of a side, the second row of its ribbon stands
+  /// for the h = 1 / d isoline of the patch.  The points of that isoline are
+  /// found in the domain, and the vectors to them from the boundary, lifted
+  /// to the tangent plane of the direction blend, become the first cross
+  /// differences of the side: that sets alpha and beta.  With `alphaOnly`
+  /// only the lengths are taken (the rule of the paper) and beta stays.
+  ///
+  /// Evaluates `model` in full as `settings` say (which must be for a type
+  /// overCurvedDomain(); errors as evaluate()), then sets the constraints of
+  /// the sides that could be placed — in the basis their scalars have,
+  /// refined where the fit needs it — and leaves the others as they are
+  /// (the model is not touched if no side could be placed).
+  /// Returns one entry per side of the evaluated patch, in the order of
+  /// Evaluation::outline.  The model is to be evaluated again
+  /// (Change::Interior is enough).
+  std::vector<Placement> placeRibbons(PatchModel& model, const Settings& settings, bool alphaOnly = false);
 
 private:
   struct State;

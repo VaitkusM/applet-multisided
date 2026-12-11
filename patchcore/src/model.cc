@@ -52,7 +52,48 @@ std::string defect(const PatchModel& model) {
         return bad("the knots must be clamped to [0, 1]");
     }
   }
+  // The scalar functions of constrained ribbons: consistent as arrays (what
+  // they need beyond that, the library checks when they are applied).
+  for (std::size_t i = 0; i < model.constraints.size(); ++i) {
+    const Scalars& scalars = model.constraints[i];
+    if (scalars.empty() && scalars.beta.empty()) continue;
+    const auto finite = [](const std::vector<double>& values) {
+      return std::all_of(values.begin(), values.end(), [](double v) { return std::isfinite(v); });
+    };
+    if (scalars.degree < 0 || scalars.alpha.size() != scalars.beta.size() ||
+        scalars.knots.size() != scalars.alpha.size() + std::size_t(scalars.degree) + 1 ||
+        !finite(scalars.knots) || !finite(scalars.alpha) || !finite(scalars.beta))
+      return "the scalar functions of side " + std::to_string(i) + " are inconsistent";
+  }
   return {};
+}
+
+std::uint64_t sideStructure(const std::vector<std::vector<std::vector<std::size_t>>>& inputs) {
+  std::uint64_t hash = 14695981039346656037ull;  // FNV-1a
+  const auto add = [&hash](std::uint64_t value) {
+    for (int byte = 0; byte < 8; ++byte) {
+      hash ^= (value >> (8 * byte)) & 0xff;
+      hash *= 1099511628211ull;
+    }
+  };
+  add(inputs.size());
+  for (const auto& loop : inputs) {
+    add(loop.size());
+    for (const auto& side : loop) {
+      add(side.size());
+      for (std::size_t input : side) add(input);
+    }
+  }
+  return hash;
+}
+
+std::uint64_t sideStructure(const PatchModel& model) {
+  std::vector<std::vector<std::vector<std::size_t>>> inputs;
+  for (const auto& loop : model.loops) {
+    auto& sides = inputs.emplace_back();
+    for (std::size_t side = 0; side < loop.size(); ++side) sides.push_back({side});
+  }
+  return sideStructure(inputs);
 }
 
 bool isSingleLoop(const PatchModel& model) {

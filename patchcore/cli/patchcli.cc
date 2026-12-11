@@ -17,7 +17,7 @@ namespace {
 
 const char* const kUsage =
     "usage: patchcli <file> [options]\n"
-    "  <file>               .lop, .gbp, .mgbs, .gbs, .cgb or .mlp\n"
+    "  <file>               .lop, .gbp, .mgbs, .gbs, .ngbs, .cgb or .mlp\n"
     "  --type <t>           sb | gc | mp | gb | cdgbs | template | hybrid  (default: the\n"
     "                       model's default type; the last three generate the ribbons\n"
     "                       of a curve loop first)\n"
@@ -26,6 +26,12 @@ const char* const kUsage =
     "  --res <n>            resolution (default 30)\n"
     "  --template <depth>   cdgbs: also build the medial template\n"
     "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
+    "  --alpha <a>, --beta <b>  constrained ribbons: constant scaling and shearing of\n"
+    "                       the cross-derivatives of all sides (default 1, 0)\n"
+    "  --place alphabeta|alpha  constrained ribbons: initial placement of the ribbons,\n"
+    "                       setting alpha and beta or alpha only (after --alpha, --beta)\n"
+    "  --form g1|ng1        constrained ribbons: exact, with the degree raised, or\n"
+    "                       approximate with the degree kept (default g1)\n"
     "  --out <mesh.obj>     write the surface mesh\n"
     "  --domain-out <d.obj> write the domain mesh, with the field (if any) as height\n"
     "  --field <f>          s<i> | h<i> | blend<i> for side i of loop 0, or deficiency:\n"
@@ -68,8 +74,10 @@ void writeFile(const std::string& path, const std::string& data) {
 }
 
 int run(int argc, char** argv) {
-  std::string file, out, domainOut, field, type, hWidths = "auto";
+  std::string file, out, domainOut, field, type, hWidths = "auto", place, form = "g1";
   int resolution = 30, repeat = 1, templateDepth = 0, patchDepth = 0;
+  double alpha = 1.0, beta = 0.0;
+  bool constant = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto value = [&]() -> std::string {
@@ -81,6 +89,11 @@ int run(int argc, char** argv) {
     else if (arg == "--template") templateDepth = std::atoi(value().c_str());
     else if (arg == "--depth") patchDepth = std::atoi(value().c_str());
     else if (arg == "--hwidths") hWidths = value();
+    else if (arg == "--alpha" || arg == "--beta") {
+      (arg == "--alpha" ? alpha : beta) = std::atof(value().c_str());
+      constant = true;
+    } else if (arg == "--place") place = value();
+    else if (arg == "--form") form = value();
     else if (arg == "--out") out = value();
     else if (arg == "--domain-out") domainOut = value();
     else if (arg == "--field") field = value();
@@ -117,6 +130,18 @@ int run(int argc, char** argv) {
   else if (settings.type == patch::PatchType::HybridGBS) settings.patchDepth = patch::hybridDepth(model);
   if (hWidths != "off" && hWidths != "auto") throw af::Error("unknown h-widths '" + hWidths + "'");
   settings.hWidths = hWidths == "off" ? patch::HWidths::Off : patch::HWidths::Automatic;
+  if (form != "g1" && form != "ng1") throw af::Error("unknown form '" + form + "'");
+  settings.constraintForm = form == "g1" ? patch::Settings::ConstraintForm::ExactG1
+                                         : patch::Settings::ConstraintForm::ApproxNG1;
+  if (!place.empty() && place != "alphabeta" && place != "alpha") throw af::Error("unknown placement '" + place + "'");
+
+  // Constrained ribbons: constant scalars, then the initial placement.
+  std::vector<patch::Placement> placement;
+  if (constant || !place.empty()) {
+    patch::Evaluator evaluator;
+    if (constant) patch::setConstantScalars(model, *evaluator.evaluate(model, settings), alpha, beta);
+    if (!place.empty()) placement = evaluator.placeRibbons(model, settings, place == "alpha");
+  }
 
   // Full evaluations from scratch, then updates as after an interior edit.
   std::shared_ptr<const patch::Evaluation> evaluation;
@@ -136,6 +161,20 @@ int run(int argc, char** argv) {
   std::printf("time       %.3f ms full, %.3f ms interior update\n", 1e3 * full, 1e3 * interior);
   if (evaluation->medialTemplate)
     std::printf("template   %zu segments\n", evaluation->medialTemplate->surfaceSegments.size() / 2);
+  for (std::size_t side = 0; side < placement.size(); ++side)
+    if (placement[side].placed)
+      std::printf("placement  side %zu: alpha %.4f (%.4f ... %.4f), fit error %.2g\n", side, placement[side].meanAlpha,
+                  placement[side].minAlpha, placement[side].maxAlpha, placement[side].fitError);
+    else std::printf("placement  side %zu: not placed (%s)\n", side, placement[side].note.c_str());
+  for (std::size_t side = 0; side < evaluation->constraints.size(); ++side) {
+    const patch::Evaluation::Constraint& c = evaluation->constraints[side];
+    if (!c.constrained) continue;
+    std::printf("constraint side %zu: alpha in [%.4f, %.4f], beta in [%.4f, %.4f]; ribbon of degree %d with %d columns",
+                side, c.alphaRange[0], c.alphaRange[1], c.betaRange[0], c.betaRange[1], c.degree, c.columns);
+    if (!c.built) std::printf(" - not built, the given ribbon is used");
+    else if (!c.exact) std::printf(", tangent plane off by at most %.4g degrees", c.maxAngle);
+    std::printf("\n");
+  }
   if (!evaluation->warning.empty()) std::printf("warning    %s\n", evaluation->warning.c_str());
 
   // A fingerprint of the vertex positions that is sensitive to their order:

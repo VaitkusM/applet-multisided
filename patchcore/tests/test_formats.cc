@@ -7,8 +7,8 @@
 using namespace patch;
 
 TEST_CASE("the formats are known by their extension") {
-  for (const char* format : {"lop", "gbp", "mgbs", "gbs", "cgb", "mlp"}) CHECK(isPatchFormat(format));
-  for (const char* format : {"", "obj", "LOP", ".lop", "ngbs"}) CHECK_FALSE(isPatchFormat(format));
+  for (const char* format : {"lop", "gbp", "mgbs", "gbs", "ngbs", "cgb", "mlp"}) CHECK(isPatchFormat(format));
+  for (const char* format : {"", "obj", "LOP", ".lop", "nbs"}) CHECK_FALSE(isPatchFormat(format));
   CHECK_THROWS_AS(load("3", "obj"), af::Error);
 }
 

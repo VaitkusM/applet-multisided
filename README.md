@@ -17,7 +17,7 @@ C++ runs in the browser (WebAssembly) and on the desktop.
 ## What it does
 
 - **Reads** curve loops (`.lop`), Generalized Bezier control nets (`.gbp`) and
-  ribbon files (`.mgbs`, `.gbs`, `.cgb`, `.mlp`), as the two libraries define
+  ribbon files (`.mgbs`, `.gbs`, `.ngbs`, `.cgb`, `.mlp`), as the two libraries define
   them; also meshes (`.obj`, `.ply`, `.stl`, `.off`) and Bezier surfaces
   (`.bzr`), which are simply displayed. Open a file, drop it onto the page, or
   pick one of the bundled samples.
@@ -45,6 +45,40 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   in white) while the others follow; *Reset interior points* forgets that.
   For the Hybrid patch the ribbons are given the depth as their cross-degree,
   as the library asks; it starts at a depth with room for the ribbons' rows.
+- **Constrains ribbons.** For the patches over the curved domain, a ribbon
+  with two rows is a *direction blend* (Salvi, Vaitkus, Várady: Constrained
+  modeling of multi-sided patches, 2023; implemented in libcdgbs): it only
+  fixes the tangent plane along its side. Within that plane the
+  cross-derivative of the side is `alpha D + beta R_s` — the given one, `D`,
+  scaled by `alpha(s)`, plus the derivative of the boundary curve times
+  `beta(s)`, a shear. Whatever these two functions are, the patch keeps its
+  G1 connection to the surface the ribbon came from. Under *Constrained
+  ribbons*:
+  - *Control vectors* draws the cross-derivative of every side where its
+    scalars are controlled (one vector per coefficient, at its Greville
+    abscissa), from the boundary to the second control row, lighter and
+    thicker than the control nets. Shift-click a tip and drag it like a
+    control point: it stays in the tangent plane, under the pointer, and
+    the patch follows without being meshed again. The vectors at the corners
+    of a side move only with *Free corners*. A selected vector also has its
+    tip, `alpha` and `beta` as numbers under *Editing*.
+  - *Initial placement* sets `alpha` and `beta` of every side from the
+    domain, so that the second control row of a ribbon lies where the patch
+    has its `h = 1 / cross-degree` isoline — or `alpha` only, the rule of the
+    paper. *alpha (all)* and *beta (all)* set constant functions on all
+    sides; *Reset* returns to the ribbons as given.
+  - *Ribbon form*: *Exact (G1)* represents the scaled and sheared ribbon
+    exactly, with a raised degree (6 for cubics); *Approximate (NG1)* keeps
+    the degree and fits the second row, refining knots until the tangent
+    plane is within *Tolerance*; the measured angle is listed.
+  - *Sides* lists the range of `alpha` and `beta` per side; `+d` raises the
+    degree of a side's functions and `+k` halves their knot spans, which
+    gives the side more control vectors without changing the functions.
+
+  *Ribbon surfaces* shows the constrained ribbons, the ones the patch is
+  blended from. `.ngbs` files store `alpha` and `beta` with every ribbon;
+  they are applied when the file is loaded. Sides merged at smooth corners
+  and closed sides (holes) are constrained like the others.
 - **Inspects the construction.** The *Domain* window shows the parametric
   domain with its mesh. Under *Inspect*, tick what to see as iso-lines, on the
   surface and in the domain at once: the distance parameter `h` and the side
@@ -105,7 +139,8 @@ Julia like every applet of the framework
 ([embedding](https://github.com/VaitkusM/applet-framework/blob/main/docs/embedding.md),
 [scripting](https://github.com/VaitkusM/applet-framework/blob/main/docs/scripting.md)).
 Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
-`patch.inspect`, `patch.examine`, `patch.net` and `patch.field`; `af.call('help')` describes them.
+`patch.inspect`, `patch.examine`, `patch.net`, `patch.constraints`,
+`patch.constrain` and `patch.field`; `af.call('help')` describes them.
 
 ## Limits of this version
 
@@ -118,6 +153,22 @@ Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
   near a hole at low depths. Patches cannot be saved, and neither can the
   placed points.
 
+- Constrained ribbons need ribbons with exactly two rows (a Generalized
+  Bezier net of degree 5 has three). The constraints belong to the sides of
+  the patch as it is evaluated: switching *Merge smooth corners* off leaves
+  those of merged sides out, with a note, until it is switched back.
+  (Switching it on joins the functions of the sides that are merged, as for
+  an `.ngbs` file, if they are Bezier functions of one degree.) In the exact
+  form a side's ribbon changes its degree the moment it is constrained, and
+  the patch with it, slightly, even where `alpha` and `beta` are still 1 and
+  0: the weights that share control points between two sides at a corner
+  depend on the representation of the ribbons. For the same reason `+d` and
+  `+k` can change the patch a little. The approximate form has such a step
+  only where it has to refine the knots of a ribbon to meet the tolerance.
+  The control points of a constrained side have no "Selected CP blend": the
+  patch is blended from the constrained ribbon, not from them. The control
+  vectors and other settings stored in `.ngbs` files are not used, as in
+  libcdgbs.
 - One patch at a time; patches cannot be saved.
 - The transfinite types compute their ribbons from the boundary curves; inner
   rows of ribbon files are used by the curved-domain patch only.
@@ -171,10 +222,16 @@ python3 -m http.server -d build/web/dist/applet-multisided 8000
 - Everything is built without floating-point contraction, and the domain
   boundary is rounded before meshing, so that both builds give the same
   vertices; `tests/test_reference.cc` holds the fingerprints.
+- Constrained ribbons are applied after the domain and the local parameters
+  have been computed from the ribbons as given (`CdgbsBackend::constrain` in
+  `cdgbs.cc`), so that editing them never rebuilds the domain;
+  `tests/test_constraints.cc` checks every operation against libcdgbs used
+  directly.
 - Always build and test both presets.
 
 ```sh
 ./build/native/patchcore/patchcli data/cagd86.gbp --type cdgbs --res 30 --out patch.obj
+./build/native/patchcore/patchcli data/VShape_hole.mgbs --place alphabeta --form ng1
 node build/web/patchcore/patchcli.js data/cagd86.gbp --type cdgbs --res 30
 ```
 

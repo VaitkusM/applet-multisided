@@ -22,7 +22,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -85,6 +87,16 @@ constexpr std::array kOverlayNames{
     Name{"Previous depth", "previousDepth"},
     Name{"Base (depth 2)", "base"},
 };
+// Indexed by patch::Settings::ConstraintForm.
+constexpr std::array kFormNames{
+    Name{"Exact (G1)", "exact"},
+    Name{"Approximate (NG1)", "approximate"},
+};
+// What the initial placement of the ribbons sets; indexed by "alpha only".
+constexpr std::array kPlacementNames{
+    Name{"alpha, beta", "alphaBeta"},
+    Name{"alpha only", "alpha"},
+};
 // Indexed by FieldType.
 constexpr std::array kFieldNames{
     Name{"h-lines", "h"},
@@ -104,11 +116,12 @@ E parse(const af::Json& value, const std::array<Name, N>& names, const char* wha
 
 // --- Constants ----------------------------------------------------------------------
 
-constexpr const char* kPatchFiles = ".lop,.gbp,.mgbs,.gbs,.cgb,.mlp";
+constexpr const char* kPatchFiles = ".lop,.gbp,.mgbs,.gbs,.ngbs,.cgb,.mlp";
 constexpr const char* kOtherFiles = ".obj,.ply,.stl,.off,.bzr";
 constexpr const char* kSamples[] = {
     "cagd86.gbp",   "cagd86.lop", "pocket6sided.lop", "Pocket6.gbp",      "patch-1.mgbs",
     "DoubleVB.gbs", "Pocket.cgb", "pd-pocket.mgbs",   "VShape_hole.mgbs", "threeloops.mlp",
+    "VShape.ngbs",
 };
 
 // While a boundary control point is dragged, the whole patch is rebuilt on
@@ -124,6 +137,12 @@ constexpr double kMinHWidth = 0.05, kMaxHWidth = 1.0;
 constexpr double kMinHWidthAngle = 15.0, kMaxHWidthAngle = 90.0;
 constexpr double kMinHWidthRatio = 0.25, kMaxHWidthRatio = 3.0;
 constexpr int kMaxIsolines = 30;
+
+// Limits of the controls of the constrained ribbons.
+constexpr double kMinAlpha = 0.1, kMaxAlpha = 3.0;        // constant scaling of all sides
+constexpr double kMinBeta = -0.5, kMaxBeta = 0.5;         // constant shearing of all sides
+constexpr double kMinNg1Tolerance = 0.001, kMaxNg1Tolerance = 5.0;  // degrees
+constexpr int kMaxNg1Refinements = 6;
 
 const af::Vec3 kDomainBackground{0.13, 0.14, 0.17};
 const af::Vec3 kDomainColor{0.55, 0.6, 0.7};
@@ -155,6 +174,18 @@ constexpr const char* kHelp =
     "ribbons and interpolates them. The interior control points are computed "
     "(Interior) until you drag one: it then stays where you put it, shown in "
     "white, and the others follow. \"Reset interior points\" forgets that.\n\n"
+    "Constrained ribbons (patches over the curved domain, ribbons with two "
+    "rows): a ribbon only fixes the tangent plane along its side. Within that "
+    "plane the cross-derivative can be scaled (alpha) and sheared (beta) along "
+    "the side, which changes the patch but not its G1 connection to the "
+    "neighbouring surface. Switch on \"Control vectors\": each arrow is the "
+    "cross-derivative at one place of a side, from the boundary to the second "
+    "control row. Shift-click its tip and drag it like a control point; it "
+    "stays in the tangent plane. \"Initial placement\" sets alpha and beta of "
+    "all sides from the h-isolines of the domain; the two sliders set them "
+    "constant; \"+ degree\" and \"+ knots\" give a side more control vectors. "
+    "Exact (G1) ribbons have a raised degree, Approximate (NG1) ones keep "
+    "theirs and deviate from the tangent plane by the angle shown.\n\n"
     "Pick & Examine: with it switched on, click a point of the patch - on the "
     "surface or in the Domain window - to read the values there: s and h of "
     "every side, the sum of the blend functions of each side without and with "
@@ -167,7 +198,7 @@ constexpr const char* kHelp =
     "role: corner blocks red, the outer two rows green, the interior yellow, "
     "the middle row blue. Sizes and colours can be changed under Appearance.\n\n"
     "Files: curve loops (.lop), Generalized Bezier nets (.gbp), ribbon files "
-    "(.mgbs .gbs .cgb .mlp); meshes (.obj .ply .stl .off) and Bezier surfaces "
+    "(.mgbs .gbs .ngbs .cgb .mlp); meshes (.obj .ply .stl .off) and Bezier surfaces "
     "(.bzr) are shown as in a plain viewer. Drop a file onto the page or use "
     "File > Open.";
 
@@ -253,6 +284,17 @@ private:
   PickTarget pressed_ = PickTarget::None;  // where the left button went down, for a click to pick
   bool domainHovered_ = false;             // the pointer is over the domain view, this frame
 
+  // Constrained ribbons (see patch::PatchModel::constraints).
+  bool showVectors_ = false;      // the control vectors are drawn and can be dragged
+  bool freeCorners_ = false;      // ... those at the corners of the sides too
+  bool placeAlphaOnly_ = false;   // the initial placement sets alpha only
+  double constantAlpha_ = 1.0, constantBeta_ = 0.0;  // of the two sliders that set all sides
+  std::string placementNote_;     // what the last initial placement did
+  // The constraints of the last successful evaluation, to go back to if an
+  // edit of them cannot be evaluated.
+  std::vector<patch::Scalars> goodConstraints_;
+  std::uint64_t goodStructure_ = 0;
+
   bool showHelp_ = false;
 
   bool isTransfinite() const {
@@ -263,6 +305,12 @@ private:
   // patches with a template.
   bool isCurvedDomain() const { return patch::overCurvedDomain(settings_.type); }
   bool hasTemplateNet() const { return patch::hasTemplateNet(settings_.type); }
+
+  // The control vector selected for editing, if one is: {side, index in the side}.
+  std::optional<std::pair<int, std::size_t>> selectedControlVector() const {
+    if (!controls_ || editor.selectedObject() != controls_) return std::nullopt;
+    return controls_->controlVector(editor.selectedHandle());
+  }
 
   // The control point selected for editing, if one is.
   std::optional<patch::Handle> selectedControlPoint() const {
@@ -347,6 +395,10 @@ private:
     generatedRibbons_ = false;
     editor.clear();
     pick_.reset();  // a point of the previous patch
+    constantAlpha_ = 1.0;
+    constantBeta_ = 0.0;
+    placementNote_.clear();
+    rememberConstraints();
 
     const auto sideColor = [this](int group) { return look_.color(patch::Grouping::Ribbon, group, kNeutralColor); };
     const auto classColor = [this](int group) { return look_.color(patch::Grouping::Class, group, kNeutralColor); };
@@ -408,7 +460,66 @@ private:
       return false;
     }
     shown_ = settings_;
+    rememberConstraints();
     showEvaluation();
+    return true;
+  }
+
+  void rememberConstraints() {
+    goodConstraints_ = model_.constraints;
+    goodStructure_ = model_.constraintStructure;
+  }
+
+  // The constraints of the ribbons were edited: show the patch with them.
+  // An interior change, and all there is to do — the domain does not depend
+  // on the constraints.  If they cannot be evaluated, the model goes back to
+  // the ones of the patch on screen; returns whether they could.
+  bool constraintsEdited() {
+    if (evaluate(patch::Change::Interior)) return true;
+    model_.constraints = goodConstraints_;
+    model_.constraintStructure = goodStructure_;
+    return false;
+  }
+
+  // Edit the constraints with `edit` (one of the functions of
+  // patch/evaluator.hh, which throw af::Error) and show the result.  On
+  // failure nothing has changed, error_ says why, and false is returned.
+  template <class Edit>
+  bool constrain(Edit&& edit) {
+    try {
+      edit();
+    } catch (const af::Error& e) {
+      error_ = e.what();
+      status(error_);
+      return false;
+    }
+    return constraintsEdited();
+  }
+
+  // The initial placement of the ribbons (patch::Evaluator::placeRibbons):
+  // what it found for every side, or nothing if it failed (error_ says why).
+  std::optional<std::vector<patch::Placement>> placeRibbons(bool alphaOnly) {
+    std::vector<patch::Placement> report;
+    if (!constrain([&] { report = evaluator_.placeRibbons(model_, settings_, alphaOnly); })) return std::nullopt;
+    std::size_t placed = 0;
+    std::string notes;
+    for (std::size_t side = 0; side < report.size(); ++side) {
+      placed += report[side].placed;
+      if (!report[side].placed) notes += "\nSide " + std::to_string(side) + ": " + report[side].note;
+    }
+    placementNote_ = "Placed " + std::to_string(placed) + " of " + std::to_string(report.size()) + " sides." + notes;
+    return report;
+  }
+
+  // Back to the ribbons as given: alpha = 1, beta = 0 on every side.
+  // Returns false, changing nothing, if that cannot be evaluated.
+  bool resetConstraints() {
+    model_.constraints.clear();
+    model_.constraintStructure = 0;
+    if (!constraintsEdited()) return false;
+    constantAlpha_ = 1.0;
+    constantBeta_ = 0.0;
+    placementNote_.clear();
     return true;
   }
 
@@ -427,7 +538,11 @@ private:
   // quick to evaluate, a boundary change rebuilds everything and is therefore
   // shown coarsely.  The final state is always evaluated in full, because a
   // quick interior update of a curved-domain patch keeps the previous domain.
-  void edited(patch::Change change) {
+  void edited(patch::Change change, bool constraintsOnly = false) {
+    if (constraintsOnly) {
+      constraintsEdited();
+      return;
+    }
     if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
       evaluate(change, change != patch::Change::Interior);
       refineAfterDrag_ = true;
@@ -512,9 +627,11 @@ private:
     // replacing the mesh, and is what happens on every step of a drag.
     // The control net of a patch with a template; all of it where it is
     // what controls the patch.
+    const auto selectedVector = selectedControlVector();  // (its handle comes after those of the net)
     if (controls_->setTemplateNet(evaluation_, shown_.type == patch::PatchType::TemplateGBS) &&
         controls_->templateVertex(editor.selectedHandle()))
       editor.clear();  // the selected control point of the net is no more
+    showControlVectors(selectedVector);
     const bool sameMesh = e.surface.triangles == surface_->mesh().triangles;
     if (sameMesh) surface_->setPoints(e.surface.points);
     else surface_->setMesh(e.surface);
@@ -576,6 +693,14 @@ private:
     }
     showRibbons();
     showFields();
+  }
+
+  // The control vectors of the constrained ribbons, if they are switched on.
+  // `selected`: the one that was selected before the handles changed, if any.
+  void showControlVectors(const std::optional<std::pair<int, std::size_t>>& selected) {
+    controls_->setControlVectors(evaluation_, showVectors_, freeCorners_);
+    if (selected && selectedControlVector() != selected) editor.clear();  // it is no more, or another one now
+    requestRedraw();
   }
 
   // The ribbon surfaces, if they are switched on and the patch has ribbons.
@@ -892,6 +1017,50 @@ private:
     return r;
   }
 
+  // The constrained ribbons as a script sees them.
+  af::Json constraintsJson() const {
+    const auto vec = [](const af::Vec3& p) { return af::Json{p.x(), p.y(), p.z()}; };
+    af::Json r;
+    r["form"] = kFormNames[std::size_t(shown_.constraintForm)].key;
+    r["sides"] = af::Json::array();
+    for (const patch::Evaluation::Constraint& c : evaluation_->constraints) {
+      af::Json side{{"loop", c.loop},
+                    {"side", c.side},
+                    {"ribbon", c.ribbon},
+                    {"unavailable", c.unavailable},
+                    {"given", c.given},
+                    {"constrained", c.constrained},
+                    {"alpha", c.alphaRange},
+                    {"beta", c.betaRange},
+                    {"degree", c.scalars.degree},
+                    {"knots", c.scalars.knots},
+                    {"alphaCoefficients", c.scalars.alpha},
+                    {"betaCoefficients", c.scalars.beta},
+                    {"periodic", c.scalars.periodic},
+                    {"crossDegree", c.crossDegree},
+                    {"built", c.built},
+                    {"exact", c.exact},
+                    {"maxAngle", c.maxAngle},
+                    {"meanAngle", c.meanAngle},
+                    {"refinements", c.refinements},
+                    {"withinTolerance", c.withinTolerance},
+                    {"ribbonDegree", c.degree},
+                    {"ribbonColumns", c.columns}};
+      side["vectors"] = af::Json::array();
+      for (const patch::Evaluation::ControlVector& v : c.vectors)
+        side["vectors"].push_back({{"s", v.s},         {"base", vec(v.base)}, {"tip", vec(v.tip)},
+                                   {"alpha", v.alpha}, {"beta", v.beta},      {"corner", v.corner}});
+      r["sides"].push_back(std::move(side));
+    }
+    r["firstHandle"] = controls_->firstVectorHandle();
+    r["handles"] = af::Json::array();
+    for (std::size_t k = 0; k < controls_->vectorHandles(); ++k) {
+      const auto vector = *controls_->controlVector(controls_->firstVectorHandle() + k);
+      r["handles"].push_back({vector.first, vector.second});
+    }
+    return r;
+  }
+
   // After the inspector changed: redraw the fields; refit the domain view if
   // it went flat or became a height field (its view is kept otherwise).
   void inspectorChanged() {
@@ -914,7 +1083,7 @@ private:
 
   void onEdit(af::Object& object, std::size_t) override {
     if (&object != controls_.get()) return;
-    if (const auto change = controls_->takeChange()) edited(*change);
+    if (const auto moved = controls_->takeChange()) edited(moved->change, moved->constraintsOnly);
   }
 
   void gui() override {
@@ -928,6 +1097,7 @@ private:
     if (beginSidebar("Patch")) {
       if (hasPatch_) {
         patchSection();
+        if (isCurvedDomain()) constraintSection();
         showSection();
         inspectSection();
       }
@@ -958,6 +1128,9 @@ private:
       if (inspector_.controlBlend) showFields();
       else refreshExamination();
     }
+
+    // A control vector dragged with the mouse stays under the pointer.
+    controls_->dragView = ImGui::IsMouseDown(ImGuiMouseButton_Left) ? &view : nullptr;
 
     // Visibility and look can change at any time: apply them to the objects.
     curves_->visible = showCurves_;
@@ -1138,6 +1311,169 @@ private:
       }
     }
     ImGui::PopID();
+  }
+
+  // Constrained ribbons: the scalar functions alpha and beta of the sides,
+  // which scale and shear the cross-derivatives within the tangent planes
+  // that the ribbons give.
+  void constraintSection() {
+    ImGui::SeparatorText("Constrained ribbons");
+    ImGui::PushID("constraints");
+    // (Kept alive here: what follows may evaluate the patch anew.)
+    const std::shared_ptr<const patch::Evaluation> shown = evaluation_;
+    const patch::Evaluation& e = *shown;
+    const bool any = std::any_of(e.constraints.begin(), e.constraints.end(),
+                                 [](const patch::Evaluation::Constraint& c) { return c.unavailable.empty(); });
+    if (!any) {
+      ImGui::TextWrapped("The ribbons of this patch have more than two rows; a constrained ribbon has exactly two.");
+      ImGui::PopID();
+      return;
+    }
+
+    const auto selected = selectedControlVector();
+    bool vectors = ImGui::Checkbox("Control vectors", &showVectors_);
+    ImGui::SetItemTooltip("The cross-derivative of every side at the places where its scaling and shearing\n"
+                          "are controlled, drawn from the boundary to the second control row.\n"
+                          "Shift-click a tip and drag it: it stays in the tangent plane of the ribbon.\n"
+                          "(They are shown with the control points and nets.)");
+    if (showVectors_) {
+      ImGui::SameLine();
+      vectors |= ImGui::Checkbox("Free corners", &freeCorners_);
+      ImGui::SetItemTooltip("Let the vectors at the corners of the sides be moved, too");
+    }
+    if (vectors) {
+      if (showVectors_) style.handles = true;  // they are drawn with the control points
+      showControlVectors(selected);
+    }
+
+    using Settings = patch::Settings;
+    bool changed = combo("Ribbon form", settings_.constraintForm,
+                         {Settings::ConstraintForm::ExactG1, Settings::ConstraintForm::ApproxNG1}, kFormNames);
+    ImGui::SetItemTooltip("How a scaled and sheared ribbon is represented.\n"
+                          "Exact: degree raised (6 for cubics), the tangent plane kept exactly.\n"
+                          "Approximate: degree kept, least-squares fit; the tangent plane is off\n"
+                          "by the small angle listed below, held under the tolerance by refining knots.");
+    if (settings_.constraintForm == Settings::ConstraintForm::ApproxNG1) {
+      changed |= ImGui::SliderScalar("Tolerance", ImGuiDataType_Double, &settings_.ng1Tolerance, &kMinNg1Tolerance,
+                                     &kMaxNg1Tolerance, "%.3f deg",
+                                     ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+      ImGui::SetItemTooltip("Largest allowed angle between the tangent planes\nof the approximate ribbon and of the given one");
+      changed |= ImGui::SliderInt("Refinements", &settings_.ng1Refinements, 0, kMaxNg1Refinements, "%d",
+                                  ImGuiSliderFlags_AlwaysClamp);
+      ImGui::SetItemTooltip("How often the knot spans of a ribbon may be halved to meet the tolerance");
+    }
+    if (changed) evaluate(patch::Change::Everything);
+
+    if (ImGui::Button("Initial placement")) placeRibbons(placeAlphaOnly_);
+    ImGui::SetItemTooltip("Set the scaling and shearing of every side from the domain: the second control row\n"
+                          "of a ribbon is put where the patch has its h = 1 / cross-degree isoline");
+    ImGui::SameLine();
+    int sets = placeAlphaOnly_ ? 1 : 0;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::Combo("##sets", &sets, "alpha, beta\0alpha only\0")) placeAlphaOnly_ = sets == 1;
+    ImGui::SetItemTooltip("What the initial placement sets: scaling and shearing,\nor the scaling only (the shearing stays as it is)");
+    if (!placementNote_.empty()) ImGui::TextWrapped("%s", placementNote_.c_str());
+
+    // Constant functions on all sides; a click without a change does nothing.
+    const double alphaBefore = constantAlpha_, betaBefore = constantBeta_;
+    bool constant = slider("alpha (all)", constantAlpha_, kMinAlpha, kMaxAlpha);
+    ImGui::SetItemTooltip("Scale the cross-derivatives of all sides by this factor\n(replaces what the sides have)");
+    constant |= slider("beta (all)", constantBeta_, kMinBeta, kMaxBeta, "%.3f");
+    ImGui::SetItemTooltip("Shear the cross-derivatives of all sides: this multiple of the derivative\n"
+                          "along the boundary is added (replaces what the sides have)");
+    if (constant && (constantAlpha_ != alphaBefore || constantBeta_ != betaBefore)) {
+      placementNote_.clear();
+      if (!constrain([&] { patch::setConstantScalars(model_, *evaluation_, constantAlpha_, constantBeta_); })) {
+        constantAlpha_ = alphaBefore;
+        constantBeta_ = betaBefore;
+      }
+    }
+
+    const bool constrained = std::any_of(model_.constraints.begin(), model_.constraints.end(),
+                                         [](const patch::Scalars& scalars) { return !scalars.empty(); });
+    ImGui::BeginDisabled(!constrained);
+    const bool reset = ImGui::Button("Reset");
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Back to the ribbons as given: alpha = 1 and beta = 0 on every side");
+    if (reset) {
+      resetConstraints();
+      ImGui::PopID();
+      return;
+    }
+
+    // One row per side: the ranges of its functions and the buttons that
+    // give them more freedom; the rest is in the tooltip of the row.
+    int elevate = -1, refine = -1;
+    if (ImGui::TreeNode("Sides")) {
+      const bool approximate = shown_.constraintForm == Settings::ConstraintForm::ApproxNG1;
+      double worstAngle = 0;
+      int worstSide = -1;
+      if (ImGui::BeginTable("sides", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("side");
+        ImGui::TableSetupColumn("alpha");
+        ImGui::TableSetupColumn("beta");
+        ImGui::TableSetupColumn("add");
+        ImGui::TableHeadersRow();
+        for (std::size_t side = 0; side < e.constraints.size(); ++side) {
+          const patch::Evaluation::Constraint& c = e.constraints[side];
+          ImGui::PushID(int(side));
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn();
+          ImGui::AlignTextToFramePadding();
+          const af::Vec3 color = look_.color(patch::Grouping::Ribbon, c.ribbon, kNeutralColor);
+          ImGui::TextColored({float(color.x()), float(color.y()), float(color.z()), 1.0f}, "%zu", side);
+          if (!c.unavailable.empty()) {
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("-");
+            ImGui::SetItemTooltip("Cannot be constrained: %s", c.unavailable.c_str());
+            ImGui::PopID();
+            continue;
+          }
+          std::string details = "alpha and beta: degree " + std::to_string(c.scalars.degree) + ", " +
+                                std::to_string(c.vectors.size()) + " control vectors\nthe ribbon: degree " +
+                                std::to_string(c.degree) + ", " + std::to_string(c.columns) + " control points per row";
+          if (!c.built) details += "\nThe constrained ribbon could not be built: the side has its given ribbon.";
+          if (!c.exact) {
+            char angle[160];
+            std::snprintf(angle, sizeof angle, "\ntangent plane off by up to %.4f deg (mean %.4f), %d refinement%s%s",
+                          c.maxAngle, c.meanAngle, c.refinements, c.refinements == 1 ? "" : "s",
+                          c.withinTolerance ? "" : "\nThe tolerance is not met.");
+            details += angle;
+            if (c.maxAngle >= worstAngle) {
+              worstAngle = c.maxAngle;
+              worstSide = int(side);
+            }
+          }
+          ImGui::SetItemTooltip("%s", details.c_str());
+          const auto range = [&](const std::array<double, 2>& r) {
+            ImGui::TableNextColumn();
+            if (r[1] - r[0] < 5e-3) ImGui::Text("%.2f", 0.5 * (r[0] + r[1]));
+            else ImGui::Text("%.2f..%.2f", r[0], r[1]);
+            ImGui::SetItemTooltip("%s", details.c_str());
+          };
+          range(c.alphaRange);
+          range(c.betaRange);
+          ImGui::TableNextColumn();
+          if (ImGui::SmallButton("+d")) elevate = int(side);
+          ImGui::SetItemTooltip("Raise the degree of alpha and beta by one:\nmore control vectors, the same functions");
+          ImGui::SameLine();
+          if (ImGui::SmallButton("+k")) refine = int(side);
+          ImGui::SetItemTooltip("Halve every knot span of alpha and beta:\nmore control vectors, the same functions");
+          ImGui::PopID();
+        }
+        ImGui::EndTable();
+      }
+      // The measured deviation of the approximate ribbons, at its worst.
+      if (approximate && worstSide >= 0)
+        ImGui::Text("Max. angle %.4f deg (side %d)", worstAngle, worstSide);
+      if (approximate && worstSide >= 0)
+        ImGui::SetItemTooltip("The largest angle between the tangent planes of an approximate ribbon\nand of the ribbon as given");
+      else if (approximate) ImGui::TextDisabled("No side is constrained: nothing approximated");
+      ImGui::TreePop();
+    }
+    ImGui::PopID();
+    if (elevate >= 0) constrain([&] { patch::elevateScalars(model_, *evaluation_, elevate); });
+    if (refine >= 0) constrain([&] { patch::refineScalars(model_, *evaluation_, refine); });
   }
 
   // The windows that limit a side's distance parameter h on its neighbours:
@@ -1420,7 +1756,7 @@ private:
       af::Vec3 p = patch::position(model_, h);
       if (ImGui::InputScalarN("Position", ImGuiDataType_Double, p.data(), 3, nullptr, nullptr, "%.5g")) {
         controls_->moveHandle(editor.selectedHandle(), p);
-        if (const auto change = controls_->takeChange()) edited(*change);
+        if (const auto moved = controls_->takeChange()) edited(moved->change, moved->constraintsOnly);
       }
     } else if (const auto vertex = editor.selectedObject() == controls_ ? controls_->templateVertex(editor.selectedHandle())
                                                                         : std::nullopt;
@@ -1433,7 +1769,29 @@ private:
       af::Vec3 p = net.points[*vertex];
       if (ImGui::InputScalarN("Position", ImGuiDataType_Double, p.data(), 3, nullptr, nullptr, "%.5g")) {
         controls_->moveHandle(editor.selectedHandle(), p);
-        if (const auto change = controls_->takeChange()) edited(*change);
+        if (const auto moved = controls_->takeChange()) edited(moved->change, moved->constraintsOnly);
+      }
+    } else if (const auto vector = selectedControlVector();
+               vector && std::size_t(vector->first) < evaluation_->constraints.size() &&
+               vector->second < evaluation_->constraints[std::size_t(vector->first)].vectors.size()) {
+      // A control vector of a constrained ribbon: its tip, or its components.
+      const patch::Evaluation::ControlVector v =
+          evaluation_->constraints[std::size_t(vector->first)].vectors[vector->second];
+      ImGui::Text("Control vector: side %d, s = %.3f", vector->first, v.s);
+      af::Vec3 p = v.tip;
+      if (ImGui::InputScalarN("Tip", ImGuiDataType_Double, p.data(), 3, nullptr, nullptr, "%.5g")) {
+        // (Not through the handle: a typed position goes to the nearest
+        // point of the tangent plane, however the patch is looked at.)
+        constrain([&] {
+          patch::moveControlVector(model_, *evaluation_, vector->first, vector->second, p, !freeCorners_);
+        });
+      } else {
+        std::array<double, 2> values{v.alpha, v.beta};
+        if (ImGui::InputScalarN("alpha, beta", ImGuiDataType_Double, values.data(), 2, nullptr, nullptr, "%.5g"))
+          constrain([&] {
+            patch::setControlValues(model_, *evaluation_, vector->first, v.s, values[0], values[1], !freeCorners_);
+          });
+        ImGui::SetItemTooltip("The scaling and the shearing of the cross-derivative there");
       }
     } else {
       ImGui::TextDisabled("Shift-click a control point.");
@@ -1549,7 +1907,7 @@ private:
         "patch.info",
         "Get {file, type, domain, parameterization, resolution, types, sides, vertices, triangles, handles, hWidths, "
         "depth, templateType, interior, netPoints, interiorPoints, placedPoints (the types with a template), "
-        "deficiency: [min, max] | null, "
+        "constrainedSides, deficiency: [min, max] | null, "
         "isolines, seconds, warning}.",
         [this](const af::Json&, const af::Arrays&) {
           requirePatch();
@@ -1576,6 +1934,9 @@ private:
             r["interiorPoints"] = std::count(net->interior.begin(), net->interior.end(), char(1));
             r["placedPoints"] = std::count(net->placed.begin(), net->placed.end(), char(1));
           }
+          // Sides whose ribbon is scaled or sheared (see patch.constraints).
+          r["constrainedSides"] = std::count_if(evaluation_->constraints.begin(), evaluation_->constraints.end(),
+                                                [](const auto& c) { return c.constrained; });
           // [min, max] of the weight deficiency while it is shown, else null.
           r["deficiency"] = deficiencyRange_ ? af::Json{deficiencyRange_->first, deficiencyRange_->second} : af::Json();
           // Iso-line segments drawn at the moment, per kind of field.
@@ -1591,7 +1952,8 @@ private:
         "hWidths: off|automatic|manual, hWidthAngle, hWidthRatio, hWidthValues: [[previous, next], ...]}; for the "
         "types with a template also {depth: 4 ... 10, templateType: auto|bezier|bspline, interior: smoothing|"
         "elevation|gbsGuide|biharmonicGuide, resetInterior: true (forget the interior control points placed by "
-        "hand)}.",
+        "hand)}; for constrained ribbons {constraintForm: exact|approximate, ng1Tolerance: degrees, "
+        "ng1Refinements: 0 ... 6}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
           // Read everything first: a bad request must change nothing.
@@ -1618,6 +1980,11 @@ private:
             next.templateType = parse<patch::Settings::TemplateType>(args["templateType"], kTemplateTypeNames, "template type");
           if (args.contains("interior"))
             next.templateInterior = parse<patch::Settings::TemplateInterior>(args["interior"], kInteriorNames, "interior");
+          if (args.contains("constraintForm"))
+            next.constraintForm =
+                parse<patch::Settings::ConstraintForm>(args["constraintForm"], kFormNames, "form of constrained ribbons");
+          next.ng1Tolerance = args.value("ng1Tolerance", next.ng1Tolerance);
+          next.ng1Refinements = args.value("ng1Refinements", next.ng1Refinements);
           // (All or nothing: the placed points come back if the rest fails.)
           const auto placed = model_.templatePoints;
           if (args.value("resetInterior", false)) model_.templatePoints.clear();
@@ -1633,7 +2000,8 @@ private:
     af::commands().add(
         "patch.show",
         "Switch what is drawn: any of {ribbonNets, ribbonSurfaces, ribbonLength, boundaryCurves, template3d, template2d, "
-        "templateDepth, templateOverlay: none|mat|previousDepth|base, domainWindow, domainWireframe, domainIsolines}.",
+        "templateDepth, templateOverlay: none|mat|previousDepth|base, domainWindow, domainWireframe, domainIsolines, "
+        "controlVectors, freeCorners (the control vectors of constrained ribbons; those at the corners as handles)}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
           const int depth = args.value("templateDepth", templateDepth_);
@@ -1644,6 +2012,8 @@ private:
                                                                              "template overlay")
                                    : templateOverlay_;
           if (!(length > 0 && length <= 1)) throw af::Error("ribbonLength must be in (0, 1]");
+          const bool vectors = args.value("controlVectors", showVectors_);
+          const bool corners = args.value("freeCorners", freeCorners_);
           const bool nets = args.value("ribbonNets", showRibbonNets_);
           const bool netsChanged = nets != showRibbonNets_;
           showRibbonNets_ = nets;
@@ -1657,10 +2027,14 @@ private:
           showDomain_ = args.value("domainWindow", showDomain_);
           showDomainMesh_ = args.value("domainWireframe", showDomainMesh_);
           showDomainIso_ = args.value("domainIsolines", showDomainIso_);
+          const auto selectedVector = selectedControlVector();
+          showVectors_ = vectors;
+          freeCorners_ = corners;
 
           setTemplateSettings(settings_);
           if (netsChanged || settings_ != shown_) modelChanged(patch::Change::Everything);
           else showRibbons();
+          showControlVectors(selectedVector);
           requestRedraw();
           return af::Reply{};
         });
@@ -1727,6 +2101,102 @@ private:
           reply.result["vertices"] = af::Json::array();
           for (std::size_t k = 0; controls_->templateVertex(controls_->firstTemplateHandle() + k); ++k)
             reply.result["vertices"].push_back(*controls_->templateVertex(controls_->firstTemplateHandle() + k));
+          return reply;
+        });
+
+    af::commands().add(
+        "patch.constraints",
+        "Get the constrained ribbons: {form, sides: [{loop, side, ribbon, unavailable (why the side cannot be "
+        "constrained, or \"\"), given, constrained, alpha: [min, max], beta: [min, max], degree, knots, "
+        "alphaCoefficients, betaCoefficients, periodic (the scalar functions), crossDegree, built, exact, maxAngle, "
+        "meanAngle, refinements, withinTolerance, ribbonDegree, ribbonColumns, vectors: [{s, base, tip, alpha, beta, "
+        "corner}]}], firstHandle, handles: [[side, vector], ...]}: handles[k] is handle firstHandle + k of object "
+        "\"control points\" (shown with patch.show {controlVectors: true}; object.moveHandle moves its tip).",
+        [this](const af::Json&, const af::Arrays&) {
+          requirePatch();
+          af::Reply reply;
+          reply.result = constraintsJson();
+          return reply;
+        });
+
+    af::commands().add(
+        "patch.constrain",
+        "Edit the constrained ribbons with one of: {vector: [side, index], tip: [x, y, z]} (move a control vector; "
+        "it stays in the tangent plane), {side, s, alpha, beta} (the values of the scalars at s), {constant: [alpha, "
+        "beta]} (on all sides), {place: alphaBeta|alpha} (initial placement), {elevate: side}, {refine: side} (more "
+        "freedom, the same functions), {reset: true}. freeCorners: also move the ends of the sides (default: as "
+        "shown). Returns what patch.constraints returns, and for place also placement: [{placed, samples, extended, "
+        "fitError, meanAlpha, minAlpha, maxAlpha, note}].",
+        [this](const af::Json& args, const af::Arrays&) {
+          requirePatch();
+          if (evaluation_->constraints.empty()) throw af::Error("this patch type has no constrained ribbons");
+          const char* const actions[] = {"vector", "side", "constant", "place", "elevate", "refine", "reset"};
+          const auto given = std::count_if(std::begin(actions), std::end(actions),
+                                           [&](const char* action) { return args.contains(action); });
+          if (given != 1)
+            throw af::Error("give one of vector (with tip), side (with s, alpha, beta), constant, place, elevate, "
+                            "refine or reset");
+          // Read everything first: a bad request must change nothing.
+          const bool pin = !args.value("freeCorners", freeCorners_);
+          const auto numbers = [&](const char* key, std::size_t count) {
+            const std::vector<double> values = args.at(key).get<std::vector<double>>();
+            if (values.size() != count)
+              throw af::Error(std::string(key) + " must be " + std::to_string(count) + " numbers");
+            return values;
+          };
+          const auto sideOf = [&](const char* key) {
+            const std::int64_t side = args.at(key).get<std::int64_t>();
+            if (side < 0 || std::size_t(side) >= evaluation_->constraints.size())
+              throw af::Error("the patch has no such side");
+            return int(side);
+          };
+          af::Json placement;
+          bool ok = true;
+          if (args.contains("vector")) {
+            const std::vector<std::int64_t> vector = args["vector"].get<std::vector<std::int64_t>>();
+            if (vector.size() != 2 || vector[0] < 0 || vector[1] < 0) throw af::Error("vector must be [side, index]");
+            const std::vector<double> tip = numbers("tip", 3);
+            ok = constrain([&] {
+              patch::moveControlVector(model_, *evaluation_, int(std::min<std::int64_t>(vector[0], 1 << 20)),
+                                       std::size_t(vector[1]), {tip[0], tip[1], tip[2]}, pin);
+            });
+          } else if (args.contains("side")) {
+            const int side = sideOf("side");
+            const double at = args.at("s").get<double>(), alpha = args.at("alpha").get<double>(),
+                         beta = args.at("beta").get<double>();
+            ok = constrain([&] { patch::setControlValues(model_, *evaluation_, side, at, alpha, beta, pin); });
+          } else if (args.contains("constant")) {
+            const std::vector<double> values = numbers("constant", 2);
+            ok = constrain([&] { patch::setConstantScalars(model_, *evaluation_, values[0], values[1]); });
+            if (ok) {
+              constantAlpha_ = values[0];
+              constantBeta_ = values[1];
+              placementNote_.clear();
+            }
+          } else if (args.contains("place")) {
+            const bool alphaOnly = parse<int>(args["place"], kPlacementNames, "placement") == 1;
+            const auto report = placeRibbons(alphaOnly);
+            ok = report.has_value();
+            placement = af::Json::array();
+            for (const patch::Placement& p : report.value_or(std::vector<patch::Placement>()))
+              placement.push_back({{"placed", p.placed},     {"samples", p.samples},     {"extended", p.extended},
+                                   {"fitError", p.fitError}, {"meanAlpha", p.meanAlpha}, {"minAlpha", p.minAlpha},
+                                   {"maxAlpha", p.maxAlpha}, {"note", p.note}});
+          } else if (args.contains("elevate")) {
+            const int side = sideOf("elevate");
+            ok = constrain([&] { patch::elevateScalars(model_, *evaluation_, side); });
+          } else if (args.contains("refine")) {
+            const int side = sideOf("refine");
+            ok = constrain([&] { patch::refineScalars(model_, *evaluation_, side); });
+          } else {
+            if (!args["reset"].get<bool>()) throw af::Error("reset must be true");
+            ok = resetConstraints();
+          }
+          if (!ok) throw af::Error(error_);
+          requestRedraw();
+          af::Reply reply;
+          reply.result = constraintsJson();
+          if (!placement.is_null()) reply.result["placement"] = std::move(placement);
           return reply;
         });
 

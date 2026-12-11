@@ -15,6 +15,7 @@ with the applet and used by the tests.
 | `Pocket.cgb` | libcdgbs, `examples/` | 8 quintic Bezier ribbons |
 | `threeloops.mlp` | libcdgbs, `examples/` | Bezier ribbons around a domain with two holes |
 | `VShape_hole.mgbs` | libcdgbs, `examples/` | 6 B-spline ribbons and a hole bounded by one closed ribbon |
+| `VShape.ngbs` | libcdgbs, `examples/` | 6 B-spline ribbons with the scalar functions of constrained ribbons (here `alpha = 1`, `beta = 0`) |
 
 The formats are described in `extern/libcdgbs/doc/format_specs/` and in
 `patchcore/include/patch/model.hh` (`patch::load`).  For the licences of the

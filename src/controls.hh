@@ -11,11 +11,19 @@
 // control net of the template, in the colours of its classes.  Its interior
 // control points are handles as well, after those of the model; moving one
 // places it by hand (patch::moveTemplatePoint).
+//
+// A patch over the curved domain also has the control vectors of its
+// constrained ribbons (patch::Evaluation::constraints), each drawn from the
+// boundary to the second control row in its side's colour.  Their tips are
+// the last group of handles; moving one changes the scalar functions of the
+// side (patch::moveControlVector), which keeps it in the tangent plane.
 #pragma once
 
 #include "look.hh"
 
 #include <patch/evaluator.hh>
+
+#include <af/view.hh>
 
 #include <algorithm>
 #include <array>
@@ -76,6 +84,47 @@ public:
     return templatePlaces() != before;
   }
 
+  // The control vectors of `evaluation`, an evaluation of the model (none:
+  // null, or `show` false).  To be called after every evaluation.  The
+  // vectors at the corners of the sides are handles only with `freeCorners`.
+  // Returns whether the handles among the vectors are other ones than before.
+  bool setControlVectors(std::shared_ptr<const patch::Evaluation> evaluation, bool show, bool freeCorners) {
+    const std::vector<std::pair<int, std::size_t>> before = std::move(vectors_);
+    vectors_.clear();
+    vectorMarkers_.clear();
+    vectorEvaluation_ = show ? std::move(evaluation) : nullptr;
+    freeCorners_ = freeCorners;
+    if (vectorEvaluation_) {
+      const auto& sides = vectorEvaluation_->constraints;
+      for (std::size_t side = 0; side < sides.size(); ++side)
+        for (std::size_t i = 0; i < sides[side].vectors.size(); ++i) {
+          const patch::Evaluation::ControlVector& vector = sides[side].vectors[i];
+          vectorMarkers_.addSegment(sides[side].ribbon, vector.base, vector.tip);
+          vectorMarkers_.addPoint(sides[side].ribbon, vector.tip);
+          if (freeCorners || !vector.corner) vectors_.emplace_back(int(side), i);
+        }
+    }
+    readPositions();
+    return vectors_ != before;
+  }
+
+  // While set: a control vector moved to a position goes where that position
+  // is SEEN in this view, in the tangent plane it is confined to — so that
+  // its tip stays under the pointer that drags it — instead of to the nearest
+  // point of the plane.  For the time of a drag with the mouse.
+  const af::View* dragView = nullptr;
+
+  // The control vector {side of the evaluated patch, index in the side} that
+  // handle `index` is the tip of, if it is one (they come last).
+  std::optional<std::pair<int, std::size_t>> controlVector(std::size_t index) const {
+    const std::size_t first = firstVectorHandle();
+    if (index < first || index - first >= vectors_.size()) return std::nullopt;
+    return vectors_[index - first];
+  }
+  // The index of the first handle that is a control vector.
+  std::size_t firstVectorHandle() const { return handles_.size() + templateVertices_.size(); }
+  std::size_t vectorHandles() const { return vectors_.size(); }
+
   // The vertex of the template net that handle `index` is, if it is one of
   // the net's (the handles of the model come first).
   std::optional<std::size_t> templateVertex(std::size_t index) const {
@@ -86,8 +135,17 @@ public:
   std::size_t firstTemplateHandle() const { return handles_.size(); }
 
   // What the moves since the last call invalidated (the most severe of them),
-  // or nothing if no handle was moved.
-  std::optional<patch::Change> takeChange() { return std::exchange(change_, std::nullopt); }
+  // or nothing if no handle was moved.  `constraintsOnly`: only control
+  // vectors were moved — an interior change after which the patch need not be
+  // evaluated in full once more (see patch::moveControlVector).
+  struct Moved {
+    patch::Change change;
+    bool constraintsOnly;
+  };
+  std::optional<Moved> takeChange() {
+    if (!change_) return std::nullopt;
+    return Moved{*std::exchange(change_, std::nullopt), !std::exchange(otherMoves_, false)};
+  }
 
   af::Box3 bounds() const override {
     af::Box3 box;
@@ -102,6 +160,22 @@ public:
 
   void moveHandle(std::size_t index, const af::Vec3& position) override {
     patch::Change change;
+    if (const auto vector = controlVector(index)) {
+      const patch::Evaluation::ControlVector& at =
+          vectorEvaluation_->constraints[std::size_t(vector->first)].vectors[vector->second];
+      try {
+        change = patch::moveControlVector(model_, *vectorEvaluation_, vector->first, vector->second,
+                                          seenInPlane(at, position), !freeCorners_);
+      } catch (const af::Error&) {
+        return;  // not a place for the vector (the far side of the boundary, ...): it stays
+      }
+      // Where the vector really ends — `position` brought into the tangent
+      // plane — follows with the next evaluation (setControlVectors).
+      positions_[index] = position;
+      touch();
+      change_ = change_ ? std::min(*change_, change) : change;
+      return;
+    }
     if (const std::optional<std::size_t> vertex = templateVertex(index)) {
       try {
         change = patch::moveTemplatePoint(model_, *evaluation_, *vertex, position);
@@ -119,6 +193,7 @@ public:
     }
     // The enumerators are ordered from most to least severe.
     change_ = change_ ? std::min(*change_, change) : change;
+    otherMoves_ = true;
   }
 
   void draw(const af::DrawContext& context) override {
@@ -130,6 +205,11 @@ public:
     // The template net: by class; a point placed by hand stands out in white.
     templateMarkers_.draw(context, style.netWidth, style.pointSize, [&](int group) {
       return group == kPlacedGroup ? af::Vec3(1.0, 1.0, 1.0) : look_.color(patch::Grouping::Class, group, style.pointColor);
+    });
+    // The control vectors, in the colours of their sides: lighter and
+    // stronger than the control nets they lie among.
+    vectorMarkers_.draw(context, 1.75f * style.netWidth, 1.15f * style.pointSize, [&](int group) {
+      return Look::light(look_.color(patch::Grouping::Ribbon, group, style.pointColor));
     });
   }
 
@@ -149,12 +229,28 @@ private:
   }
 
   // Where the handles are: those of the model, then the interior control
-  // points of the template net.
+  // points of the template net, then the tips of the control vectors.
   void readPositions() {
     positions_.clear();
     for (const patch::Handle& handle : handles_) positions_.push_back(patch::position(model_, handle));
     for (std::size_t vertex : templateVertices_) positions_.push_back(evaluation_->templateNet->points[vertex]);
+    for (const auto& [side, index] : vectors_)
+      positions_.push_back(vectorEvaluation_->constraints[std::size_t(side)].vectors[index].tip);
     touch();
+  }
+
+  // Where the tangent plane of control vector `vector` is seen at the place
+  // where `position` is seen in dragView; `position` itself without such a
+  // view, or if the plane is seen nearly edge-on (moveControlVector() then
+  // takes the nearest point of the plane).
+  af::Vec3 seenInPlane(const patch::Evaluation::ControlVector& vector, const af::Vec3& position) const {
+    if (!dragView || !position.allFinite()) return position;
+    const af::Vec3 pixel = dragView->project(position);
+    const af::Ray ray = dragView->ray({pixel.x(), pixel.y()});
+    const double across = ray.direction.dot(vector.normal);
+    constexpr double kEdgeOn = 0.1;  // sine of the angle between the view and the plane
+    if (!(std::abs(across) > kEdgeOn)) return position;
+    return ray.origin + (vector.base - ray.origin).dot(vector.normal) / across * ray.direction;
   }
 
   // What names the handles of the template net: the places of its interior
@@ -171,12 +267,19 @@ private:
   const Look& look_;
   patch::PatchType type_{};
   std::vector<patch::Handle> handles_;
-  std::vector<af::Vec3> positions_;  // of handles_, then of templateVertices_
+  std::vector<af::Vec3> positions_;  // of handles_, then of templateVertices_, then of vectors_
   // The evaluation whose template net is shown (null: none), and the
   // vertices of that net that are handles.
   std::shared_ptr<const patch::Evaluation> evaluation_;
   std::vector<std::size_t> templateVertices_;
   MarkerGroups templateMarkers_;
+  // The evaluation whose control vectors are shown (null: none), and those
+  // of them that are handles: {side, index in the side}.
+  std::shared_ptr<const patch::Evaluation> vectorEvaluation_;
+  std::vector<std::pair<int, std::size_t>> vectors_;
+  bool freeCorners_ = false;
+  MarkerGroups vectorMarkers_;
   std::optional<patch::Change> change_;
+  bool otherMoves_ = false;  // something other than a control vector was moved since takeChange()
   MarkerGroups markers_;
 };

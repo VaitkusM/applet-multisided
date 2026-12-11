@@ -21,6 +21,16 @@ public:
   virtual std::vector<SideValues> sideValues(std::size_t vertex) const = 0;
   /// See Evaluation::ribbonSurfaces(); the arguments are valid.
   virtual std::vector<af::TriMesh> ribbonSurfaces(double length, int along, int across) const = 0;
+
+  // Constrained ribbons; `side` is a side that can be constrained, in the
+  // running order of Evaluation::constraints.  Only the sources of the types
+  // overCurvedDomain() have them.
+  /// `scalars` with the control vector at `s` made `vector` (see
+  /// moveControlVector()); throws af::Error if that is not possible.
+  virtual Scalars withControlVector(std::size_t side, const Scalars& scalars, double s, const af::Vec3& vector,
+                                    bool pinCorners) const;
+  /// The constant functions in the default basis of the side.
+  virtual Scalars constantScalars(std::size_t side, double alpha, double beta) const;
 };
 
 /// One library family with its state between evaluations.
@@ -31,6 +41,9 @@ public:
   /// With Change::Interior the previous call succeeded with the same settings.
   /// Fills everything but Evaluation::seconds; may throw any std::exception.
   virtual Evaluation evaluate(const PatchModel& model, const Settings& settings, Change change) = 0;
+  /// See Evaluator::placeRibbons(); the previous call of evaluate() succeeded
+  /// for `model`.  The state of the backend stays that of this evaluation.
+  virtual std::vector<Placement> place(PatchModel& model, bool alphaOnly);
 };
 
 std::unique_ptr<Backend> makeTransfiniteBackend();  ///< the transfinite types and GB

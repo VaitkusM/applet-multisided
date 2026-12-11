@@ -83,6 +83,24 @@ struct BezierNet {
   af::Vec3 center = af::Vec3::Zero();  ///< central control point
 };
 
+/// The scalar functions alpha and beta of a side with a constrained ribbon
+/// (see PatchModel::constraints): two B-splines of one degree over the same
+/// knots, on [0, 1] (libcdgbs's RibbonScalars).
+struct Scalars {
+  int degree = 3;
+  /// Clamped over [0, 1].  For a closed side the wrapped periodic form:
+  /// knots[degree] = 0, knots[alpha.size()] = 1, and the first `degree`
+  /// coefficients are repeated at the end.
+  std::vector<double> knots;
+  /// knots.size() - degree - 1 coefficients each.
+  std::vector<double> alpha, beta;
+  bool periodic = false;  ///< of a closed side
+
+  /// No functions given: stands for alpha = 1, beta = 0.
+  bool empty() const { return alpha.empty(); }
+  bool operator==(const Scalars&) const = default;
+};
+
 struct PatchModel {
   /// loops[0] is the outer boundary, its sides in order; further loops are
   /// holes (the types overCurvedDomain() only).
@@ -104,13 +122,45 @@ struct PatchModel {
   /// the evaluation of any other.
   std::map<std::array<int, 3>, af::Vec3> templatePoints;
   std::uint64_t templateStructure = 0;
+  /// The types overCurvedDomain(): constrained ribbons, after Salvi, Vaitkus
+  /// and Varady, "Constrained modeling of multi-sided patches" (2023), as
+  /// libcdgbs implements them.  A ribbon with two rows is read as a
+  /// DIRECTION BLEND: with d its cross-degree, its cross-derivative
+  /// D(s) = d (rows[1] - rows[0]) only fixes the tangent plane along the
+  /// side, together with the derivative R_s(s) of the boundary curve.  The
+  /// ribbon that is blended has the cross-derivative
+  ///     R_h(s) = alpha(s) D(s) + beta(s) R_s(s),
+  /// alpha scaling and beta shearing it within that plane; alpha = 1,
+  /// beta = 0 is the ribbon as given, and alpha should stay positive.
+  ///
+  /// One entry per side, in running order through the loops (empty Scalars:
+  /// alpha = 1, beta = 0; fewer entries than sides: the rest likewise), or
+  /// empty: no side is constrained.  `constraintStructure` tells which
+  /// sides are meant:
+  ///  - sideStructure(model): the model's own sides (what load() gives for a
+  ///    file with scalar functions, and what editing gives while no sides
+  ///    are merged).  Where an evaluation merges sides at smooth corners,
+  ///    their functions are joined (Bezier functions of one degree are
+  ///    needed for that; an empty entry counts as such);
+  ///  - Evaluation::constraintStructure of an evaluation of the model: the
+  ///    sides of the evaluated patch (what the editing functions of
+  ///    evaluator.hh give).
+  /// Constraints of any other structure are left out of an evaluation, with
+  /// a note.  The control points of the model stay those of the direction
+  /// blends; see Evaluation::constraints for what the sides are blended with.
+  std::vector<Scalars> constraints;
+  std::uint64_t constraintStructure = 0;
 };
+
+/// A number that stands for the sides of `model` as they are, each by itself
+/// (see PatchModel::constraintStructure).
+std::uint64_t sideStructure(const PatchModel& model);
 
 // --- Files -------------------------------------------------------------------
 
 /// True for the formats load() understands (names as returned by
 /// af::formatOf(): the file extension in lower case, without the dot):
-/// "lop", "gbp", "mgbs", "gbs", "cgb", "mlp".
+/// "lop", "gbp", "mgbs", "gbs", "ngbs", "cgb", "mlp".
 bool isPatchFormat(std::string_view format);
 
 /// Parses a patch file; `data` is the complete file contents.
@@ -121,6 +171,11 @@ bool isPatchFormat(std::string_view format);
 ///  - gbp:  Generalized Bezier control net (transfinite, libcdgbs).
 ///  - mgbs: multi-loop B-spline ribbons, hole loops possibly closed (libcdgbs).
 ///  - gbs:  B-spline ribbons of one loop (libcdgbs); "Ribbon CP" rows are dropped.
+///  - ngbs: multi-loop B-spline ribbons, each with the scalar functions alpha
+///          and beta of a constrained ribbon (libcdgbs); functions other than
+///          alpha = 1, beta = 0 become PatchModel::constraints.  The settings
+///          in the header, the "ribbon CPs", the control vectors and the
+///          interior control points of the file are not used, as in libcdgbs.
 ///  - cgb:  Bezier ribbons of one loop (libcdgbs).
 ///  - mlp:  multi-loop Bezier ribbons with two rows (libcdgbs).
 ///

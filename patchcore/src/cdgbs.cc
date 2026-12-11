@@ -7,8 +7,16 @@
 // surface points.  Everything before the last step depends on the ribbons
 // through the boundary curves and, more weakly, their normals; an interior
 // change repeats only the last step.
+//
+// Constrained ribbons (PatchModel::constraints) come in between: the domain
+// and the local parameters are those of the ribbons as given — the direction
+// blends — and the scalar functions are applied afterwards
+// (SurfGBS::apply_constraints), which replaces the ribbons the blend functions
+// and the surface points are computed from.  A change of the constraints is
+// therefore an interior change that gives exactly what a full evaluation does.
 #include "backend.hh"
 #include "bridge.hh"
+#include "scalars.hh"
 
 #include <libcdgbs/MedialTemplate.hpp>
 #include <libcdgbs/SurfGBS.hpp>
@@ -129,6 +137,11 @@ struct Input {
     // The exterior of a Hybrid GBS patch is the GBS patch whose cross-degree
     // is the depth of the template; the library rescales the ribbons to it.
     if (settings.type == PatchType::HybridGBS) params.cross_degree = std::size_t(settings.patchDepth);
+    params.constraint_form = settings.constraintForm == Settings::ConstraintForm::ExactG1
+                                 ? libcdgbs::ConstrainedRibbonOptions::Form::ExactG1
+                                 : libcdgbs::ConstrainedRibbonOptions::Form::ApproxNG1;
+    params.ng1_tolerance = settings.ng1Tolerance;
+    params.ng1_max_refinements = std::size_t(settings.ng1Refinements);
     // SurfGBS::merge_smooth_corners() assumes what it merges to be Bezier
     // ribbons of one degree and one number of rows, without checking it all.
     const std::vector<Side>& outer = model.loops[0];
@@ -219,10 +232,29 @@ Frame makeFrame(const SurfGBS& surf, const PatchModel& model) {
   return frame;
 }
 
+// The constrained ribbons of an evaluation, as far as its source shows them.
+struct ConstrainedSides {
+  /// Per side of the evaluated patch, in running order: it is blended with
+  /// another ribbon than the one the model gives.
+  std::vector<char> constrained;
+  /// Per side of the MODEL, in ribbonIndex() order: the constrained ribbon
+  /// of the evaluated side it belongs to, the part [from, to] of that
+  /// ribbon's parameter range that is the model's side, and what turns a
+  /// first cross difference of the ribbon into one of the model's side
+  /// (SurfGBS::input_ribbon_scale).  Nothing for an unconstrained side.
+  struct Part {
+    SurfGBS::Ribbon ribbon;
+    double from = 0, to = 1, scale = 1;
+  };
+  std::vector<std::optional<Part>> parts;
+};
+
 class CdgbsSource final : public Source {
 public:
-  CdgbsSource(std::shared_ptr<const SurfGBS> surf, std::shared_ptr<const Frame> frame, Ribbons ribbons)
-      : surf_(std::move(surf)), frame_(std::move(frame)), ribbons_(std::move(ribbons)) {}
+  CdgbsSource(std::shared_ptr<const SurfGBS> surf, std::shared_ptr<const Frame> frame, Ribbons ribbons,
+              ConstrainedSides constrained)
+      : surf_(std::move(surf)), frame_(std::move(frame)), ribbons_(std::move(ribbons)),
+        constrained_(std::move(constrained)) {}
 
   int loops() const override { return int(frame_->loops.size()); }
   int sides(int loop) const override { return int(frame_->loops[std::size_t(loop)].count); }
@@ -271,6 +303,10 @@ public:
         for (std::size_t i = 0; i < m + p; ++i)
           if ((i + m - p / 2 % m) % m == std::size_t(id.column)) columns.push_back(i);
       }
+      if (const std::size_t running = frame_->loops[loop].first + side;
+          ribbon && running < constrained_.constrained.size() && constrained_.constrained[running])
+        throw af::Error("the side has a constrained ribbon: the control points of the model are not blended as "
+                        "they are");
       if (!ribbon || id.row < 0 || std::size_t(id.row) >= ribbon->numControlPoints()[1] || id.column < 0 ||
           columns.empty() || columns.back() >= ribbon->numControlPoints()[0])
         throw af::Error("the patch has no such control point");
@@ -339,22 +375,68 @@ public:
       for (const SurfGBS::Ribbon& ribbon : ribbons_[l]) {
         // Clamped or closed, the ribbon is an ordinary B-spline surface over
         // [0, 1] x [0, 1], u along the side.
+        const std::size_t index = strips.size();
         af::TriMesh& strip = strips.emplace_back(ribbonStrip(along, across, patchOnLeft));
+        const auto* part = index < constrained_.parts.size() && constrained_.parts[index] ? &*constrained_.parts[index]
+                                                                                           : nullptr;
         for (int j = 0; j < across; ++j)
-          for (int i = 0; i < along; ++i)
-            strip.points[std::size_t(j * along + i)] =
-                fromGeom(ribbon.eval(double(i) / (along - 1), length * j / (across - 1)));
+          for (int i = 0; i < along; ++i) {
+            const double t = double(i) / (along - 1), v = length * j / (across - 1);
+            Geometry::Point3D point;
+            if (part) {
+              // The constrained ribbon has two rows: boundary point plus the
+              // first cross difference, to the scale of the model's side.
+              const double u = part->from + t * (part->to - part->from);
+              const Geometry::Point3D boundary = part->ribbon.eval(u, 0.0);
+              point = boundary + (part->ribbon.eval(u, 1.0) - boundary) * (v * part->scale);
+            } else {
+              point = ribbon.eval(t, v);
+            }
+            strip.points[std::size_t(j * along + i)] = fromGeom(point);
+          }
       }
     }
     return strips;
   }
 
+  Scalars withControlVector(std::size_t side, const Scalars& scalars, double s, const af::Vec3& vector,
+                            bool pinCorners) const override {
+    const auto [loop, inLoop] = place(side);
+    const SurfGBS::Ribbon& direction = surf_->direction_ribbon(loop, inLoop);
+    const std::size_t degree = surf_->deg_h[loop][inLoop];
+    // As libcdgbs::setControlVector(), with the check of alpha in between.
+    libcdgbs::ScalarValue value;
+    value.s = s;
+    if (!libcdgbs::decomposeControlVector(direction, degree, s, toGeom(vector), value.alpha, value.beta))
+      throw af::Error("the ribbon has no tangent plane there");
+    if (!(value.alpha > 0)) throw af::Error("a control vector must stay on its side of the boundary (alpha > 0)");
+    libcdgbs::RibbonScalars edited = toLib(scalars);
+    std::string problem;
+    if (!libcdgbs::setScalarValues(edited, value, pinCorners, &problem)) throw af::Error(problem);
+    return fromLib(edited);
+  }
+
+  Scalars constantScalars(std::size_t side, double alpha, double beta) const override {
+    const auto [loop, inLoop] = place(side);
+    return fromLib(libcdgbs::RibbonScalars::constant(surf_->direction_ribbon(loop, inLoop), alpha, beta, 3,
+                                                    surf_->closed_side(loop)));
+  }
+
 private:
+  // Loop and side in it of a side given by its running number.
+  std::pair<std::size_t, std::size_t> place(std::size_t side) const {
+    for (std::size_t loop = 0; loop < frame_->loops.size(); ++loop)
+      if (side >= frame_->loops[loop].first && side - frame_->loops[loop].first < frame_->loops[loop].count)
+        return {loop, side - frame_->loops[loop].first};
+    throw af::Error("the patch has no such side");
+  }
+
   std::shared_ptr<const SurfGBS> surf_;  // for its blend functions, which interior changes leave alone
   std::shared_ptr<const Frame> frame_;
   // The ribbons of the model's sides.  (Those of surf_ are what the library
-  // made of them — merged, elevated — and change with every update.)
+  // made of them — merged, elevated, constrained — and change with every update.)
   Ribbons ribbons_;
+  ConstrainedSides constrained_;
 };
 
 // The class of every vertex of a template from its distances to the sides,
@@ -472,6 +554,13 @@ public:
   std::vector<af::TriMesh> ribbonSurfaces(double length, int along, int across) const override {
     return gbs_.ribbonSurfaces(length, along, across);
   }
+  Scalars withControlVector(std::size_t side, const Scalars& scalars, double s, const af::Vec3& vector,
+                            bool pinCorners) const override {
+    return gbs_.withControlVector(side, scalars, s, vector, pinCorners);
+  }
+  Scalars constantScalars(std::size_t side, double alpha, double beta) const override {
+    return gbs_.constantScalars(side, alpha, beta);
+  }
 
 private:
   CdgbsSource gbs_;
@@ -486,10 +575,11 @@ public:
     Quiet quiet;
     Input input(model, settings);
     if (change != Change::Interior || !surf_ || !updateRibbons(input)) rebuild(input, model, settings);
+    std::ostringstream notes;
+    constrain(model, notes);
 
     Evaluation result;
     const auto& domain = frame_->domain;
-    std::ostringstream notes;
     const bool withTemplate = hasTemplateNet(settings.type);
     if (withTemplate) {
       result.surface.points = templatePatch(model, settings, result, notes);
@@ -530,10 +620,11 @@ public:
                                            : medialTemplate(result, depth, type, notes);
       result.templateOverlay = templateOverlay(result, settings.templateOverlay, depth, type, notes);
     }
+    result.hWidths = frame_->hWidths;
+    ConstrainedSides constrained = describeConstraints(model, settings, result, notes);
     result.warning = notes.str() + quiet.messages();
     while (!result.warning.empty() && result.warning.back() == '\n') result.warning.pop_back();
-    result.hWidths = frame_->hWidths;
-    CdgbsSource gbs(surf_, frame_, std::move(input.ribbons));
+    CdgbsSource gbs(surf_, frame_, std::move(input.ribbons), std::move(constrained));
     if (withTemplate)
       result.source = std::make_shared<TemplateSource>(std::move(gbs), frame_, stage_,
                                                        settings.type == PatchType::HybridGBS);
@@ -541,8 +632,53 @@ public:
     return result;
   }
 
+  std::vector<Placement> place(PatchModel& model, bool alphaOnly) override {
+    if (!surf_) throw af::Error("the patch has not been evaluated");
+    Quiet quiet;
+    SurfGBS& surf = *surf_;
+    // The library sets the scalars it finds as the constraints of the sides;
+    // they go to the model instead, and its state stays that of the evaluation.
+    const auto before = surf.constraints;
+    SurfGBS::InitialPlacementOptions options;
+    options.alpha_only = alphaOnly;
+    std::string problem;
+    const bool all = surf.compute_initial_placement(options, &problem);
+    std::vector<Placement> report;
+    std::vector<Scalars> constraints;
+    bool any = false;
+    for (std::size_t loop = 0; loop < surf.ribbons.size(); ++loop)
+      for (std::size_t side = 0; side < surf.ribbons[loop].size(); ++side) {
+        Placement& placement = report.emplace_back();
+        if (loop < surf.init_placement_report.size() && side < surf.init_placement_report[loop].size()) {
+          const SurfGBS::InitialPlacementSide& found = surf.init_placement_report[loop][side];
+          placement.placed = found.placed;
+          placement.samples = int(found.samples);
+          placement.extended = int(found.extended);
+          placement.fitError = found.fit_error;
+          placement.meanAlpha = found.mean_alpha;
+          placement.minAlpha = found.min_alpha;
+          placement.maxAlpha = found.max_alpha;
+          placement.note = found.note;
+        }
+        any = any || placement.placed || !placement.note.empty();
+        const auto& table = placement.placed ? surf.constraints : before;
+        constraints.push_back(loop < table.size() && side < table[loop].size() ? fromLib(table[loop][side])
+                                                                               : Scalars{});
+      }
+    surf.constraints = before;
+    // (Nothing was looked at: the library says why for the patch as a whole.)
+    if (!all && !any)
+      for (Placement& placement : report) placement.note = problem;
+    // (Nothing placed: the model keeps what it has, whatever sides that is for.)
+    if (std::any_of(report.begin(), report.end(), [](const Placement& p) { return p.placed; })) {
+      model.constraints = std::move(constraints);
+      model.constraintStructure = sideStructure(surf.side_inputs);
+    }
+    return report;
+  }
+
 private:
-  // The whole pipeline up to the blend functions.
+  // The whole pipeline up to the local parameters.
   void rebuild(const Input& input, const PatchModel& model, const Settings& settings) {
     auto surf = std::make_shared<SurfGBS>();
     if (!input.load(*surf)) throw af::Error("a closed side of the patch is not a valid periodic ribbon");
@@ -561,7 +697,7 @@ private:
     if (surf->meshDomain.n_faces() == 0) throw af::Error("the domain of the patch could not be meshed");
     if (!surf->compute_local_parameters())
       throw af::Error("the local parameters of the patch could not be computed");
-    surf->compute_blend_functions();
+    // (The blend functions follow in constrain(), once the ribbons are final.)
     frame_ = std::make_shared<Frame>(makeFrame(*surf, model));
     surf_ = std::move(surf);
     templates_.clear();
@@ -597,11 +733,191 @@ private:
     // load_ribbons() is also where the library rescales, merges and elevates
     // the ribbons it is given; a scratch object does that for the new ones.
     SurfGBS scratch;
-    if (!input.load(scratch) || !sameShape(scratch.ribbons, surf_->ribbons)) return false;
-    surf_->ribbons = std::move(scratch.ribbons);
-    // The Displacement GBS correction is computed along with the blends.
-    if (surf_->displacement) surf_->compute_blend_functions();
+    // With constrained ribbons the ribbons of the model are the direction
+    // blends, which constrain() makes the ribbons of the sides from.
+    const bool constrained = !surf_->direction_ribbons.empty();
+    if (!input.load(scratch) || !sameShape(scratch.ribbons, constrained ? surf_->direction_ribbons : surf_->ribbons))
+      return false;
+    (constrained ? surf_->direction_ribbons : surf_->ribbons) = std::move(scratch.ribbons);
+    // The Displacement GBS correction is computed along with the blends:
+    // constrain() computes them anew.
+    if (surf_->displacement) surf_->blend_functions.clear();
     return true;
+  }
+
+  // The scalar functions that `model` has for the sides of the patch as
+  // loaded, [loop][side]; empty ones where it has none.
+  std::vector<std::vector<libcdgbs::RibbonScalars>> wantedScalars(const PatchModel& model, std::ostream& notes) const {
+    const SurfGBS& surf = *surf_;
+    std::vector<std::vector<libcdgbs::RibbonScalars>> wanted;
+    for (const auto& loop : surf.ribbons) wanted.emplace_back(loop.size());
+    const auto given = [&](std::size_t index) {
+      return index < model.constraints.size() ? model.constraints[index] : Scalars{};
+    };
+    if (std::all_of(model.constraints.begin(), model.constraints.end(), [](const Scalars& c) { return c.empty(); }))
+      return wanted;
+
+    if (model.constraintStructure == sideStructure(surf.side_inputs)) {
+      std::size_t index = 0;
+      for (auto& loop : wanted)
+        for (auto& scalars : loop) scalars = toLib(given(index++));
+    } else if (model.constraintStructure == sideStructure(model)) {
+      // The model's own sides, some of which were merged: their functions
+      // are joined, as libcdgbs's reader of .ngbs files does it.
+      std::size_t first = 0, running = 0;  // of the model's sides of the loop; of the patch's side
+      for (std::size_t loop = 0; loop < wanted.size(); first += model.loops[loop].size(), ++loop)
+        for (std::size_t side = 0; side < wanted[loop].size(); ++side, ++running) {
+          std::vector<libcdgbs::RibbonScalars> pieces;
+          std::size_t degree = 0;
+          bool identity = true;
+          for (std::size_t input : surf.side_inputs[loop][side]) {
+            pieces.push_back(toLib(given(first + input)));
+            if (identity && !pieces.back().empty()) degree = pieces.back().degree;
+            identity = identity && pieces.back().isIdentity();
+          }
+          if (identity) continue;
+          // A side without functions among them: alpha = 1, beta = 0 as
+          // Bezier functions of the degree of the others.
+          for (libcdgbs::RibbonScalars& piece : pieces) {
+            if (!piece.empty()) continue;
+            piece.degree = degree;
+            piece.knots.assign(degree + 1, 0.0);
+            piece.knots.insert(piece.knots.end(), degree + 1, 1.0);
+            piece.alpha.assign(degree + 1, 1.0);
+            piece.beta.assign(degree + 1, 0.0);
+          }
+          if (pieces.size() == 1) wanted[loop][side] = pieces.front();
+          else if (!libcdgbs::joinScalars(pieces, wanted[loop][side]))
+            notes << "Side " << running << ": the alpha/beta functions of the sides merged into it cannot be "
+                  << "joined (Bezier functions of one degree are needed); it keeps its ribbons.\n";
+        }
+    } else {
+      notes << "The constraints of the ribbons belong to other sides and are not used.\n";
+    }
+    return wanted;
+  }
+
+  // Brings the ribbons of the sides in line with the constraints of `model`
+  // and computes the blend functions if they are not up to date.  A patch
+  // that has no constraints, and had none since it was loaded, is not touched.
+  void constrain(const PatchModel& model, std::ostream& notes) {
+    SurfGBS& surf = *surf_;
+    const auto wanted = wantedScalars(model, notes);
+    bool any = false;
+    for (const auto& loop : wanted)
+      for (const auto& scalars : loop) any = any || !scalars.empty();
+    if (any || !surf.direction_ribbons.empty()) {
+      for (std::size_t loop = 0; loop < wanted.size(); ++loop)
+        for (std::size_t side = 0; side < wanted[loop].size(); ++side) {
+          std::string problem;
+          if (surf.set_constraint(loop, side, wanted[loop][side], &problem)) continue;
+          surf.set_constraint(loop, side, libcdgbs::RibbonScalars());
+          notes << "Constrained ribbons: " << problem << "; the side keeps its ribbon.\n";
+        }
+      std::string problem;
+      if (!surf.apply_constraints(&problem))
+        notes << "Constrained ribbons: " << problem << "; such a side keeps its ribbon.\n";
+    }
+    if (surf.blend_functions.empty() || surf.blend_functions.size() != surf.meshDomain.n_vertices())
+      surf.compute_blend_functions();
+  }
+
+  // Evaluation::constraints and constraintStructure, and what the source
+  // needs to know of them.
+  ConstrainedSides describeConstraints(const PatchModel& model, const Settings& settings, Evaluation& result,
+                                       std::ostream& notes) const {
+    const SurfGBS& surf = *surf_;
+    ConstrainedSides sides;
+    std::size_t modelSides = 0;
+    for (const auto& loop : model.loops) modelSides += loop.size();
+    sides.parts.resize(modelSides);
+    result.constraintStructure = sideStructure(surf.side_inputs);
+    for (std::size_t loop = 0; loop < surf.ribbons.size(); ++loop)
+      for (std::size_t side = 0; side < surf.ribbons[loop].size(); ++side) {
+        const std::size_t running = result.constraints.size();
+        Evaluation::Constraint& c = result.constraints.emplace_back();
+        sides.constrained.push_back(0);
+        const std::vector<std::size_t>& inputs = surf.side_inputs[loop][side];
+        const SurfGBS::Ribbon& direction = surf.direction_ribbon(loop, side);
+        const SurfGBS::Ribbon& ribbon = surf.ribbons[loop][side];
+        const bool closed = surf.closed_side(loop);
+        c.loop = int(loop);
+        c.side = int(side);
+        c.ribbon = ribbonIndex(model, int(loop), int(inputs.empty() ? side : inputs.front()));
+        c.degree = int(ribbon.basisU().degree());
+        c.columns = int(ribbon.numControlPoints()[0]);
+        c.crossDegree = int(surf.input_cross_degree(loop, side));
+        if (direction.numControlPoints()[1] != 2)
+          c.unavailable = "its ribbon has " + std::to_string(direction.numControlPoints()[1]) +
+                          " rows; a constrained ribbon has exactly two";
+        else if (surf.periodic[loop] && !closed)
+          c.unavailable = "a C1 loop of Bezier ribbons cannot be constrained";
+        if (!c.unavailable.empty()) continue;
+
+        const libcdgbs::RibbonScalars scalars = surf.side_scalars(loop, side);
+        c.scalars = fromLib(scalars);
+        c.given = loop < surf.constraints.size() && side < surf.constraints[loop].size() &&
+                  !surf.constraints[loop][side].empty();
+        c.constrained = !scalars.isIdentity();
+        // (Left at exactly 1 and 0 for an unconstrained side.)
+        if (c.constrained) {
+          c.alphaRange = {std::numeric_limits<double>::max(), std::numeric_limits<double>::lowest()};
+          c.betaRange = c.alphaRange;
+        }
+        constexpr int kProbes = 128;
+        for (int i = 0; c.constrained && i <= kProbes; ++i) {
+          const double s = double(i) / kProbes, alpha = scalars.alphaAt(s), beta = scalars.betaAt(s);
+          c.alphaRange = {std::min(c.alphaRange[0], alpha), std::max(c.alphaRange[1], alpha)};
+          c.betaRange = {std::min(c.betaRange[0], beta), std::max(c.betaRange[1], beta)};
+        }
+
+        // One control vector per independent coefficient, at its Greville
+        // abscissa (those of a closed side wrapped into one period).
+        const std::vector<double> greville = scalars.greville();
+        const std::size_t count = std::min(scalars.freedom(), greville.size());
+        for (std::size_t i = 0; i < count; ++i) {
+          Evaluation::ControlVector& vector = c.vectors.emplace_back();
+          vector.s = closed ? greville[i] - std::floor(greville[i]) : std::clamp(greville[i], 0.0, 1.0);
+          Geometry::Point3D base(0.0, 0.0, 0.0);
+          const Geometry::Vector3D derivative = surf.control_vector(loop, side, vector.s, &base);
+          vector.base = fromGeom(base);
+          vector.tip = fromGeom(base + derivative / double(c.crossDegree));
+          Geometry::Vector3D d(0.0, 0.0, 0.0), rs(0.0, 0.0, 0.0);
+          if (libcdgbs::directionFrame(direction, surf.deg_h[loop][side], vector.s, d, rs)) {
+            const af::Vec3 normal = fromGeom(d).cross(fromGeom(rs));
+            if (normal.norm() > 0) vector.normal = normal.normalized();
+          }
+          vector.alpha = scalars.alphaAt(vector.s);
+          vector.beta = scalars.betaAt(vector.s);
+          vector.corner = !closed && (i == 0 || i + 1 == count);
+        }
+
+        if (loop < surf.constraint_reports.size() && side < surf.constraint_reports[loop].size()) {
+          const libcdgbs::ConstrainedRibbonReport& report = surf.constraint_reports[loop][side];
+          c.built = report.built;
+          c.exact = report.exact;
+          c.maxAngle = report.max_angle;
+          c.meanAngle = report.mean_angle;
+          c.refinements = int(report.refinements);
+          c.withinTolerance = report.within_tolerance;
+        }
+        if (!c.withinTolerance)
+          notes << "Side " << running << ": the tangent plane of the approximate ribbon is off by up to "
+                << c.maxAngle << " degrees (the tolerance is " << settings.ng1Tolerance << ").\n";
+        if (c.constrained && !(c.alphaRange[0] > 0))
+          notes << "Side " << running << ": alpha is not positive everywhere, the ribbon turns over.\n";
+
+        if (!c.constrained || !c.built) continue;
+        sides.constrained.back() = 1;
+        for (std::size_t k = 0; k < inputs.size(); ++k) {
+          const auto index = std::size_t(ribbonIndex(model, int(loop), int(inputs[k])));
+          if (index >= sides.parts.size()) continue;
+          const double n = double(inputs.size());
+          sides.parts[index] = ConstrainedSides::Part{ribbon, double(k) / n, double(k + 1) / n,
+                                                      surf.input_ribbon_scale(loop, side)};
+        }
+      }
+    return sides;
   }
 
   // The domain of frame_ as the template functions of libcdgbs take it, with

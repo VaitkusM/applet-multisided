@@ -6,7 +6,9 @@
 
 #include <geometry.hh>
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace patch {
 
@@ -33,5 +35,10 @@ bool isSingleLoop(const PatchModel& model);
 
 /// True if the sides of loop 0 are the Bezier ribbons of model.net.
 bool hasBezierNet(const PatchModel& model);
+
+/// What stands for a patch whose sides consist of these sides of the model
+/// ([loop][side]: the sides of that loop of the model, in order) in
+/// PatchModel::constraintStructure.
+std::uint64_t sideStructure(const std::vector<std::vector<std::vector<std::size_t>>>& inputs);
 
 }  // namespace patch

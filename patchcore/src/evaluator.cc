@@ -127,6 +127,16 @@ std::vector<af::TriMesh> Evaluation::ribbonSurfaces(double length, int along, in
   return source ? source->ribbonSurfaces(length, along, across) : std::vector<af::TriMesh>();
 }
 
+Scalars Source::withControlVector(std::size_t, const Scalars&, double, const af::Vec3&, bool) const {
+  throw af::Error("this patch type has no constrained ribbons");
+}
+Scalars Source::constantScalars(std::size_t, double, double) const {
+  throw af::Error("this patch type has no constrained ribbons");
+}
+std::vector<Placement> Backend::place(PatchModel&, bool) {
+  throw af::Error("this patch type has no constrained ribbons");
+}
+
 struct Evaluator::State {
   std::unique_ptr<Backend> backend;
   Settings settings;   // of the last successful evaluation, if `valid`
@@ -160,6 +170,10 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
   if (cdgbs && (isNaN({settings.hWidthAngle, settings.hWidthRatio}) ||
                 std::any_of(settings.hWidthValues.begin(), settings.hWidthValues.end(), isNaN)))
     throw af::Error("an h-width setting is not a number");
+  if (cdgbs && !(settings.ng1Tolerance > 0 && settings.ng1Tolerance <= 90))
+    throw af::Error("the tolerance of the approximate constrained ribbons must be in (0, 90] degrees");
+  if (cdgbs && (settings.ng1Refinements < 0 || settings.ng1Refinements > 6))
+    throw af::Error("the knots of an approximate constrained ribbon can be refined 0 to 6 times");
 
   State& state = *state_;
   const bool sameBackend = state.valid && cdgbs == overCurvedDomain(state.settings.type);
@@ -180,6 +194,20 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
     throw;
   } catch (const std::exception& e) {  // e.g. Triangle's std::runtime_error
     throw af::Error(std::string("the patch could not be evaluated: ") + e.what());
+  }
+}
+
+std::vector<Placement> Evaluator::placeRibbons(PatchModel& model, const Settings& settings, bool alphaOnly) {
+  if (!overCurvedDomain(settings.type)) throw af::Error("this patch type has no constrained ribbons");
+  // In full: the placement reads the state of the library, which must be
+  // that of this model whatever was evaluated before.
+  evaluate(model, settings, Change::Everything);
+  try {
+    return state_->backend->place(model, alphaOnly);
+  } catch (const af::Error&) {
+    throw;
+  } catch (const std::exception& e) {
+    throw af::Error(std::string("the ribbons could not be placed: ") + e.what());
   }
 }
 

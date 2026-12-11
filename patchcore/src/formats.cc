@@ -1,10 +1,11 @@
 // Patch file formats, parsed from memory.
 //
 // The formats are those of the transfinite library (.lop, .gbp) and of
-// libcdgbs (.gbp, .mgbs, .gbs, .cgb, .mlp), whose own readers take file names
-// and report errors on stderr.  Each parser below follows the corresponding
-// reader statement by statement (io.cc; ReadMGBS.cpp, ReadGBS.cpp, ReadCGB.cpp,
-// ReadMLP.cpp, ReadGBP.cpp), so a file means here what it means there; the
+// libcdgbs (.gbp, .mgbs, .gbs, .ngbs, .cgb, .mlp), whose own readers take file
+// names and report errors on stderr.  Each parser below follows the
+// corresponding reader statement by statement (io.cc; ReadMGBS.cpp,
+// ReadGBS.cpp, ReadNGBS.cpp, ReadCGB.cpp, ReadMLP.cpp, ReadGBP.cpp), so a file
+// means here what it means there; the
 // formats are described in extern/libcdgbs/doc/format_specs.
 #include "bridge.hh"
 
@@ -76,6 +77,12 @@ public:
     }
     if (int(values.size()) > kMaxKnots) fail(std::string("too many values in ") + what);
     return values;
+  }
+
+  // Skips what is left of the current line.
+  void skipLine() {
+    const std::size_t newline = text_.find('\n', pos_);
+    pos_ = newline == std::string::npos ? text_.size() : newline + 1;
   }
 
   // Consumes `c` if it is the next non-blank character.
@@ -266,6 +273,70 @@ PatchModel readGBS(Reader& in) {
   return model;
 }
 
+// libcdgbs: a comment line; settings the reader does not use (domain type and
+// resolutions, h-split flag with angle and ratio, mu type, control vector
+// mode); <#loops>, per loop <#sides>, per side
+//   "<s-degree> <h-degree> <#layers>", a line of knots, two h-splits (unused),
+//   the layers row by row,
+//   "<#ribbon CPs> <weight> <degree>" and that many points (unused),
+//   the scalar functions of the side as a constrained ribbon: <degree>, a line
+//   of knots, and per coefficient "<alpha> <beta> 0",
+//   <#control vectors> and per vector "<u> <x> <y> <z>" (unused);
+// the interior control points that follow are not read.  Functions other than
+// alpha = 1, beta = 0 on any side make the functions of all sides the
+// constraints of the model's sides.
+PatchModel readNGBS(Reader& in) {
+  PatchModel model;
+  in.skipLine();
+  for (const char* what : {"the domain type", "the domain resolution", "the boundary resolution", "the h-split flag",
+                           "the h-split angle", "the h-split ratio", "the mu type", "the control vector mode"})
+    in.number(what);
+  bool constrained = false;
+  const int loops = in.count("the number of loops", 1, kMaxSides);
+  for (int l = 0; l < loops; ++l) {
+    auto& loop = model.loops.emplace_back();
+    const int n = in.count("the number of sides", 1, kMaxSides);
+    for (int i = 0; i < n; ++i) {
+      Side& side = loop.emplace_back();
+      side.degree = in.count("the s-degree of a side", 1, kMaxDegree);
+      // (The reader takes anything that is not positive as "not given".)
+      side.crossDegree = std::max(in.count("the h-degree of a side", -kMaxDegree, kMaxDegree), 0);
+      const int layers = in.count("the number of layers", 1, kMaxLayers);
+      side.knots = in.nextLine("the knot line");
+      in.number("an h-split");
+      in.number("an h-split");
+      side.rows = readRows(in, layers, clampedColumns(in, side.knots, side.degree));
+      const int ribbonPoints = in.count("the number of ribbon CPs", 0, kMaxKnots);
+      in.number("the ribbon CP weight");
+      in.number("the ribbon CP degree");
+      in.points(ribbonPoints);
+
+      Scalars& scalars = model.constraints.emplace_back();
+      scalars.degree = in.count("the degree of the alpha/beta functions", 0, kMaxDegree);
+      scalars.knots = in.nextLine("the knot line of the alpha/beta functions");
+      if (int(scalars.knots.size()) < scalars.degree + 2)
+        in.fail("the alpha/beta functions of degree " + std::to_string(scalars.degree) + " need at least " +
+                std::to_string(scalars.degree + 2) + " knots");
+      bool identity = true;
+      for (std::size_t k = 0; k + std::size_t(scalars.degree) + 1 < scalars.knots.size(); ++k) {
+        scalars.alpha.push_back(in.number("an alpha coefficient"));
+        scalars.beta.push_back(in.number("a beta coefficient"));
+        in.number("the third number of an alpha/beta coefficient");
+        identity = identity && scalars.alpha.back() == 1 && scalars.beta.back() == 0;
+      }
+      // (alpha = 1, beta = 0 is the ribbon as it is stored.  Such functions
+      // are kept if another side has other ones: where sides are merged, it
+      // is the functions as stored that have to fit each other.)
+      constrained = constrained || !identity;
+      const int vectors = in.count("the number of control vectors", 0, kMaxKnots);
+      for (int k = 0; k < 4 * vectors; ++k) in.number("a control vector");
+    }
+  }
+  if (constrained) model.constraintStructure = sideStructure(model);
+  else model.constraints.clear();
+  return model;
+}
+
 // libcdgbs: per side "<degree> <#layers>" and the layers row by row; a
 // generalized Bezier ribbon is blended with its own degree across, too.
 PatchModel readCGB(Reader& in) {
@@ -312,7 +383,8 @@ struct Format {
   PatchModel (*read)(Reader&);
 };
 constexpr Format kFormats[] = {{"lop", readLOP},   {"gbp", readGBP}, {"mgbs", readMGBS},
-                               {"gbs", readGBS},   {"cgb", readCGB}, {"mlp", readMLP}};
+                               {"gbs", readGBS},   {"cgb", readCGB}, {"mlp", readMLP},
+                               {"ngbs", readNGBS}};
 
 }  // namespace
 
@@ -330,7 +402,7 @@ PatchModel load(std::string_view data, std::string_view format) {
     return model;
   }
   throw af::Error("unknown patch format '" + std::string(format) +
-                  "' (expected lop, gbp, mgbs, gbs, cgb or mlp)");
+                  "' (expected lop, gbp, mgbs, gbs, ngbs, cgb or mlp)");
 }
 
 }  // namespace patch
