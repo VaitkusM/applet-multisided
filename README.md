@@ -44,11 +44,12 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   lifts the domain by one of the shown fields (a level surface).
 - **Examines a point.** With *Pick & Examine* switched on, a click on the
   surface or in the Domain window picks the point there (a drag still moves
-  the view), marks it in both, and a window lists what the patch is made of
+  the view), marks it in both in red, and a window lists what the patch is made of
   at it: `s` and `h` of every side; the sum of the blend functions of each
   side's control points without and with the weights `mu` (Generalized
   Bezier and curved-domain patches; the one blend of the side for the other
-  types), each also normalized, that is, divided by the sum over all sides;
+  types), the sum with `mu` also normalized, that is, divided by the sum over
+  all sides;
   the weight deficiency; the blend of the selected control point. The
   libraries compute these at the vertices of the mesh: inside a triangle the
   values of its corners are interpolated linearly, as for the iso-lines, and

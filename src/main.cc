@@ -107,7 +107,7 @@ const af::Vec3 kDomainBackground{0.13, 0.14, 0.17};
 const af::Vec3 kDomainColor{0.55, 0.6, 0.7};
 const af::Vec3 kNeutralColor{0.85, 0.85, 0.85};  // sides of a patch whose colours mean something else
 const af::Vec3 kSideColor{1.0, 0.45, 0.7};       // the selected side, in the domain
-const af::Vec3 kPickColor{1.0, 1.0, 1.0};        // the point picked to examine
+const af::Vec3 kPickColor{1.0, 0.0, 0.0};        // the point picked to examine
 
 constexpr const char* kHelp =
     "Views: drag rotates, right-drag pans, the wheel zooms - in the main view "
@@ -125,7 +125,7 @@ constexpr const char* kHelp =
     "Pick & Examine: with it switched on, click a point of the patch - on the "
     "surface or in the Domain window - to read the values there: s and h of "
     "every side, the sum of the blend functions of each side without and with "
-    "the weights mu, each also normalized (divided by the sum over all "
+    "the weights mu, the latter also normalized (divided by the sum over all "
     "sides), the weight deficiency and the blend of the selected control "
     "point. Dragging still moves the view.\n\n"
     "Colours: every side has its own colour for its control points, control "
@@ -701,19 +701,20 @@ private:
   void examinedValues(const Examined& x) {
     const patch::Evaluation& e = *evaluation_;
     const char* number = "%.6g";
-    ImGui::Text("Domain   %.6g, %.6g", x.domain.x(), x.domain.y());
-    ImGui::Text("Surface  %.6g, %.6g, %.6g", x.position.x(), x.position.y(), x.position.z());
-    if (x.vertex) {
-      ImGui::Text("Mesh vertex %u", unsigned(*x.vertex));
-    } else if (x.at.triangle < e.surface.triangles.size()) {
+    ImGui::Text("Domain (u,v) = (%.6g, %.6g)", x.domain.x(), x.domain.y());
+    ImGui::Text("Surface (x,y,z) = (%.6g, %.6g, %.6g)", x.position.x(), x.position.y(), x.position.z());
+    if (x.at.triangle < e.surface.triangles.size()) {
       const auto& t = e.surface.triangles[x.at.triangle];
-      ImGui::Text("In the triangle of vertices %u, %u, %u (interpolated)", unsigned(t[0]), unsigned(t[1]), unsigned(t[2]));
+      ImGui::Text("Vertices of picked face: (%u, %u, %u)", unsigned(t[0]), unsigned(t[1]), unsigned(t[2]));
+      if (x.vertex) {
+        ImGui::SameLine();
+        ImGui::Text("- at vertex %u", unsigned(*x.vertex));
+      }
     }
 
     // One row per side.  Where the blends carry the weights mu: the side's
-    // sum without and with them, each also as a share of its column's total.
+    // sum without and with them, the latter also as a share of its total.
     const bool mu = !x.sides.empty() && x.sides.front().plain.has_value();
-    const std::optional<double> plainTotal = x.plainTotal();
     const double blendTotal = x.blendTotal();
     const auto cell = [number](std::optional<double> value) {
       ImGui::TableNextColumn();
@@ -721,20 +722,19 @@ private:
       else ImGui::TextDisabled("-");
     };
     const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
-    if (ImGui::BeginTable("sides", mu ? 7 : 4, flags)) {
+    if (ImGui::BeginTable("sides", mu ? 6 : 4, flags)) {
       ImGui::TableSetupColumn("side");
       ImGui::TableSetupColumn("s");
       ImGui::TableSetupColumn("h");
       if (mu) {
         ImGui::TableSetupColumn("no mu");
         ImGui::TableSetupColumn("with mu");
-        ImGui::TableSetupColumn("no mu, norm.");
         ImGui::TableSetupColumn("with mu, norm.");
       } else {
         ImGui::TableSetupColumn("blend");
       }
       ImGui::TableHeadersRow();
-      double plainShares = 0, blendShares = 0;
+      double blendShares = 0;
       for (std::size_t i = 0; i < x.sides.size(); ++i) {
         const Examined::Side& side = x.sides[i];
         ImGui::TableNextRow();
@@ -743,13 +743,10 @@ private:
         cell(side.s);
         cell(side.h);
         if (mu) {
-          const auto plainShare = Examined::share(side.plain, plainTotal);
           const auto blendShare = Examined::share(side.blend, blendTotal);
-          plainShares += plainShare.value_or(0.0);
           blendShares += blendShare.value_or(0.0);
           cell(side.plain);
           cell(side.blend);
-          cell(plainShare);
           cell(blendShare);
         } else {
           cell(side.blend);
@@ -761,9 +758,8 @@ private:
       ImGui::TableNextColumn();
       ImGui::TableNextColumn();
       if (mu) {
-        cell(plainTotal);
+        cell(x.plainTotal());
         cell(blendTotal);
-        cell(plainTotal && *plainTotal > 0.0 ? std::optional<double>(plainShares) : std::nullopt);
         cell(blendTotal > 0.0 ? std::optional<double>(blendShares) : std::nullopt);
       } else {
         cell(blendTotal);
@@ -776,15 +772,15 @@ private:
           "no mu, with mu: the sum of the blend functions of the side's control\n"
           "points, without and with the weights mu that share the control points\n"
           "near a corner between the two sides meeting there.\n"
-          "norm.: divided by the sum of that column over all sides.");
+          "with mu, norm.: the sum with mu divided by its sum over all sides.");
     }
-    if (const std::optional<double> deficiency = x.deficiency()) ImGui::Text("Weight deficiency  %.6g", *deficiency);
+    if (const std::optional<double> deficiency = x.deficiency()) ImGui::Text("Weight deficiency: %.6g", *deficiency);
     if (x.controlBlend) {
       // A curved-domain patch divides by the sum of all blends.
       const auto normalized = Examined::share(x.controlBlend, blendTotal);
       if (isCurvedDomain() && normalized)
-        ImGui::Text("Selected CP blend  %.6g  (normalized %.6g)", *x.controlBlend, *normalized);
-      else ImGui::Text("Selected CP blend  %.6g", *x.controlBlend);
+        ImGui::Text("Selected CP blend: %.6g (normalized %.6g)", *x.controlBlend, *normalized);
+      else ImGui::Text("Selected CP blend: %.6g", *x.controlBlend);
     } else if (e.has(patch::FieldId::ControlBlend)) {
       ImGui::TextDisabled("Shift-click a control point to see its blend here.");
     }
