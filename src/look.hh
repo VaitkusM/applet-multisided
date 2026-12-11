@@ -73,6 +73,9 @@ struct Look {
     return emphasized ? color : af::Vec3(0.5 * color + af::Vec3::Constant(0.5));
   }
 
+  // A colour for something drawn under its like for comparison: duller.
+  static af::Vec3 faint(const af::Vec3& color) { return 0.45 * color + af::Vec3::Constant(0.55 * 0.5); }
+
   // The colour of display group `group` (see patch::group()); `other` for
   // elements that belong to no group (group < 0).
   af::Vec3 color(patch::Grouping grouping, int group, const af::Vec3& other) const {

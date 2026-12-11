@@ -59,7 +59,9 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   rows of the ribbons' nets, the ribbons themselves as translucent surfaces
   in their side's colour, the boundary curves, and — for curved-domain
   patches — the medial-axis template on the surface (3D) and in the domain
-  (2D). The Domain window has its own switches for its wireframe and its
+  (2D), optionally with a fainter *Overlay* under it to compare with: the
+  parametric medial axis (MAT) as traced, the template of the previous
+  depth, or the base template of depth 2. The Domain window has its own switches for its wireframe and its
   iso-lines.
 - **h-widths** of curved-domain patches (how far a side's `h` reaches along
   its neighbours) can be switched off, computed automatically from a turning

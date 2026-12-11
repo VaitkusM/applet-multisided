@@ -726,6 +726,98 @@ TEST_CASE("the medial template") {
   CHECK(samples::distance(updated->medialTemplate->surfaceSegments, medial.surfaceSegments) > 0.1);
 }
 
+TEST_CASE("what is shown under the medial template") {
+  using Overlay = Settings::TemplateOverlay;
+  const PatchModel model = samples::load("cagd86.gbp");
+  Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+  Evaluator evaluator;
+  const auto wellFormed = [](const Evaluation::Template& t) {
+    CHECK(t.domainSegments.size() >= 2);
+    CHECK(t.domainSegments.size() % 2 == 0);
+    CHECK(t.surfaceSegments.size() == t.domainSegments.size());
+    CHECK(t.segmentClasses.size() == t.domainSegments.size() / 2);
+    CHECK(t.surfaceVertices.size() == t.domainVertices.size());
+    CHECK(t.vertexClasses.size() == t.domainVertices.size());
+    for (const af::Vec3& p : t.surfaceSegments) REQUIRE(p.allFinite());
+  };
+
+  // Nothing without a template, whatever is asked for.
+  settings.templateOverlay = Overlay::Base;
+  CHECK_FALSE(evaluator.evaluate(model, settings)->templateOverlay);
+
+  // The templates of depths 2 ... 5 on their own, to compare with.
+  std::vector<Evaluation::Template> plain(6);
+  settings.templateOverlay = Overlay::None;
+  for (int depth = 2; depth <= 5; ++depth) {
+    settings.templateDepth = depth;
+    const auto e = evaluator.evaluate(model, settings);
+    REQUIRE(e->medialTemplate);
+    CHECK_FALSE(e->templateOverlay);
+    plain[std::size_t(depth)] = *e->medialTemplate;
+  }
+
+  for (int depth = 2; depth <= 5; ++depth) {
+    CAPTURE(depth);
+    settings.templateDepth = depth;
+    for (Overlay overlay : {Overlay::PreviousDepth, Overlay::Base}) {
+      settings.templateOverlay = overlay;
+      const auto e = evaluator.evaluate(model, settings);
+      // The template itself is not affected.
+      REQUIRE(e->medialTemplate);
+      CHECK(e->medialTemplate->domainSegments == plain[std::size_t(depth)].domainSegments);
+      if (depth == 2) {  // no previous depth, and its own base
+        CHECK_FALSE(e->templateOverlay);
+        continue;
+      }
+      REQUIRE(e->templateOverlay);
+      wellFormed(*e->templateOverlay);
+      const auto& expected = plain[std::size_t(overlay == Overlay::Base ? 2 : depth - 1)];
+      CHECK(e->templateOverlay->domainSegments == expected.domainSegments);
+      CHECK(e->templateOverlay->surfaceSegments == expected.surfaceSegments);
+      CHECK(e->templateOverlay->segmentClasses == expected.segmentClasses);
+      CHECK(e->templateOverlay->domainVertices == expected.domainVertices);
+      CHECK(e->templateOverlay->vertexClasses == expected.vertexClasses);
+    }
+  }
+
+  // The medial axis: lines only, in the domain, the same at every depth.
+  settings.templateOverlay = Overlay::MedialAxis;
+  settings.templateDepth = 2;
+  const auto shallow = evaluator.evaluate(model, settings);
+  settings.templateDepth = 4;
+  const auto e = evaluator.evaluate(model, settings);
+  REQUIRE(shallow->templateOverlay);
+  REQUIRE(e->templateOverlay);
+  const auto& axis = *e->templateOverlay;
+  wellFormed(axis);
+  CHECK(axis.domainVertices.empty());
+  CHECK(axis.domainSegments == shallow->templateOverlay->domainSegments);
+  for (NetClass c : axis.segmentClasses) REQUIRE(c == NetClass::Middle);
+  // It lies within the domain's box ...
+  af::Box3 box;
+  for (const af::Vec2& p : e->domain) box.extend({p.x(), p.y(), 0.0});
+  for (const af::Vec2& p : axis.domainSegments) {
+    REQUIRE(p.x() >= box.min.x());
+    REQUIRE(p.x() <= box.max.x());
+    REQUIRE(p.y() >= box.min.y());
+    REQUIRE(p.y() <= box.max.y());
+  }
+  // ... reaches every corner of the domain (the spurs) ...
+  for (const auto& side : e->outline) {
+    double nearest = std::numeric_limits<double>::infinity();
+    for (const af::Vec2& p : axis.domainSegments) nearest = std::min(nearest, (p - side.front()).norm());
+    CHECK(nearest < 1e-6 * box.diagonal());
+  }
+  // ... and follows the patch through an interior update, staying put in the domain.
+  PatchModel edited = model;
+  const Handle inner{Handle::Control, 0, 0, 2, 2};
+  move(edited, inner, position(edited, inner) + af::Vec3(0, 0, 20));
+  const auto updated = evaluator.evaluate(edited, settings, Change::Interior);
+  REQUIRE(updated->templateOverlay);
+  CHECK(updated->templateOverlay->domainSegments == axis.domainSegments);
+  CHECK(samples::distance(updated->templateOverlay->surfaceSegments, axis.surfaceSegments) > 0.1);
+}
+
 TEST_CASE("defaults") {
   for (const auto& sample : samples::kSamples) {
     INFO(std::string(sample.file));

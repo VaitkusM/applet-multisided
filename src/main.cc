@@ -63,6 +63,13 @@ constexpr std::array kHWidthNames{
     Name{"Automatic", "automatic"},
     Name{"Manual", "manual"},
 };
+// Indexed by patch::Settings::TemplateOverlay.
+constexpr std::array kOverlayNames{
+    Name{"None", "none"},
+    Name{"Parametric MAT", "mat"},
+    Name{"Previous depth", "previousDepth"},
+    Name{"Base (depth 2)", "base"},
+};
 // Indexed by FieldType.
 constexpr std::array kFieldNames{
     Name{"h-lines", "h"},
@@ -107,6 +114,10 @@ const af::Vec3 kDomainBackground{0.13, 0.14, 0.17};
 const af::Vec3 kDomainColor{0.55, 0.6, 0.7};
 const af::Vec3 kNeutralColor{0.85, 0.85, 0.85};  // sides of a patch whose colours mean something else
 const af::Vec3 kSideColor{1.0, 0.45, 0.7};       // the selected side, in the domain
+// The parametric medial axis under the template: dark on the light surface,
+// light in the dark domain view.
+const af::Vec3 kSurfaceAxisColor{0.2, 0.2, 0.2};
+const af::Vec3 kDomainAxisColor{0.92, 0.92, 0.92};
 const af::Vec3 kPickColor{1.0, 0.0, 0.0};        // the point picked to examine
 
 constexpr const char* kHelp =
@@ -171,6 +182,7 @@ private:
   std::shared_ptr<af::MeshObject> surface_;
   std::shared_ptr<GroupedLinesObject> curves_;  // the boundary curve of every side
   std::shared_ptr<GroupedLinesObject> surfaceTemplate_, surfaceIso_;
+  std::shared_ptr<GroupedLinesObject> surfaceOverlay_, domainOverlay_;  // see templateOverlay_
   std::shared_ptr<ControlsObject> controls_;
   std::shared_ptr<RibbonsObject> ribbons_;
 
@@ -191,6 +203,8 @@ private:
   bool showCurves_ = true;           // boundary curves
   bool showSurfaceTemplate_ = false, showDomainTemplate_ = false;
   int templateDepth_ = 4;
+  // What is drawn under the template, fainter, to compare it with.
+  patch::Settings::TemplateOverlay templateOverlay_ = patch::Settings::TemplateOverlay::None;
   bool showDomainMesh_ = true;       // the triangles of the domain, as wireframe
   bool showDomainIso_ = true;        // the iso-lines in the domain (those on the surface stay)
 
@@ -288,7 +302,7 @@ private:
   // and the template if the user has it switched on.
   patch::Settings initialSettings(const patch::PatchModel& model) const {
     patch::Settings settings = patch::defaults(model);
-    settings.templateDepth = wantedTemplateDepth();
+    setTemplateSettings(settings);
     return settings;
   }
 
@@ -313,11 +327,19 @@ private:
     const auto classColor = [this](int group) { return look_.color(patch::Grouping::Class, group, kNeutralColor); };
     // Iso-line groups: two per field type, the selected side's and the others'.
     const auto isoColor = [this](int group) { return look_.fieldColor(group / 2, group % 2 == 0); };
+    // Under the template: the classes in duller colours, the medial axis
+    // (no class) in a colour that stands out from the view's background.
+    const auto overlayColor = [this](const af::Vec3& axisColor) {
+      return [this, axisColor](int group) {
+        return group < 0 ? axisColor : look_.faint(look_.color(patch::Grouping::Class, group, kNeutralColor));
+      };
+    };
 
     scene.clear();
     surface_ = scene.add<af::MeshObject>("patch");
     curves_ = scene.add<GroupedLinesObject>("boundary curves", sideColor);
     surfaceIso_ = scene.add<GroupedLinesObject>("iso-lines", isoColor);
+    surfaceOverlay_ = scene.add<GroupedLinesObject>("template overlay", overlayColor(kSurfaceAxisColor));  // before the template: under it
     surfaceTemplate_ = scene.add<GroupedLinesObject>("medial template", classColor);
     controls_ = scene.add<ControlsObject>(model_, look_);
     surfaceMark_ = scene.add<af::PointsObject>("picked point");
@@ -330,6 +352,7 @@ private:
     sideMark_->color = kSideColor;
     sideMark_->width = 6.0f;
     domainIso_ = domainScene_.add<GroupedLinesObject>("iso-lines", isoColor);
+    domainOverlay_ = domainScene_.add<GroupedLinesObject>("template overlay", overlayColor(kDomainAxisColor));
     domainTemplate_ = domainScene_.add<GroupedLinesObject>("medial template", classColor);
     domainMark_ = domainScene_.add<af::PointsObject>("picked point");
     surfaceMark_->color = domainMark_->color = kPickColor;
@@ -437,6 +460,11 @@ private:
   // The template depth to evaluate with: the chosen one while a template is
   // shown somewhere, none otherwise (building it takes time).
   int wantedTemplateDepth() const { return showSurfaceTemplate_ || showDomainTemplate_ ? templateDepth_ : 0; }
+  // The template, and what goes with it, as the interface has them.
+  void setTemplateSettings(patch::Settings& settings) const {
+    settings.templateDepth = wantedTemplateDepth();
+    settings.templateOverlay = templateOverlay_;
+  }
 
   // --- From the evaluation to the scenes ---------------------------------------------------------
 
@@ -497,6 +525,19 @@ private:
       for (std::size_t i = 0; i < t->vertexClasses.size(); ++i) {
         surfaceTemplate_->markers.addPoint(int(t->vertexClasses[i]), t->surfaceVertices[i]);
         domainTemplate_->markers.addPoint(int(t->vertexClasses[i]), vertices[i]);
+      }
+    }
+    // What is shown under it: another template in its classes, or the
+    // medial axis, which has none.
+    surfaceOverlay_->markers.clear();
+    domainOverlay_->markers.clear();
+    if (const auto& t = e.templateOverlay) {
+      const bool axis = shown_.templateOverlay == patch::Settings::TemplateOverlay::MedialAxis;
+      const std::vector<af::Vec3> segments = flat(t->domainSegments);
+      for (std::size_t i = 0; i < t->segmentClasses.size(); ++i) {
+        const int group = axis ? -1 : int(t->segmentClasses[i]);
+        surfaceOverlay_->markers.addSegment(group, t->surfaceSegments[2 * i], t->surfaceSegments[2 * i + 1]);
+        domainOverlay_->markers.addSegment(group, segments[2 * i], segments[2 * i + 1]);
       }
     }
     showRibbons();
@@ -890,6 +931,9 @@ private:
     outline_->width = 2.5f;
     surfaceTemplate_->visible = showSurfaceTemplate_;
     domainTemplate_->visible = showDomainTemplate_;
+    surfaceOverlay_->visible = showSurfaceTemplate_;
+    domainOverlay_->visible = showDomainTemplate_;
+    surfaceOverlay_->width = domainOverlay_->width = 0.6f * look_.templateWidth;
     for (const auto& t : {surfaceTemplate_, domainTemplate_}) {
       t->width = look_.templateWidth;
       t->pointSize = 0.75f * style.pointSize;
@@ -1110,10 +1154,24 @@ private:
     ImGui::SameLine();
     templates |= ImGui::Checkbox("2D", &showDomainTemplate_);
     ImGui::SetItemTooltip("In the domain");
-    if (wantedTemplateDepth() > 0) templates |= ImGui::SliderInt("Template depth", &templateDepth_, 2, 8);
+    if (wantedTemplateDepth() > 0) {
+      templates |= ImGui::SliderInt("Template depth", &templateDepth_, 2, 8);
+      int overlay = int(templateOverlay_);
+      if (ImGui::BeginCombo("Overlay", kOverlayNames[std::size_t(overlay)].label)) {
+        for (int i = 0; i < int(kOverlayNames.size()); ++i)
+          if (ImGui::Selectable(kOverlayNames[std::size_t(i)].label, i == overlay) && i != overlay) {
+            templateOverlay_ = patch::Settings::TemplateOverlay(i);
+            templates = true;
+          }
+        ImGui::EndCombo();
+      }
+      ImGui::SetItemTooltip("Drawn fainter under the template: the parametric medial axis as traced,\n"
+                            "the template of the depth before, or the depth-2 template that all refine.\n"
+                            "(A template of depth 2 has no previous depth and is its own base.)");
+    }
     ImGui::EndDisabled();
     if (templates) {
-      settings_.templateDepth = wantedTemplateDepth();
+      setTemplateSettings(settings_);
       if (isCurvedDomain()) evaluate(patch::Change::Everything);
     }
 
@@ -1467,12 +1525,16 @@ private:
     af::commands().add(
         "patch.show",
         "Switch what is drawn: any of {ribbonNets, ribbonSurfaces, ribbonLength, boundaryCurves, template3d, template2d, "
-        "templateDepth, domainWindow, domainWireframe, domainIsolines}.",
+        "templateDepth, templateOverlay: none|mat|previousDepth|base, domainWindow, domainWireframe, domainIsolines}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
           const int depth = args.value("templateDepth", templateDepth_);
           const double length = args.value("ribbonLength", ribbonLength_);
           if (depth < 2 || depth > 8) throw af::Error("templateDepth must be 2 ... 8");
+          const auto overlay = args.contains("templateOverlay")
+                                   ? parse<patch::Settings::TemplateOverlay>(args["templateOverlay"], kOverlayNames,
+                                                                             "template overlay")
+                                   : templateOverlay_;
           if (!(length > 0 && length <= 1)) throw af::Error("ribbonLength must be in (0, 1]");
           const bool nets = args.value("ribbonNets", showRibbonNets_);
           const bool netsChanged = nets != showRibbonNets_;
@@ -1483,11 +1545,12 @@ private:
           showSurfaceTemplate_ = args.value("template3d", showSurfaceTemplate_);
           showDomainTemplate_ = args.value("template2d", showDomainTemplate_);
           templateDepth_ = depth;
+          templateOverlay_ = overlay;
           showDomain_ = args.value("domainWindow", showDomain_);
           showDomainMesh_ = args.value("domainWireframe", showDomainMesh_);
           showDomainIso_ = args.value("domainIsolines", showDomainIso_);
 
-          settings_.templateDepth = wantedTemplateDepth();
+          setTemplateSettings(settings_);
           if (netsChanged || settings_ != shown_) modelChanged(patch::Change::Everything);
           else showRibbons();
           requestRedraw();

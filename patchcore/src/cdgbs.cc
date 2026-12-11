@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <sstream>
 
@@ -384,7 +385,10 @@ public:
 
     std::ostringstream notes;
     if (undefined > 0) notes << "The blend sum is zero at " << undefined << " vertices.\n";
-    if (settings.templateDepth > 0) result.medialTemplate = medialTemplate(result, settings.templateDepth, notes);
+    if (settings.templateDepth > 0) {
+      result.medialTemplate = medialTemplate(result, settings.templateDepth, notes);
+      result.templateOverlay = templateOverlay(result, settings, notes);
+    }
     result.warning = notes.str() + quiet.messages();
     while (!result.warning.empty() && result.warning.back() == '\n') result.warning.pop_back();
     result.hWidths = frame_->hWidths;
@@ -415,7 +419,8 @@ private:
     surf->compute_blend_functions();
     frame_ = std::make_shared<Frame>(makeFrame(*surf, model));
     surf_ = std::move(surf);
-    template_.reset();
+    templates_.clear();
+    axis_.reset();
   }
 
   // The h-widths, which compute_local_parameters() reads (and nothing else
@@ -452,31 +457,46 @@ private:
     return true;
   }
 
-  // The medial-axis template of the domain, lifted to the patch.  A failure
-  // is a note, not an error: the patch itself is fine.
+  // The domain of frame_ as the template functions of libcdgbs take it, with
+  // the vertices of `patch` as its lift to 3D.
+  libcdgbs::TemplateDomain templateInput(const Evaluation& patch) const {
+    libcdgbs::TemplateDomain input = frame_->domain;
+    for (const af::Vec3& p : patch.surface.points) input.world.push_back(toGeom(p));
+    return input;
+  }
+
+  // libcdgbs's medial-axis template of the domain at `depth`.  It lives in
+  // the domain, so it is built once per frame and depth; this takes several
+  // times longer than an interior update of the patch.
+  struct BuiltTemplate {
+    std::optional<libcdgbs::MedialTemplate> tpl;
+    std::string error;  // why there is none
+  };
+  const BuiltTemplate& builtTemplate(const Evaluation& patch, int depth) {
+    const auto found = templates_.find(depth);
+    if (found != templates_.end()) return found->second;
+    BuiltTemplate built;
+    libcdgbs::MedialTemplateOptions options;
+    options.depth = depth;
+    // As libcdgbs's own template pipeline (evaluateTemplatePatchMesh).
+    options.refinement = libcdgbs::MedialTemplateOptions::Refinement::Lattice;
+    options.type = libcdgbs::templateTypeFor(*surf_);
+    built.tpl = libcdgbs::buildMedialTemplate(templateInput(patch), options, &built.error);
+    return templates_.emplace(depth, std::move(built)).first->second;
+  }
+
+  // The medial-axis template of the domain, lifted to the patch as it is
+  // now.  A failure is a note, not an error: the patch itself is fine.
   std::optional<Evaluation::Template> medialTemplate(const Evaluation& patch, int depth, std::ostream& notes) {
+    const BuiltTemplate& built = builtTemplate(patch, depth);
+    if (!built.tpl) {
+      notes << "No medial template of depth " << depth << ": " << built.error << "\n";
+      return std::nullopt;
+    }
+    const libcdgbs::MedialTemplate& tpl = *built.tpl;
     const libcdgbs::TemplateDomain& domain = frame_->domain;
     Geometry::PointVector world;
     for (const af::Vec3& p : patch.surface.points) world.push_back(toGeom(p));
-    // The template lives in the domain, so it is built once per frame; this
-    // takes several times longer than an interior update of the patch.
-    if (!template_ || templateDepth_ != depth) {
-      libcdgbs::TemplateDomain input = domain;
-      input.world = world;
-      libcdgbs::MedialTemplateOptions options;
-      options.depth = depth;
-      // As libcdgbs's own template pipeline (evaluateTemplatePatchMesh).
-      options.refinement = libcdgbs::MedialTemplateOptions::Refinement::Lattice;
-      options.type = libcdgbs::templateTypeFor(*surf_);
-      templateError_.clear();
-      template_ = libcdgbs::buildMedialTemplate(input, options, &templateError_);
-      templateDepth_ = depth;
-    }
-    if (!*template_) {
-      notes << "No medial template: " << templateError_ << "\n";
-      return std::nullopt;
-    }
-    const libcdgbs::MedialTemplate& tpl = **template_;
     Evaluation::Template result;
     const libcdgbs::DomainLocator locator(domain.points, domain.tris);
 
@@ -499,28 +519,65 @@ private:
       result.surfaceVertices.push_back(fromGeom(locator.lift(world, tpl.vertices[v].uv)));
     }
 
+    for (const auto& edge : tpl.edges)
+      addPolyline(result, edge.polyline, edgeClass(result.vertexClasses[edge.a], result.vertexClasses[edge.b]),
+                  locator, world);
+    return result;
+  }
+
+  // Adds a polyline in the domain to the segments of `result`, lifted to the patch.
+  static void addPolyline(Evaluation::Template& result, const std::vector<Geometry::Point2D>& polyline, NetClass is,
+                          const libcdgbs::DomainLocator& locator, const Geometry::PointVector& world) {
     std::vector<af::Vec3> lifted;
-    for (const auto& edge : tpl.edges) {
-      const NetClass edgeIs = edgeClass(result.vertexClasses[edge.a], result.vertexClasses[edge.b]);
-      lifted.clear();
-      for (const Geometry::Point2D& p : edge.polyline) lifted.push_back(fromGeom(locator.lift(world, p)));
-      for (std::size_t i = 0; i + 1 < lifted.size(); ++i) {
-        result.domainSegments.insert(result.domainSegments.end(),
-                                     {fromGeom(edge.polyline[i]), fromGeom(edge.polyline[i + 1])});
-        result.surfaceSegments.insert(result.surfaceSegments.end(), {lifted[i], lifted[i + 1]});
-        result.segmentClasses.push_back(edgeIs);
+    for (const Geometry::Point2D& p : polyline) lifted.push_back(fromGeom(locator.lift(world, p)));
+    for (std::size_t i = 0; i + 1 < lifted.size(); ++i) {
+      result.domainSegments.insert(result.domainSegments.end(), {fromGeom(polyline[i]), fromGeom(polyline[i + 1])});
+      result.surfaceSegments.insert(result.surfaceSegments.end(), {lifted[i], lifted[i + 1]});
+      result.segmentClasses.push_back(is);
+    }
+  }
+
+  // What Settings::templateOverlay asks for (see Evaluation::templateOverlay).
+  std::optional<Evaluation::Template> templateOverlay(const Evaluation& patch, const Settings& settings,
+                                                      std::ostream& notes) {
+    using Overlay = Settings::TemplateOverlay;
+    switch (settings.templateOverlay) {
+      case Overlay::None: break;
+      case Overlay::PreviousDepth:
+        if (settings.templateDepth > 2) return medialTemplate(patch, settings.templateDepth - 1, notes);
+        break;
+      case Overlay::Base:
+        if (settings.templateDepth > 2) return medialTemplate(patch, 2, notes);
+        break;
+      case Overlay::MedialAxis: {
+        if (!axis_) {  // of the domain, like the templates: traced once per frame
+          axisError_.clear();
+          axis_ = libcdgbs::buildMedialAxisDisplay(templateInput(patch), false, &axisError_);
+        }
+        if (!*axis_) {
+          notes << "No medial axis: " << axisError_ << "\n";
+          break;
+        }
+        const libcdgbs::TemplateDomain& domain = frame_->domain;
+        Geometry::PointVector world;
+        for (const af::Vec3& p : patch.surface.points) world.push_back(toGeom(p));
+        const libcdgbs::DomainLocator locator(domain.points, domain.tris);
+        Evaluation::Template result;
+        for (const auto& edge : (*axis_)->edges) addPolyline(result, edge.polyline, NetClass::Middle, locator, world);
+        return result;
       }
     }
-    return result;
+    return std::nullopt;
   }
 
   std::shared_ptr<SurfGBS> surf_;       // shared with the Evaluations made from it
   std::shared_ptr<const Frame> frame_;  // of surf_
-  // The medial template of frame_ at templateDepth_, once asked for: built
-  // (outer optional) and, unless that failed with templateError_, present.
-  std::optional<std::optional<libcdgbs::MedialTemplate>> template_;
-  int templateDepth_ = 0;
-  std::string templateError_;
+  // What has been asked for of frame_ so far: its medial templates by depth,
+  // and its medial axis (outer optional: traced; inner: unless that failed
+  // with axisError_).
+  std::map<int, BuiltTemplate> templates_;
+  std::optional<std::optional<libcdgbs::MedialAxisDisplay>> axis_;
+  std::string axisError_;
 };
 
 }  // namespace

@@ -90,6 +90,15 @@ struct Settings {
   bool mergeSmoothCorners = true;
   /// > 0: also build libcdgbs's medial-axis template of this depth.
   int templateDepth = 0;
+  /// With a template (templateDepth > 0): what to build along with it, to be
+  /// shown under it for comparison.
+  enum class TemplateOverlay {
+    None,
+    MedialAxis,     ///< the parametric medial axis the template is built on, as traced
+    PreviousDepth,  ///< the template of depth templateDepth - 1
+    Base,           ///< the template of depth 2, which the deeper ones refine
+  };
+  TemplateOverlay templateOverlay = TemplateOverlay::None;
 
   bool operator==(const Settings&) const = default;
 };
@@ -186,6 +195,15 @@ struct Evaluation {
     std::vector<NetClass> vertexClasses;   ///< one per vertex
   };
   std::optional<Template> medialTemplate;
+  /// What Settings::templateOverlay asks for, if it exists.
+  ///  - PreviousDepth, Base: that template, like `medialTemplate`.  A template
+  ///    of depth 2 has no previous depth and is its own base: nothing then.
+  ///  - MedialAxis: the parametric medial axis of the domain — where the two
+  ///    smallest h of the sides are equal — as libcdgbs traces it, corner
+  ///    spurs included, before it is simplified into the skeleton of the
+  ///    template.  Segments only, all of class NetClass::Middle (the middle
+  ///    row of a template follows the axis); no vertices.
+  std::optional<Template> templateOverlay;
   /// CurvedDomainGBS: the h-widths in effect (see HWidths), {towards the
   /// previous side, towards the next side} per evaluated side in the order of
   /// `outline` ({1, 1} everywhere when they are off); empty for the other
