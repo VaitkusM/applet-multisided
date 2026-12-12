@@ -887,3 +887,40 @@ TEST_CASE("errors are af::Error and leave the evaluator usable") {
   const auto again = evaluator.evaluate(curves, settings, Change::Interior);
   CHECK(samples::distance(again->surface.points, good->surface.points) == 0);
 }
+
+// The loop of pd-pocket.mgbs has two smooth corners, where the transfinite
+// types (which take the surface normal at a corner from the two tangents
+// there) are ill-defined.  They are offered all the same — the corners are
+// not examined — and every combination then either evaluates to a patch of
+// finite points or is refused with an af::Error; nothing else.
+TEST_CASE("transfinite types at smooth corners: a patch or an error") {
+  const PatchModel model = samples::load("pd-pocket.mgbs");
+  const auto types = availableTypes(model);
+  int patches = 0, errors = 0;
+  for (PatchType type : {PatchType::SideBased, PatchType::GeneralizedCoons, PatchType::Midpoint}) {
+    REQUIRE(std::find(types.begin(), types.end(), type) != types.end());
+    for (DomainType domain : domains(type))
+      for (ParamType parameterization : parameterizations(type)) {
+        CAPTURE(int(type));
+        CAPTURE(int(domain));
+        CAPTURE(int(parameterization));
+        Settings settings = samples::settingsFor(type, 8);
+        settings.domain = domain;
+        settings.parameterization = parameterization;
+        Evaluator evaluator;
+        try {
+          const auto e = evaluator.evaluate(model, settings);
+          ++patches;
+          REQUIRE(e->surface.points.size() == e->domain.size());
+          for (const af::Vec3& p : e->surface.points) REQUIRE(p.allFinite());
+        } catch (const af::Error& error) {
+          ++errors;
+          CHECK(std::string(error.what()).size() > 0);
+        }
+        // Whatever happened, the evaluator is good for a sound patch afterwards.
+        CHECK_NOTHROW(evaluator.evaluate(model, samples::settingsFor(PatchType::CurvedDomainGBS, 8)));
+      }
+  }
+  CHECK(patches + errors > 0);
+  MESSAGE("pd-pocket.mgbs as transfinite patches: " << patches << " evaluated, " << errors << " refused");
+}

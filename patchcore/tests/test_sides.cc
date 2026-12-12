@@ -33,13 +33,11 @@ TEST_CASE("sideValues: agree with the fields, for every sample and type") {
     for (PatchType type : sample.types) {
       CAPTURE(sample.file);
       CAPTURE(int(type));
+      // (The transfinite types are ill-defined at the smooth corners of this
+      // loop; see test_evaluation.cc, which checks how they fail.)
+      if (std::string(sample.file) == "pd-pocket.mgbs" && !overCurvedDomain(type)) continue;
       Evaluator evaluator;
-      std::shared_ptr<const Evaluation> e;
-      try {
-        e = evaluator.evaluate(model, samples::settingsFor(type));
-      } catch (const af::Error&) {
-        continue;  // (the transfinite types cannot take every loop; see test_evaluation.cc)
-      }
+      const std::shared_ptr<const Evaluation> e = evaluator.evaluate(model, samples::settingsFor(type));
       // The fields, per side in outline order.
       std::vector<std::vector<double>> s, h, blend;
       for (int loop = 0; loop < e->loops(); ++loop)

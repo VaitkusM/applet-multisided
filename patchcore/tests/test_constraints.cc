@@ -1210,6 +1210,14 @@ TEST_CASE("print the digests of constrained patches" * doctest::skip()) {
       const Digest d = digestOf(file, exact);
       std::printf("    {\"%s\", %s, %zu, {%.15g, %.15g, %.15g}},\n", file, exact ? "true" : "false", d.vertices,
                   d.sum.x(), d.sum.y(), d.sum.z());
+      // Marked on stderr if it is not what the table has (see test_reference.cc).
+      const auto known = std::find_if(kDigests.begin(), kDigests.end(), [&](const Digest& k) {
+        return std::string(k.file) == file && k.exact == exact;
+      });
+      const double size = samples::load(file).loops[0][0].rows[0][0].norm() + 1;
+      if (known == kDigests.end() || known->vertices != d.vertices || !((known->sum - d.sum).norm() < 1e-9 * size))
+        std::fprintf(stderr, "CHANGED: %s %s%s\n", file, exact ? "exact" : "approximate",
+                     known == kDigests.end() ? " (new)" : "");
     }
 }
 

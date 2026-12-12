@@ -144,6 +144,31 @@ TEST_CASE("ribbon files evaluate as libcdgbs evaluates them") {
   }
 }
 
+TEST_CASE("the corner weights of the blends can be the library's plain ones") {
+  // Settings::baseRefinedMu = false is InputParams::base_refined_mu = false.
+  for (const char* file : {"patch-1.mgbs", "DoubleVB.gbs", "Pocket.cgb"}) {
+    INFO(std::string(file));
+    const int resolution = 10;
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, resolution);
+    settings.baseRefinedMu = false;
+    const auto evaluation = Evaluator().evaluate(samples::load(file), settings);
+    const double size = evaluation->surface.bounds().diagonal();
+    libcdgbs::SurfGBS::InputParams params;
+    params.base_refined_mu = false;
+    std::vector<af::Vec3> expected, refined;
+    std::vector<std::array<double, 2>> hWidths;
+    {
+      const QuietStdout quiet;
+      expected = cdgbsReference(file, resolution, hWidths, nullptr, nullptr, params);
+      refined = cdgbsReference(file, resolution, hWidths);
+    }
+    CHECK(samples::distance(evaluation->surface.points, expected) < 1e-9 * size);
+    // (Not the same patch as with the default weights, unless the ribbons leave no choice.)
+    settings.baseRefinedMu = true;
+    CHECK(samples::distance(Evaluator().evaluate(samples::load(file), settings)->surface.points, refined) < 1e-9 * size);
+  }
+}
+
 // The template and the Hybrid GBS patch are assembled here from the library's
 // steps (so that an interior change need not repeat those that depend on the
 // domain alone); the library's own pipeline must give the same.
@@ -210,10 +235,12 @@ TEST_CASE("template and Hybrid GBS patches evaluate as libcdgbs evaluates them")
 // --- Desktop build = WebAssembly build -----------------------------------------
 //
 // Both builds must reproduce the vertex positions below (computed by the
-// desktop build on arm64 macOS) to 1e-9 of the patch size.  A digest stands
+// desktop build on arm64 macOS) to 1e-9 of the scale of the coordinates.  A digest stands
 // for the positions: sum_i cos(i) p_i, which is sensitive to their order.
 // To regenerate the table after a deliberate change:
 //   patchcore_tests --no-skip -tc="print the digests"
+// The rows that differ from the table as it is are marked "CHANGED" (on
+// stderr): only the ones the change was meant to touch should be.
 
 namespace {
 
@@ -263,6 +290,12 @@ TEST_CASE("print the digests" * doctest::skip()) {
     const Digest d = digestOf(file, type);
     std::printf("    {\"%s\", %s, %zu, {%.15g, %.15g, %.15g}},\n", file, names[int(type)], d.vertices, d.sum.x(),
                 d.sum.y(), d.sum.z());
+    const auto known = std::find_if(kDigests.begin(), kDigests.end(), [&](const Digest& k) {
+      return std::string(k.file) == file && k.type == type;
+    });
+    const double size = samples::load(file).loops[0][0].rows[0][0].norm() + 1;
+    if (known == kDigests.end() || known->vertices != d.vertices || !((known->sum - d.sum).norm() < 1e-9 * size))
+      std::fprintf(stderr, "CHANGED: %s %s%s\n", file, names[int(type)], known == kDigests.end() ? " (new)" : "");
   });
 }
 
