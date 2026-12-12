@@ -84,7 +84,9 @@ C++ runs in the browser (WebAssembly) and on the desktop.
     gives the side more control vectors without changing the functions.
 
   *Ribbon surfaces* shows the constrained ribbons, the ones the patch is
-  blended from. `.ngbs` files store `alpha` and `beta` with every ribbon;
+  blended from, and *Constrained nets* (offered while a side is scaled or
+  sheared) their control nets, fainter than the nets of the ribbons as
+  given, which stay where they are: they define the tangent planes. `.ngbs` files store `alpha` and `beta` with every ribbon;
   they are applied when the file is loaded. Sides merged at smooth corners
   and closed sides (holes) are constrained like the others.
 - **Inspects the construction.** The *Domain* window shows the parametric

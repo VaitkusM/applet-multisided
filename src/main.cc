@@ -240,6 +240,7 @@ private:
   std::shared_ptr<ControlsObject> controls_;
   std::shared_ptr<RibbonsObject> ribbons_;
   std::shared_ptr<TangentPlanesObject> planes_;  // of the control vectors
+  std::shared_ptr<GroupedLinesObject> constrainedNets_;  // control nets of the constrained ribbons
 
   // The parametric domain, in its own scene and view.
   bool showDomain_ = true;
@@ -290,6 +291,9 @@ private:
   bool showVectors_ = false;      // the control vectors are drawn and can be dragged
   bool freeCorners_ = false;      // ... those at the corners of the sides too
   bool showPlanes_ = true;        // with them, the tangent planes they are confined to
+  // The control nets of the ribbons the patch is blended from, where they
+  // are other ones than the given (drawn fainter than those).
+  bool showConstrainedNets_ = true;
   // The control vector whose plane is emphasized, to notice when the selection changes.
   std::optional<std::pair<int, std::size_t>> lastControlVector_;
   bool placeAlphaOnly_ = false;   // the initial placement sets alpha only
@@ -424,6 +428,9 @@ private:
     surfaceOverlay_ = scene.add<GroupedLinesObject>("template overlay", overlayColor(kSurfaceAxisColor));  // before the template: under it
     surfaceTemplate_ = scene.add<GroupedLinesObject>("medial template", classColor);
     controls_ = scene.add<ControlsObject>(model_, look_);
+    constrainedNets_ = scene.add<GroupedLinesObject>("constrained ribbon nets", [this](int group) {
+      return Look::faint(look_.color(patch::Grouping::Ribbon, group, kNeutralColor));
+    });
     surfaceMark_ = scene.add<af::PointsObject>("picked point");
     planes_ = scene.add<TangentPlanesObject>(look_);  // translucent, like the ribbons: at the end
     ribbons_ = scene.add<RibbonsObject>(look_);
@@ -638,6 +645,7 @@ private:
         controls_->templateVertex(editor.selectedHandle()))
       editor.clear();  // the selected control point of the net is no more
     showControlVectors(selectedVector);
+    showConstrainedNets();
     const bool sameMesh = e.surface.triangles == surface_->mesh().triangles;
     if (sameMesh) surface_->setPoints(e.surface.points);
     else surface_->setMesh(e.surface);
@@ -699,6 +707,28 @@ private:
     }
     showRibbons();
     showFields();
+  }
+
+  // The control nets of the constrained ribbons: of every side that is
+  // blended with another ribbon than the one the model gives.
+  void showConstrainedNets() {
+    MarkerGroups& markers = constrainedNets_->markers;
+    markers.clear();
+    for (const patch::Evaluation::Constraint& c : evaluation_->constraints) {
+      // (A closed side repeats its first columns at the end: once is enough,
+      // and the rows close on themselves.)
+      const bool closed = c.scalars.periodic;
+      const std::size_t count = c.net[0].size() - (closed ? std::min(c.net[0].size(), std::size_t(c.degree)) : 0);
+      for (std::size_t column = 0; column < count && !c.net[0].empty(); ++column) {
+        const std::size_t next = column + 1 < count ? column + 1 : 0;
+        for (const std::vector<af::Vec3>& row : c.net) {
+          markers.addPoint(c.ribbon, row[column]);
+          if (next != 0 || (closed && count > 2)) markers.addSegment(c.ribbon, row[column], row[next]);
+        }
+        markers.addSegment(c.ribbon, c.net[0][column], c.net[1][column]);
+      }
+    }
+    requestRedraw();
   }
 
   // The control vectors of the constrained ribbons, if they are switched on.
@@ -1146,6 +1176,9 @@ private:
     // The plane of the selected control vector follows the selection.
     if (selectedControlVector() != lastControlVector_) showTangentPlanes();
     planes_->visible = style.handles;  // with the vectors, which are part of the control structure
+    constrainedNets_->visible = style.handles && showConstrainedNets_;
+    constrainedNets_->width = 0.8f * style.netWidth / std::max(style.curveScale, 1e-6f);
+    constrainedNets_->pointSize = 0.7f * style.pointSize;
     // A control vector dragged with the mouse stays under the pointer.
     controls_->dragView = ImGui::IsMouseDown(ImGuiMouseButton_Left) ? &view : nullptr;
 
@@ -1365,6 +1398,14 @@ private:
     if (vectors) {
       if (showVectors_) style.handles = true;  // they are drawn with the control points
       showControlVectors(selected);
+    }
+    // Only while a side has a ribbon of its own: alpha and beta other than 1 and 0.
+    if (std::any_of(e.constraints.begin(), e.constraints.end(),
+                    [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); })) {
+      ImGui::Checkbox("Constrained nets", &showConstrainedNets_);
+      ImGui::SetItemTooltip("The control nets of the scaled and sheared ribbons, which the patch is blended from,\n"
+                            "drawn fainter than the nets of the ribbons as given.\n"
+                            "(In the exact form they have a higher degree, and so more points.)");
     }
 
     using Settings = patch::Settings;
@@ -2024,8 +2065,9 @@ private:
         "patch.show",
         "Switch what is drawn: any of {ribbonNets, ribbonSurfaces, ribbonLength, boundaryCurves, template3d, template2d, "
         "templateDepth, templateOverlay: none|mat|previousDepth|base, domainWindow, domainWireframe, domainIsolines, "
-        "controlVectors, freeCorners, tangentPlanes (the control vectors of constrained ribbons; those at the "
-        "corners as handles; the planes the vectors are confined to)}.",
+        "controlVectors, freeCorners, tangentPlanes, constrainedNets (the control vectors of constrained ribbons; "
+        "those at the corners as handles; the planes the vectors are confined to; the control nets of the "
+        "constrained ribbons)}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
           const int depth = args.value("templateDepth", templateDepth_);
@@ -2039,6 +2081,7 @@ private:
           const bool vectors = args.value("controlVectors", showVectors_);
           const bool corners = args.value("freeCorners", freeCorners_);
           const bool planes = args.value("tangentPlanes", showPlanes_);
+          const bool constrainedNets = args.value("constrainedNets", showConstrainedNets_);
           const bool nets = args.value("ribbonNets", showRibbonNets_);
           const bool netsChanged = nets != showRibbonNets_;
           showRibbonNets_ = nets;
@@ -2056,6 +2099,7 @@ private:
           showVectors_ = vectors;
           freeCorners_ = corners;
           showPlanes_ = planes;
+          showConstrainedNets_ = constrainedNets;
 
           setTemplateSettings(settings_);
           if (netsChanged || settings_ != shown_) modelChanged(patch::Change::Everything);

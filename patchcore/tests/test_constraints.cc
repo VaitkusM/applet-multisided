@@ -242,6 +242,8 @@ TEST_CASE("constraints: a patch as loaded has none, and control vectors on its r
         CHECK(c.ribbon == ribbon++);
         CHECK_FALSE(c.given);
         CHECK_FALSE(c.constrained);
+        CHECK(c.net[0].empty());
+        CHECK(c.net[1].empty());
         CHECK(c.built);
         CHECK(c.exact);
         CHECK(c.alphaRange == std::array{1.0, 1.0});
@@ -578,6 +580,17 @@ TEST_CASE("constraints: edited patches evaluate as libcdgbs evaluates them, in b
             CHECK(c.refinements <= settings.ng1Refinements);
           } else {
             CHECK(c.maxAngle == 0.0);
+          }
+          // The control net of the constrained ribbon: the corner vectors
+          // of an open side run along its end columns.
+          REQUIRE(c.net[0].size() == std::size_t(c.columns));
+          REQUIRE(c.net[1].size() == std::size_t(c.columns));
+          if (!c.scalars.periodic && test.type == PatchType::CurvedDomainGBS &&
+              form == Settings::ConstraintForm::ExactG1) {
+            CHECK((c.net[0].front() - c.vectors.front().base).norm() < 1e-9 * size);
+            CHECK((c.net[1].front() - c.vectors.front().tip).norm() < 1e-9 * size);
+            CHECK((c.net[0].back() - c.vectors.back().base).norm() < 1e-9 * size);
+            CHECK((c.net[1].back() - c.vectors.back().tip).norm() < 1e-9 * size);
           }
           // Each vector has the values of its scalars.
           const libcdgbs::RibbonScalars scalars = toLib(c.scalars);

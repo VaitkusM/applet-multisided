@@ -347,6 +347,13 @@ struct Evaluation {
     int refinements = 0;
     bool withinTolerance = true;
     int degree = 0, columns = 0;  ///< of the ribbon along the side
+    /// The control net of that ribbon if it is another one than the given
+    /// (the side is `constrained`, and `built`): its two rows, `columns`
+    /// points each, the second to the scale of the model's side — the row
+    /// that the tips of the control vectors lie on, as a curve.  Of a
+    /// closed side the last `degree` columns repeat the first ones.  Empty
+    /// for a side that is blended with its given ribbon.
+    std::array<std::vector<af::Vec3>, 2> net;
   };
   /// One per side, in the order of `outline`; empty for the other types.
   std::vector<Constraint> constraints;

@@ -911,6 +911,12 @@ private:
 
         if (!c.constrained || !c.built) continue;
         sides.constrained.back() = 1;
+        const double scale = surf.input_ribbon_scale(loop, side);
+        for (std::size_t column = 0; column < ribbon.numControlPoints()[0]; ++column) {
+          const Geometry::Point3D boundary = ribbon.controlPoint(column, 0);
+          c.net[0].push_back(fromGeom(boundary));
+          c.net[1].push_back(fromGeom(boundary + (ribbon.controlPoint(column, 1) - boundary) * scale));
+        }
         for (std::size_t k = 0; k < inputs.size(); ++k) {
           const auto index = std::size_t(ribbonIndex(model, int(loop), int(inputs[k])));
           if (index >= sides.parts.size()) continue;
