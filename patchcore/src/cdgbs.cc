@@ -886,6 +886,8 @@ private:
           if (libcdgbs::directionFrame(direction, surf.deg_h[loop][side], vector.s, d, rs)) {
             const af::Vec3 normal = fromGeom(d).cross(fromGeom(rs));
             if (normal.norm() > 0) vector.normal = normal.normalized();
+            if (d.norm() > 0) vector.direction = fromGeom(d).normalized();
+            if (rs.norm() > 0) vector.tangent = fromGeom(rs).normalized();
           }
           vector.alpha = scalars.alphaAt(vector.s);
           vector.beta = scalars.betaAt(vector.s);

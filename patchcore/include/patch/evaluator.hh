@@ -297,6 +297,11 @@ struct Evaluation {
     /// D x R_s normalized: the plane the vector stays in (zero where the
     /// ribbon has no tangent plane).
     af::Vec3 normal = af::Vec3::Zero();
+    /// The two directions that span that plane, as unit vectors: of D, the
+    /// cross-derivative of the direction blend — moving the tip along it
+    /// changes alpha only — and of R_s, the derivative of the boundary
+    /// curve — along it, beta only.  (Zero where the respective vector is.)
+    af::Vec3 direction = af::Vec3::Zero(), tangent = af::Vec3::Zero();
     double alpha = 1, beta = 0;  ///< the scalars at s
     /// At an end of an open side, where the cross-derivative is that of the
     /// corner: moved only if asked to (see moveControlVector()).

@@ -162,6 +162,22 @@ public:
     return {};
   }
 
+  // A control vector is dragged within its tangent plane: along the
+  // cross-derivative of the ribbon as given (which scales it: alpha) and
+  // along the boundary (which shears it: beta).  Everything else along the
+  // coordinate axes.
+  std::vector<af::Vec3> handleAxes(std::size_t index) const override {
+    if (const auto vector = controlVector(index)) {
+      const patch::Evaluation::ControlVector& at =
+          vectorEvaluation_->constraints[std::size_t(vector->first)].vectors[vector->second];
+      std::vector<af::Vec3> axes;
+      for (const af::Vec3& axis : {at.direction, at.tangent})
+        if (axis.norm() > 0) axes.push_back(axis);
+      return axes;
+    }
+    return af::Object::handleAxes(index);
+  }
+
   void moveHandle(std::size_t index, const af::Vec3& position) override {
     patch::Change change;
     if (const auto vector = controlVector(index)) {
@@ -215,7 +231,7 @@ public:
     const auto vectorColor = [&](int group) {
       return Look::light(look_.color(patch::Grouping::Ribbon, group, style.pointColor));
     };
-    vectorMarkers_.draw(context, 1.75f * style.netWidth, 0.0f, vectorColor);
+    vectorMarkers_.draw(context, 1.25f * style.netWidth, 0.0f, vectorColor);
     drawArrowheads(context, vectorColor);
   }
 
@@ -259,13 +275,14 @@ private:
     return ray.origin + (vector.base - ray.origin).dot(vector.normal) / across * ray.direction;
   }
 
-  // The heads of the control vectors: cones with their apex at the tips, of a
-  // size in pixels that goes with the control points (so they are built for
-  // the view at hand), but never longer than most of their vector.
+  // The heads of the control vectors: slim cones with their apex at the tips,
+  // of a size in pixels that goes with the control points (so they are built
+  // for the view at hand), but never more than a quarter of their vector —
+  // short vectors, which come in crowds, get small heads.
   template <class ColorOf>
   void drawArrowheads(const af::DrawContext& context, ColorOf&& colorOf) {
     constexpr int kSegments = 14;
-    constexpr double kLength = 3.4, kRadius = 1.15;  // in control-point sizes
+    constexpr double kLength = 2.4, kRadius = 0.65;  // in control-point sizes
     constexpr double kPi = 3.14159265358979323846;
     std::map<int, af::TriMesh> heads;  // by colour group
     for (const Arrow& arrow : arrows_) {
@@ -274,7 +291,7 @@ private:
       if (!(extent > 0)) continue;
       const af::Vec3 axis = along / extent;
       const double pixel = context.view.worldPerPixel(arrow.tip) * context.style.pointSize;
-      const double length = std::min(kLength * pixel, 0.6 * extent), radius = length * kRadius / kLength;
+      const double length = std::min(kLength * pixel, 0.25 * extent), radius = length * kRadius / kLength;
       // Any two directions across the axis.
       const af::Vec3 u = axis.unitOrthogonal(), v = axis.cross(u);
       af::TriMesh& mesh = heads[arrow.group];
@@ -348,7 +365,8 @@ private:
 // The tangent planes that the control vectors of constrained ribbons are
 // confined to: around every vector a narrow translucent piece of the plane of
 // its direction blend there, in the side's colour; a large, denser one for
-// the selected vector.  Translucent, so it belongs at the end of its scene.
+// the selected vector, which keeps its size and place while the vector stays
+// selected — the vector moves over it, and beyond its edges if it gets long.  Translucent, so it belongs at the end of its scene.
 class TangentPlanesObject : public af::Object {
 public:
   // `look` must outlive the object.
@@ -362,6 +380,7 @@ public:
     pieces_.clear();
     emphasized_ = {};
     hasEmphasized_ = false;
+    if (!evaluation || !selected) frozen_.reset();
     if (evaluation) {
       const auto& sides = evaluation->constraints;
       for (std::size_t side = 0; side < sides.size(); ++side)
@@ -372,13 +391,28 @@ public:
           // (No plane where the ribbon has none, or for a vector without direction.)
           if (!(extent > 0) || !(vector.normal.norm() > 0)) continue;
           const bool emphasize = selected && selected->first == int(side) && selected->second == i;
-          // A rectangle around the vector: a narrow one from the boundary to
-          // a little beyond the tip; for the selected vector one with room
-          // to move in, behind the boundary as well.
-          const af::Vec3 u = along / extent, w = vector.normal.cross(u);
-          const af::Vec3 from = vector.base - (emphasize ? 0.3 : 0.0) * extent * u;
-          const af::Vec3 to = vector.tip + (emphasize ? 0.5 : 0.12) * extent * u;
-          const af::Vec3 half = (emphasize ? 0.7 : 0.16) * extent * w;
+          af::Vec3 from, to, half;
+          if (emphasize) {
+            // A rectangle with room to move in, laid out along the boundary
+            // (which does not change with the vector) and sized by the
+            // vector as it was when it got selected.
+            if (!frozen_ || frozen_->first != *selected) frozen_ = {*selected, extent};
+            const double size = frozen_->second;
+            af::Vec3 across = vector.tangent - vector.tangent.dot(vector.normal) * vector.normal;
+            if (!(across.norm() > 0)) across = vector.normal.unitOrthogonal();
+            across.normalize();
+            af::Vec3 inward = vector.normal.cross(across);
+            if (inward.dot(along) < 0) inward = -inward;
+            from = vector.base - 0.3 * size * inward;
+            to = vector.base + 1.6 * size * inward;
+            half = 0.9 * size * across;
+          } else {
+            // A narrow strip from the boundary to a little beyond the tip.
+            const af::Vec3 u = along / extent;
+            from = vector.base;
+            to = vector.tip + 0.12 * extent * u;
+            half = 0.16 * extent * vector.normal.cross(u);
+          }
           af::TriMesh& mesh = emphasize ? emphasized_ : pieces_[sides[side].ribbon];
           if (emphasize) {
             hasEmphasized_ = true;
@@ -427,6 +461,8 @@ private:
   const Look& look_;
   std::map<int, af::TriMesh> pieces_;  // by colour group (the side)
   af::TriMesh emphasized_;             // the piece of the selected vector
+  // That vector {side, index} and its length when it was selected.
+  std::optional<std::pair<std::pair<int, std::size_t>, double>> frozen_;
   bool hasEmphasized_ = false;
   int emphasizedGroup_ = 0;
   std::vector<af::MeshBuffers> buffers_;  // of pieces_, then of emphasized_

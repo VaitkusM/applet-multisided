@@ -174,6 +174,8 @@ void checkVectors(const PatchModel& model, const Evaluation& e, double size) {
         CHECK(v.normal.norm() == doctest::Approx(1.0));
         CHECK(v.normal.cross(frame.difference.cross(frame.derivative).normalized()).norm() < 1e-9);
         CHECK(std::abs(v.normal.dot(v.tip - v.base)) < 1e-9 * size);
+        CHECK((v.direction - frame.difference.normalized()).norm() < 1e-9);
+        CHECK((v.tangent - frame.derivative.normalized()).norm() < 1e-9);
       }
     }
 }

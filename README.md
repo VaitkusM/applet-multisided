@@ -57,9 +57,12 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   - *Control vectors* draws the cross-derivative of every side where its
     scalars are controlled (one vector per coefficient, at its Greville
     abscissa) as an arrow from the boundary to the second control row,
-    lighter and thicker than the control nets. *Tangent planes* shows,
-    around every arrow, a translucent piece of the plane it is confined to;
-    that of the selected vector is larger. Shift-click a tip and drag it like a
+    lighter than the control nets. *Tangent planes* shows, around every
+    arrow, a translucent strip of the plane it is confined to, and for the
+    selected vector a larger piece that stays put while the vector is
+    edited. A selected vector has two arrows to drag it by, both in that
+    plane: the red one scales it (`alpha`), the green one, along the
+    boundary, shears it (`beta`). Shift-click a tip and drag it like a
     control point: it stays in the tangent plane, under the pointer, and
     the patch follows without being meshed again. The vectors at the corners
     of a side move only with *Free corners*. A selected vector also has its
