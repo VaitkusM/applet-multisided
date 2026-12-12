@@ -219,7 +219,7 @@ TEST_CASE("every offered combination evaluates, interpolates the boundary and ha
         // (Not blends of their sides: the discrete surfaces and the elastic patch.)
         CHECK(evaluation->has(FieldId::SideBlend) ==
               (type != PatchType::CurvedDomainBiharmonic && type != PatchType::Elastic && type != PatchType::Harmonic &&
-               type != PatchType::SPatch));
+               type != PatchType::SPatch && type != PatchType::BiharmonicSPatch));
         CHECK(evaluation->has(FieldId::Deficiency) ==
               (type == PatchType::Midpoint || type == PatchType::GeneralizedBezier || type == PatchType::HybridGB ||
                (overCurvedDomain(type) && type != PatchType::CurvedDomainBiharmonic)));

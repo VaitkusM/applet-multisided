@@ -295,6 +295,20 @@ void Multisided::patchTab() {
     hWidthControls();
   }
 
+  // The S-patch the net is turned into.
+  if (evaluation_ && evaluation_->derivedNet) {
+    ImGui::SeparatorText("S-patch");
+    ImGui::TextDisabled("depth %d, %d control points", evaluation_->derivedNet->depth,
+                        int(evaluation_->derivedNet->points.size()));
+    if (ImGui::Checkbox("S-patch net", &showDerivedNet_)) {
+      controls_->setDerivedNet(evaluation_.get(), showDerivedNet_);
+      requestRedraw();
+    }
+    ImGui::SetItemTooltip("The control net of the S-patch, fainter: red and green the points that the first two\n"
+                          "rows of the net fix (the boundary curves and the panels beside them), yellow those\n"
+                          "placed by the biharmonic masks. It follows the control points; it is not edited.");
+  }
+
   // The cross-tangents the transfinite library gives the boundary curves.
   if (patch::hasCrossTangents(settings_.type)) {
     ImGui::SeparatorText("Ribbon lengths");

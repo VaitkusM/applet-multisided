@@ -51,7 +51,7 @@ TEST_CASE("sideValues: agree with the fields, for every sample and type") {
         }
       CHECK(e->has(FieldId::SideBlend) ==
             (type != PatchType::CurvedDomainBiharmonic && type != PatchType::Elastic && type != PatchType::Harmonic &&
-             type != PatchType::SPatch));
+             type != PatchType::SPatch && type != PatchType::BiharmonicSPatch));
       REQUIRE(s.size() == e->outline.size());
       const std::vector<double> deficiency =
           e->has(FieldId::Deficiency) ? e->field({FieldId::Deficiency}) : std::vector<double>{};

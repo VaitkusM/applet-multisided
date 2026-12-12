@@ -1,8 +1,10 @@
 # applet-multisided
 
 A browser applet for viewing and editing **one ribbon-based multi-sided
-surface patch**: side-based, generalized Coons, midpoint and Generalized
-Bezier patches from [transfinite](https://github.com/salvipeter/transfinite),
+surface patch**: side-based, generalized Coons, midpoint, composite ribbon,
+C0 Coons, elastic, harmonic, Generalized Bezier, Hybrid GB and S-patches from
+[transfinite](https://github.com/salvipeter/transfinite), the
+[biharmonic ribbon-based S-patch](https://github.com/salvipeter/biharmonic-spatch),
 and Generalized B-spline patches over curved domains, with holes, from
 [libcdgbs](https://github.com/VaitkusM/libcdgbs) — also with the interior
 control points of a medial-axis template (Template GBS, Hybrid GBS), and the
@@ -26,7 +28,8 @@ curved domain), **Inspect** (iso-lines, Pick & Examine) and **View** (what
 is drawn, shading, sizes and colours) — and under them, always in sight, the
 selected control point or control vector with its coordinates.
 
-- **Reads** curve loops (`.lop`), Generalized Bezier control nets (`.gbp`) and
+- **Reads** curve loops (`.lop`), Generalized Bezier control nets (`.gbp`),
+  S-patch control nets (`.sp`) and
   ribbon files (`.mgbs`, `.gbs`, `.ngbs`, `.cgb`, `.mlp`), as the two libraries define
   them; also meshes (`.obj`, `.ply`, `.stl`, `.off`) and Bezier surfaces
   (`.bzr`), which are simply displayed. Open a file, drop it onto the page, or
@@ -36,13 +39,37 @@ selected control point or control vector with its coordinates.
   browser's storage for this page — files above 512 kB for the session
   only — and *Clear this list* empties it.
 - **Shows the same data as different patches.** *Type* switches between
-  side-based, generalized Coons, midpoint, Generalized Bezier, curved-domain
+  side-based, generalized Coons, midpoint, composite ribbon, C0 Coons,
+  elastic, harmonic, Generalized Bezier, Hybrid GB, S-patch, biharmonic
+  S-patch, curved-domain
   GBS, Template GBS, Hybrid GBS and biharmonic patches, as far
-  as the data allows; a curve
-  loop gets ribbons generated for the patches over the curved domain. For the first four, *Domain* (regular, circular,
+  as the data allows (the "(?)" beside *Type* says what the chosen one is); a curve
+  loop gets ribbons generated for the patches over the curved domain. For the
+  types over a polygon, *Domain* (regular, circular,
   angular polygon) and *Parameters* (bilinear, Wachspress, mean value,
   interconnected, parallel, constrained barycentric) offer every combination
   that is valid for the type.
+- **More patches of a curve loop** (transfinite). *Composite Ribbon* blends
+  corner-wise combinations of the side ribbons; *C0 Coons* blends the
+  boundary curves alone, without cross-tangents; *Elastic* joins, at every
+  point, the points and directions of the ribbons by an elastic curve
+  network; *Harmonic* is the discrete harmonic surface of the boundary
+  curves, a mesh rather than a blend. The last three have no ribbon length
+  sliders or no side blends to inspect, as their nature has it.
+- **Patches of a control net.** *Hybrid GB* is the Generalized Bezier patch
+  with the first two rows of every side replaced by the transfinite ribbon
+  of its boundary curve: its control points are the boundary curves, the
+  rows from the third on between the diagonals, and the centre. *S-patch*
+  (`.sp` files) is Loop and DeRose's patch: a control net over the simplex —
+  one point for every index of `n` whole numbers summing to the depth — and
+  the Bernstein polynomials of the barycentric coordinates of the domain
+  polygon; every control point can be dragged, and "Selected CP blend" shows
+  its Bernstein polynomial. *Biharmonic S-patch* turns a Generalized Bezier
+  net of degree 3 or more into an S-patch three degrees higher that has the
+  boundary curves and the tangent planes of the first two rows of the net
+  (over the regular domain), and places the remaining control points by
+  biharmonic masks; the first two rows are its control points, and the
+  S-patch net that follows from them is drawn fainter (*S-patch net*).
 - **Edits ribbons.** Control points of boundary curves (magenta) and of inner
   ribbon rows or the control net (yellow) are dragged in 3D; the patch follows
   while dragging. Transfinite ribbons have a length slider per side, and the
@@ -239,6 +266,12 @@ scaled or sheared takes the control points it has to itself out of them (unless
   vectors and other settings stored in `.ngbs` files are not used, as in
   libcdgbs.
 - One patch at a time; patches cannot be saved.
+- The biharmonic S-patch is the G1 construction of the reference
+  implementation; its C0 variant (the boundary curves alone, at the degree of
+  the net) is not offered. A net whose S-patch would have more than 5000
+  control points is refused (8 sides of degree 5, for instance).
+- The harmonic patch and the elastic patch have no side blends; the S-patches
+  have the blends of control points only.
 - The transfinite types compute their ribbons from the boundary curves; inner
   rows of ribbon files are used by the curved-domain patch only.
 - Patches with holes are shown and edited as curved-domain patches only.

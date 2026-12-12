@@ -21,6 +21,9 @@ std::vector<DomainType> domains(PatchType type) {
     case PatchType::GeneralizedBezier:
     case PatchType::HybridGB:
     case PatchType::SPatch: return {Regular, Circular, Angular};
+    // The boundary panels are made for the regular polygon: only over it
+    // has the patch the tangent planes of the net.
+    case PatchType::BiharmonicSPatch: return {Regular};
     default: break;  // the curved domain is computed from the ribbons
   }
   return {};
@@ -64,6 +67,9 @@ std::vector<ParamType> parameterizations(PatchType type) {
     // An S-patch is defined on barycentric coordinates themselves: one entry
     // per kind (those of ConstrainedBarycentric are the Wachspress ones).
     case PatchType::SPatch: return {Barycentric, MeanValue};
+    // (The tangent planes along the sides are the same for both: a panel is
+    // an affine image of the domain, which any barycentric coordinates reproduce.)
+    case PatchType::BiharmonicSPatch: return {Barycentric, MeanValue};
     default: break;
   }
   return {};

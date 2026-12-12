@@ -18,7 +18,8 @@ namespace {
 const char* const kUsage =
     "usage: patchcli <file> [options]\n"
     "  <file>               .lop, .gbp, .sp, .mgbs, .gbs, .ngbs, .cgb or .mlp\n"
-    "  --type <t>           sb | gc | mp | gb | cdgbs | template | hybrid | biharmonic\n"
+    "  --type <t>           sb | gc | mp | cr | c0 | elastic | harmonic | gb | hybridgb | spatch |\n"
+    "                       bspatch | cdgbs | template | hybrid | biharmonic\n"
     "                       (default: the model's default type; the last four generate\n"
     "                       the ribbons of a curve loop first)\n"
     "  --depth <n>          template, hybrid: depth of the template, 4 ... 10 (default:\n"
@@ -47,7 +48,14 @@ struct TypeName {
 const TypeName kTypes[] = {{"sb", patch::PatchType::SideBased},
                            {"gc", patch::PatchType::GeneralizedCoons},
                            {"mp", patch::PatchType::Midpoint},
+                           {"cr", patch::PatchType::CompositeRibbon},
+                           {"c0", patch::PatchType::C0Coons},
+                           {"elastic", patch::PatchType::Elastic},
+                           {"harmonic", patch::PatchType::Harmonic},
                            {"gb", patch::PatchType::GeneralizedBezier},
+                           {"hybridgb", patch::PatchType::HybridGB},
+                           {"spatch", patch::PatchType::SPatch},
+                           {"bspatch", patch::PatchType::BiharmonicSPatch},
                            {"cdgbs", patch::PatchType::CurvedDomainGBS},
                            {"template", patch::PatchType::TemplateGBS},
                            {"hybrid", patch::PatchType::HybridGBS},

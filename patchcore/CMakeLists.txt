@@ -4,6 +4,7 @@
 # types; transfinite, libcdgbs, libgeom and OpenMesh are private to src/.
 
 add_library(patchcore STATIC
+  src/biharmonic_spatch.cc
   src/cdgbs.cc
   src/constraints.cc
   src/evaluator.cc
@@ -41,6 +42,7 @@ patchcore_program(patchcli cli/patchcli.cc)
 patchcore_program(patchcore_tests
   tests/main.cc
   tests/test_biharmonic.cc
+  tests/test_biharmonic_spatch.cc
   tests/test_constraints.cc
   tests/test_formats.cc
   tests/test_groups.cc

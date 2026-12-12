@@ -31,6 +31,7 @@ inline constexpr std::array kTypeNames{
     Name{"Generalized Bezier", "generalizedBezier"},
     Name{"Hybrid GB", "hybridGB"},
     Name{"S-patch", "sPatch"},
+    Name{"Biharmonic S-patch", "biharmonicSPatch"},
     Name{"Curved-domain GBS", "curvedDomainGBS"},
     Name{"Template GBS", "templateGBS"},
     Name{"Hybrid GBS", "hybridGBS"},
@@ -74,6 +75,10 @@ inline constexpr std::array<const char*, kTypeNames.size()> kTypeNotes{
     "S-patch (Loop and DeRose; transfinite): a control net over the simplex; the blend\n"
     "function of a control point is the Bernstein polynomial of its index in the barycentric\n"
     "coordinates of the domain polygon.",
+    // BiharmonicSPatch
+    "Biharmonic ribbon-based S-patch (Salvi): an S-patch three degrees above the net, with the\n"
+    "boundary curves and the tangent planes of its first two rows; the other control points of\n"
+    "the S-patch are placed by biharmonic masks. Over the regular domain.",
     // CurvedDomainGBS
     "Generalized B-spline patch over a curved domain (libcdgbs): B-spline ribbons blended\n"
     "over a domain developed from the boundary, with holes.",
@@ -217,6 +222,11 @@ inline constexpr const char* kHelp =
     "functions and the deficiency of their sum. Lines of the selected side "
     "are drawn in the full colour, those of other sides lighter. The levels "
     "are evenly spaced, or the values you list.\n\n"
+    "S-patch (.sp files): a control net with one point per index, all of which "
+    "can be dragged. Biharmonic S-patch: the S-patch made from the first two "
+    "rows of a Generalized Bezier net, which are its control points; the "
+    "S-patch net that follows from them is drawn fainter (\"S-patch net\" in "
+    "the Patch tab). The (?) beside Type describes every type.\n\n"
     "Biharmonic: the biharmonic surface over the curved domain. "
     "It takes the boundary curves and the cross-derivatives of the ribbons as "
     "boundary conditions and is not blended from control points: it has the "
@@ -276,7 +286,8 @@ inline constexpr const char* kAbout =
     "applet-framework (MIT) with Dear ImGui (MIT), nlohmann/json (MIT), stb "
     "(MIT / public domain), GLFW (zlib; in the browser emscripten-glfw, "
     "Apache-2.0, and the Emscripten run-time library, MIT / NCSA); "
-    "transfinite and libgeom by Peter Salvi (MIT); libcdgbs by Marton Vaitkus "
+    "transfinite and libgeom by Peter Salvi (MIT), whose reference "
+    "implementation the biharmonic S-patch follows; libcdgbs by Marton Vaitkus "
     "(MIT according to its README); OpenMesh (BSD 3-Clause); Eigen (MPL 2.0); "
     "Triangle (Shewchuk's licence, see above).\n\n"
     "The licence notices: the file licenses.txt beside this page, or the "

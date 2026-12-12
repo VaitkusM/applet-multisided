@@ -196,7 +196,10 @@ struct FieldId {
     /// neighbouring side.  HybridGB: the same for the points that have a
     /// weight of their own (field() throws for the others).  SPatch: of
     /// control point `column` of SPatchNet::points — the Bernstein polynomial
-    /// of its index in the barycentric coordinates.  CurvedDomainGBS, HybridGBS: of control point `row`,
+    /// of its index in the barycentric coordinates.  BiharmonicSPatch: of
+    /// point (side, column, row) of the GB net — how far the patch moves with
+    /// it (the S-patch net depends linearly on the net); field() throws for
+    /// the points the patch does not use.  CurvedDomainGBS, HybridGBS: of control point `row`,
     /// `column` of the MODEL's side `side` — the blend libcdgbs computes,
     /// before the CurvedDomainGBS patch divides by the sum of all blends.
     /// Not available with Settings::displacement, nor for TemplateGBS (which
@@ -278,6 +281,19 @@ struct Evaluation {
     std::uint64_t structure = 0;
   };
   std::optional<TemplateNet> templateNet;
+  /// The control net the patch is evaluated from, where that is not the
+  /// model's but made from it — BiharmonicSPatch: the S-patch net
+  /// (biharmonicSPatch()).  For display; it cannot be edited.
+  struct DerivedNet {
+    int depth = 0;                                ///< of the S-patch
+    std::vector<af::Vec3> points;
+    /// One per point: Interior for the points placed by the biharmonic
+    /// masks; Corner and Outer for those the boundary constraints fix (near
+    /// two sides, near one).
+    std::vector<NetClass> classes;
+    std::vector<std::array<af::Index, 2>> edges;
+  };
+  std::optional<DerivedNet> derivedNet;
   /// The medial-axis template (see Settings::templateDepth) in the domain
   /// and lifted to the patch: its edges as line segments (two points each)
   /// and its vertices, each with the class it is customarily coloured by.

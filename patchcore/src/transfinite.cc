@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <functional>
 #include <numeric>
+#include <optional>
 #include <unordered_map>
 
 namespace patch {
@@ -218,7 +219,8 @@ std::shared_ptr<Surface> makeSurface(const Settings& settings, const std::shared
     case PatchType::Elastic: return std::make_shared<Patch<SurfaceElastic>>(domain, param);
     case PatchType::Harmonic: return std::make_shared<Patch<SurfaceHarmonic>>(domain, param);
     case PatchType::HybridGB: return std::make_shared<Patch<SurfaceHybrid>>(domain, param);
-    case PatchType::SPatch: return std::make_shared<Patch<SurfaceSPatch>>(domain, param);
+    case PatchType::SPatch:
+    case PatchType::BiharmonicSPatch: return std::make_shared<Patch<SurfaceSPatch>>(domain, param);
     default: break;
   }
   return std::make_shared<Patch<SurfaceGeneralizedBezier>>(domain, param);
@@ -303,9 +305,14 @@ public:
   /// `ribbons`: the surface has the library's ribbons with cross-tangents
   /// (hasCrossTangents()), which can be shown.  `indices`: of the control
   /// points of an S-patch (SPatchNet::indices), if the surface is one.
+  /// `influence`: if the S-patch net is made from other control points (the
+  /// biharmonic S-patch), what gives, for a control point named by a
+  /// FieldId, the factor every point of the net moves with it by.
+  using Influence = std::function<std::vector<double>(const FieldId&)>;
   TransfiniteSource(std::shared_ptr<const Surface> surface, Point2DVector uvs, bool ribbons,
-                    std::vector<std::vector<int>> indices = {})
+                    std::vector<std::vector<int>> indices = {}, Influence influence = {})
       : surface_(std::move(surface)), uvs_(std::move(uvs)), ribbons_(ribbons), indices_(std::move(indices)),
+        influence_(std::move(influence)),
         blends_(dynamic_cast<const Blends&>(*surface_)),
         bezier_(dynamic_cast<const SurfaceGeneralizedBezier*>(surface_.get())),
         hybrid_(dynamic_cast<const SurfaceHybrid*>(surface_.get()) != nullptr),
@@ -344,10 +351,25 @@ public:
         break;
       case FieldId::ControlBlend: {
         if (!indices_.empty()) {
+          const auto& barycentric = dynamic_cast<const ParameterizationBarycentric&>(*surface_->parameterization());
+          if (influence_) {
+            // A control point the S-patch net is made from: the blends of
+            // the net, each by what its point takes from that one.
+            const std::vector<double> factors = influence_(id);
+            std::vector<double> values;
+            values.reserve(uvs_.size());
+            for (const Point2D& uv : uvs_) {
+              const DoubleVector bc = barycentric.barycentric(uv);
+              double sum = 0;
+              for (std::size_t k = 0; k < indices_.size(); ++k)
+                if (factors[k] != 0) sum += factors[k] * simplexBernstein(indices_[k], bc);
+              values.push_back(sum);
+            }
+            return values;
+          }
           // An S-patch: the Bernstein polynomial of the point's index.
           if (id.column < 0 || std::size_t(id.column) >= indices_.size())
             throw af::Error("the control net has no such point");
-          const auto& barycentric = dynamic_cast<const ParameterizationBarycentric&>(*surface_->parameterization());
           const std::vector<int>& index = indices_[std::size_t(id.column)];
           value = [&](const Point2D& uv) { return simplexBernstein(index, barycentric.barycentric(uv)); };
           break;
@@ -432,6 +454,7 @@ private:
   Point2DVector uvs_;  // domain position of every vertex
   bool ribbons_;       // the surface has ribbons with cross-tangents
   std::vector<std::vector<int>> indices_;  // an S-patch: the indices of its control points
+  Influence influence_;                    // ... made from other control points: see the constructor
   const Blends& blends_;
   const SurfaceGeneralizedBezier* bezier_;  // the surface, if it is a GB patch (or the Hybrid one, which is one)
   bool hybrid_;                             // ... the Hybrid one
@@ -460,9 +483,11 @@ public:
     dynamic_cast<Freezable&>(*domain_).frozen = interior;
 
     Evaluation result;
-    if (settings.type == PatchType::SPatch) {
+    std::optional<SPatchNet> made;  // the net of an S-patch that is not the model's
+    if (settings.type == PatchType::BiharmonicSPatch) made = biharmonicSPatch(model);
+    if (settings.type == PatchType::SPatch || made) {
       auto& spatch = dynamic_cast<Patch<SurfaceSPatch>&>(*surface_);
-      const SPatchNet& net = *model.spatch;
+      const SPatchNet& net = made ? *made : *model.spatch;
       spatch.initNetwork(sides.size(), std::size_t(net.depth));
       for (std::size_t k = 0; k < net.points.size(); ++k)
         spatch.setControlPoint(SurfaceSPatch::Index(net.indices[k].begin(), net.indices[k].end()), toGeom(net.points[k]));
@@ -516,9 +541,39 @@ public:
     const Point2DVector& corners = domain.vertices();
     for (std::size_t i = 0; i < corners.size(); ++i)
       result.outline.push_back({fromGeom(corners[(i + corners.size() - 1) % corners.size()]), fromGeom(corners[i])});
+    TransfiniteSource::Influence influence;
+    if (made) {
+      Evaluation::DerivedNet& shown = result.derivedNet.emplace();
+      shown.depth = made->depth;
+      shown.points = made->points;
+      for (const auto& index : made->indices) shown.classes.push_back(spatchNetClass(index, made->depth));
+      for (const auto& edge : spatchNetEdges(*made)) shown.edges.push_back({af::Index(edge[0]), af::Index(edge[1])});
+      // The net is linear in the control points it is made from: what it
+      // takes from one of them is how far it moves when that one moves by 1.
+      influence = [model, net = *made](const FieldId& id) {
+        PatchModel moved = model;
+        const Handle handle{Handle::Control, id.loop, id.side, id.row, id.column};
+        // (A step of the size of the model, for the sake of the difference.)
+        double step = 1;
+        for (const af::Vec3& p : net.points) step = std::max(step, p.cwiseAbs().maxCoeff());
+        move(moved, handle, position(moved, handle) + af::Vec3(step, 0, 0));  // throws if there is no such point
+        const SPatchNet other = biharmonicSPatch(moved);
+        std::vector<double> factors;
+        bool any = false;
+        for (std::size_t k = 0; k < net.points.size(); ++k) {
+          const double factor = (other.points[k].x() - net.points[k].x()) / step;
+          // (Rounding of the solution: far below any factor that is one.)
+          factors.push_back(std::abs(factor) > 1e-9 ? factor : 0.0);
+          any = any || factors.back() != 0;
+        }
+        if (!any) throw af::Error("the patch does not use this control point: only the first two rows of every side");
+        return factors;
+      };
+    }
     result.source = std::make_shared<TransfiniteSource>(
         surface_, uvs, hasCrossTangents(settings.type),
-        settings.type == PatchType::SPatch ? model.spatch->indices : std::vector<std::vector<int>>());
+        made ? made->indices : settings.type == PatchType::SPatch ? model.spatch->indices : std::vector<std::vector<int>>(),
+        std::move(influence));
     return result;
   }
 

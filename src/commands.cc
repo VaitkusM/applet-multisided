@@ -159,6 +159,8 @@ void Multisided::addCommands() {
         r["triangles"] = evaluation_->surface.triangles.size();
         r["handles"] = controls_->patchHandles().size();
         r["hWidths"] = evaluation_->hWidths;
+        // A patch evaluated from a net made of the model's: the size of that net.
+        if (const auto& net = evaluation_->derivedNet) r["spatchNet"] = {{"depth", net->depth}, {"points", net->points.size()}};
         // A patch with a template: its settings and the size of its control net.
         if (const auto& net = evaluation_->templateNet) {
           r["depth"] = settings_.patchDepth;
@@ -237,6 +239,7 @@ void Multisided::addCommands() {
       "patch.show",
       "Switch what is drawn: any of {ribbonNets, ribbonSurfaces, ribbonLength, boundaryCurves, template3d, template2d, "
       "templateDepth, templateOverlay: none|mat|previousDepth|base, domainWindow, domainWireframe, domainIsolines, "
+      "spatchNet (the control net of a biharmonic S-patch), "
       "surfaceIsolines, "
       "controlVectors, pinnedEnds: 0|1|2, tangentPlanes, inputRibbons (the control vectors of constrained "
       "ribbons; how many of them stay put at each end of a side; the planes the vectors are confined to; the "
@@ -260,6 +263,7 @@ void Multisided::addCommands() {
         const bool planes = args.value("tangentPlanes", showPlanes_);
         const bool inputRibbons = args.value("inputRibbons", showInputRibbons_);
         const bool messages = args.value("messages", messages_.shown);
+        const bool derivedNet = args.value("spatchNet", showDerivedNet_);
         const std::optional<Tab> tabWanted =
             args.contains("tab") ? std::optional<Tab>(parse<Tab>(args["tab"], kTabNames, "tab")) : std::nullopt;
         const bool nets = args.value("ribbonNets", showRibbonNets_);
@@ -303,6 +307,8 @@ void Multisided::addCommands() {
           showRibbons();
         }
         if (tabWanted) wantedTab_ = tabWanted;
+        showDerivedNet_ = derivedNet;
+        controls_->setDerivedNet(evaluation_.get(), showDerivedNet_);
         showInputRibbons();
         showControlVectors(selectedVector);
         requestRedraw();

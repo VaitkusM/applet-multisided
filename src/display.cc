@@ -100,6 +100,7 @@ void Multisided::showEvaluation() {
   if (controls_->setTemplateNet(evaluation_, shown_.type == patch::PatchType::TemplateGBS) &&
       controls_->templateVertex(editor.selectedHandle()))
     editor.clear();  // the selected control point of the net is no more
+  controls_->setDerivedNet(evaluation_.get(), showDerivedNet_);
   showControlVectors(selectedVector);
   showConstrainedNets();
   const bool sameMesh = e.surface.triangles == surface_->mesh().triangles;

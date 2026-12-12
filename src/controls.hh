@@ -83,6 +83,22 @@ public:
 
   const std::vector<patch::Handle>& patchHandles() const { return handles_; }
 
+  // The control net that `evaluation` (or null) was made from where that is
+  // not the model's (patch::Evaluation::derivedNet), if it is to be `shown`:
+  // drawn fainter than the control points it follows from, and no handles.
+  // To be called after every evaluation.
+  void setDerivedNet(const patch::Evaluation* evaluation, bool shown) {
+    derivedMarkers_.clear();
+    if (evaluation && evaluation->derivedNet && shown) {
+      const patch::Evaluation::DerivedNet& net = *evaluation->derivedNet;
+      for (std::size_t k = 0; k < net.points.size(); ++k) derivedMarkers_.addPoint(int(net.classes[k]), net.points[k]);
+      for (const auto& edge : net.edges)
+        derivedMarkers_.addSegment(int(patch::edgeClass(net.classes[std::size_t(edge[0])], net.classes[std::size_t(edge[1])])),
+                                   net.points[std::size_t(edge[0])], net.points[std::size_t(edge[1])]);
+    }
+    touch();
+  }
+
   // The control net of the template of `evaluation`, an evaluation of the
   // model, if it has one (none: pass anything else, or null).  To be called
   // after every evaluation.  `whole`: draw all of the net; else only its
@@ -256,6 +272,10 @@ public:
     // The input ribbons of the sides that are blended from other ones.
     inputMarkers_.draw(context, 0.8f * style.netWidth, style.pointSize,
                        [&](int group) { return Look::faint(look_.color(grouping, group, style.pointColor)); });
+    // A net made from the control points: by class, thinner and fainter than they.
+    derivedMarkers_.draw(context, 0.6f * style.netWidth, 0.7f * style.pointSize, [&](int group) {
+      return Look::faint(look_.color(patch::Grouping::Class, group, style.pointColor));
+    });
     // The template net: by class; a point placed by hand stands out in white.
     templateMarkers_.draw(context, style.netWidth, style.pointSize, [&](int group) {
       return group == kPlacedGroup ? af::Vec3(1.0, 1.0, 1.0) : look_.color(patch::Grouping::Class, group, style.pointColor);
@@ -394,6 +414,7 @@ private:
   std::vector<int> replaced_;  // sorted; see setReplaced()
   bool inputShown_ = false;
   MarkerGroups inputMarkers_;  // the nets and points of the replaced sides, if shown
+  MarkerGroups derivedMarkers_;  // see setDerivedNet()
   std::vector<af::Vec3> positions_;  // of handles_, then of templateVertices_, then of vectors_
   // The evaluation whose template net is shown (null: none), and the
   // vertices of that net that are handles.

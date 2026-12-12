@@ -50,6 +50,12 @@ enum class PatchType {
   /// polygon as blend functions (transfinite's SurfaceSPatch).  For models
   /// with PatchModel::spatch.
   SPatch,
+  /// The biharmonic ribbon-based S-patch (Salvi): an S-patch three degrees
+  /// above a Generalized Bezier net, with the boundary curves and the tangent
+  /// planes of the first two rows of the net; the rest of its control points
+  /// is placed by biharmonic masks (see biharmonicSPatch()).  For GB nets of
+  /// degree 3 or more, over the regular domain.
+  BiharmonicSPatch,
   CurvedDomainGBS,    ///< Generalized B-spline patch over a curved domain (libcdgbs)
   /// The same ribbons and curved domain, with an interior control structure
   /// from the medial-axis template of the domain (libcdgbs):
@@ -266,6 +272,7 @@ PatchModel load(std::string_view data, std::string_view format);
 ///    sides (only rows[0] is used; the ribbons are computed from the loop);
 ///  - GeneralizedBezier, HybridGB: a model with a `net` of consistent structure;
 ///  - SPatch: a model with an S-patch net (`spatch`);
+///  - BiharmonicSPatch: a GB net of degree 3 or more;
 ///  - CurvedDomainGBS, TemplateGBS, HybridGBS, CurvedDomainBiharmonic: every side has at least two
 ///    rows.  A curve loop does not qualify until generateRibbons() has been
 ///    called on it — there is no implicit ribbon generation.  (Whether the
@@ -311,6 +318,7 @@ struct Handle {
 ///  - GeneralizedBezier: all control points of loop 0 and the centre;
 ///  - HybridGB: of those, the ones the patch uses (see PatchType::HybridGB);
 ///  - SPatch: all control points of the S-patch net (Handle::Net);
+///  - BiharmonicSPatch: the first two rows of the GB net, which are all it uses;
 ///  - the types overCurvedDomain(): all control points of all
 ///    loops (the ribbons; the interior control points of a template are not
 ///    part of the model until they are moved, see Evaluation::templateNet).
@@ -365,7 +373,8 @@ enum class Grouping {
   Class,   ///< by NetClass: the sides share control points (GeneralizedBezier)
 };
 constexpr Grouping grouping(PatchType type) {
-  return type == PatchType::GeneralizedBezier || type == PatchType::HybridGB || type == PatchType::SPatch
+  return type == PatchType::GeneralizedBezier || type == PatchType::HybridGB || type == PatchType::SPatch ||
+                 type == PatchType::BiharmonicSPatch
              ? Grouping::Class
              : Grouping::Ribbon;
 }
@@ -379,6 +388,18 @@ int ribbonIndex(const PatchModel& model, int loop, int side);
 /// NetClass as an int under Grouping::Class.  The midpoint of a Midpoint patch
 /// belongs to no side: -1.
 int group(const PatchModel& model, PatchType type, const Handle& handle);
+
+/// The control net of the biharmonic ribbon-based S-patch of a GB net
+/// (PatchType::BiharmonicSPatch; P. Salvi, "G1 hole filling with S-patches
+/// made easy", arXiv:2002.11109): of depth degree + 3; its boundary curves
+/// are those of the net, raised in degree, and the points beside them — the
+/// boundary panels, affine images of the regular polygon — are such that
+/// over the regular domain the S-patch has the tangent planes of the ribbons
+/// of the net along its sides.  The other points satisfy the biharmonic
+/// masks.  It depends on rows 0 and 1 of the net only, and linearly.
+/// Throws af::Error if `model` is not a GB net of degree 3 or more, or if
+/// the S-patch would have more than 5000 control points.
+SPatchNet biharmonicSPatch(const PatchModel& model);
 
 /// How far a handle is from the boundary, in rows of the control structure:
 /// 0 for a point of a boundary curve.  The row of a control point of a side;

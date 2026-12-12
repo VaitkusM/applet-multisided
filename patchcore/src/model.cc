@@ -133,6 +133,13 @@ std::string spatchDefect(const PatchModel& model) {
 
 }  // namespace
 
+std::vector<std::array<std::size_t, 2>> spatchNetEdges(const SPatchNet& net) {
+  std::vector<std::array<std::size_t, 2>> edges;
+  for (const auto& [a, b] : spatchEdges(net)) edges.push_back({a, b});
+  return edges;
+}
+NetClass spatchNetClass(const std::vector<int>& index, int depth) { return spatchClass(index, depth); }
+
 std::string defect(const PatchModel& model) {
   if (model.loops.empty()) return "the patch has no boundary loop";
   for (std::size_t l = 0; l < model.loops.size(); ++l) {
@@ -234,6 +241,7 @@ std::vector<PatchType> availableTypes(const PatchModel& model) {
              PatchType::C0Coons,         PatchType::Elastic,          PatchType::Harmonic};
   if (hasBezierNet(model)) types.insert(types.end(), {PatchType::GeneralizedBezier, PatchType::HybridGB});
   if (model.spatch) types.push_back(PatchType::SPatch);
+  if (hasBiharmonicSPatch(model)) types.push_back(PatchType::BiharmonicSPatch);
   const auto isRibbon = [](const Side& side) { return side.rows.size() >= 2; };
   if (std::all_of(model.loops.begin(), model.loops.end(),
                   [&](const auto& loop) { return std::all_of(loop.begin(), loop.end(), isRibbon); }))
@@ -330,6 +338,18 @@ bool usedByHybrid(const PatchModel& model, const Ref& r, double tolerance) {
     return g.row == 0 || (g.row >= 2 && g.column >= g.row && g.column <= degree - g.row);
   });
 }
+// Whether the biharmonic S-patch uses control point `r` of a GB net: one of
+// its places is in the first two rows of a side.
+bool usedByRibbons(const PatchModel& model, const Ref& r, double tolerance) {
+  const auto group = coincident(model, r, tolerance);
+  return std::any_of(group.begin(), group.end(), [](const Ref& g) { return g.row <= 1; });
+}
+// Whether `type` uses control point `r` at all (see handles()).
+bool used(const PatchModel& model, PatchType type, const Ref& r, double tolerance) {
+  if (type == PatchType::HybridGB) return usedByHybrid(model, r, tolerance);
+  if (type == PatchType::BiharmonicSPatch) return usedByRibbons(model, r, tolerance);
+  return true;
+}
 template <class Visit>
 void forEachNetSegment(const PatchModel& model, PatchType type, Visit&& visit) {
   const std::size_t loops = overCurvedDomain(type) ? model.loops.size()
@@ -340,10 +360,11 @@ void forEachNetSegment(const PatchModel& model, PatchType type, Visit&& visit) {
       const std::size_t rows = isTransfinite(type) ? std::min<std::size_t>(side.rows.size(), 1)
                                                    : side.rows.size();
       const std::size_t columns = std::size_t(side.columns());
-      // (The Hybrid GB patch: only between the points it uses.)
-      const double tolerance = type == PatchType::HybridGB ? coincidenceTolerance(model) : 0.0;
+      // (The patches that leave points of a GB net out: only between the points they use.)
+      const bool partly = type == PatchType::HybridGB || type == PatchType::BiharmonicSPatch;
+      const double tolerance = partly ? coincidenceTolerance(model) : 0.0;
       const auto shown = [&](std::size_t r, std::size_t c) {
-        return type != PatchType::HybridGB || usedByHybrid(model, {int(l), int(s), int(r), int(c)}, tolerance);
+        return !partly || used(model, type, {int(l), int(s), int(r), int(c)}, tolerance);
       };
       const auto edge = [&](const NetPoint& a, const NetPoint& b) {
         if (shown(a.row, a.column) && shown(b.row, b.column)) visit(l, s, a, b);
@@ -380,7 +401,7 @@ std::vector<Handle> handles(const PatchModel& model, PatchType type) {
         for (r.column = 0; r.column < side.columns(); ++r.column) {
           // One handle per group of coincident points: its first shown member.
           const auto group = coincident(model, r, tolerance);
-          if (type == PatchType::HybridGB && !usedByHybrid(model, r, tolerance)) continue;
+          if (!used(model, type, r, tolerance)) continue;
           if (std::none_of(group.begin(), group.end(),
                            [&](const Ref& g) { return shown(g) && g.key() < r.key(); }))
             result.push_back({Handle::Control, r.loop, r.side, r.row, r.column});

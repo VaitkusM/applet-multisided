@@ -132,6 +132,7 @@ private:
   // constrained ribbon, which is what is drawn for such a side — are shown
   // too, fainter, and can be edited.
   bool showInputRibbons_ = false;
+  bool showDerivedNet_ = true;  // the S-patch net of a biharmonic S-patch
   // The control vector whose plane is emphasized, to notice when the selection changes.
   std::optional<std::pair<int, std::size_t>> lastControlVector_;
   bool placeAlphaOnly_ = false;   // the initial placement sets alpha only

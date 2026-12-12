@@ -6,6 +6,7 @@
 
 #include <geometry.hh>
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -32,6 +33,15 @@ bool isSingleLoop(const PatchModel& model);
 
 /// True if the sides of loop 0 are the Bezier ribbons of model.net.
 bool hasBezierNet(const PatchModel& model);
+
+/// True if `model` is a GB net the biharmonic S-patch can be made of.
+bool hasBiharmonicSPatch(const PatchModel& model);
+
+/// The edges of an S-patch control net, as pairs of point numbers (from
+/// every point to those a unit of the index further on), and the class its
+/// points are coloured by: by the number of sides they are within one row of.
+std::vector<std::array<std::size_t, 2>> spatchNetEdges(const SPatchNet& net);
+NetClass spatchNetClass(const std::vector<int>& index, int depth);
 
 /// A number that stands for a sequence of numbers (FNV-1a over their bytes):
 /// equal sequences give equal fingerprints, and different ones practically
