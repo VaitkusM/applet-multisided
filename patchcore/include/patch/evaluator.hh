@@ -128,13 +128,17 @@ struct Settings {
   ///    multiplicity; the boundary curve is degree-elevated, not changed.
   ///  - ApproxNG1: degree, knots and boundary row of the given ribbon are
   ///    kept and the second row is the least-squares approximation of the
-  ///    exact one.  The tangent plane then deviates by a small angle; while
-  ///    that exceeds ng1Tolerance, every knot span is halved and the fit
-  ///    repeated, at most ng1Refinements times.
+  ///    exact one.  The tangent plane then deviates by a small angle, which
+  ///    is measured and compared with ng1Tolerance
+  ///    (Evaluation::Constraint::maxAngle, withinTolerance; a side that
+  ///    misses the tolerance is noted in Evaluation::warning).  On request
+  ///    the knots are refined to meet it: while the angle exceeds the
+  ///    tolerance, every knot span is halved and the fit repeated, at most
+  ///    ng1Refinements times.
   enum class ConstraintForm { ExactG1, ApproxNG1 };
   ConstraintForm constraintForm = ConstraintForm::ExactG1;
   double ng1Tolerance = 0.1;  ///< degrees, in (0, 90]
-  int ng1Refinements = 3;     ///< 0 to 6
+  int ng1Refinements = 0;     ///< 0 to 6; 0, the library's default, keeps the knots of the given ribbon
 
   bool operator==(const Settings&) const = default;
 };

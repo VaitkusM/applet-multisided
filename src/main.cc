@@ -186,7 +186,7 @@ constexpr const char* kHelp =
     "all sides from the h-isolines of the domain; the two sliders set them "
     "constant; \"+ degree\" and \"+ knots\" give a side more control vectors. "
     "Exact (G1) ribbons have a raised degree, Approximate (NG1) ones keep "
-    "theirs and deviate from the tangent plane by the angle shown.\n\n"
+    "degree and knots and deviate from the tangent plane by the angle shown.\n\n"
     "Pick & Examine: with it switched on, click a point of the patch - on the "
     "surface or in the Domain window - to read the values there: s and h of "
     "every side, the sum of the blend functions of each side without and with "
@@ -1372,16 +1372,18 @@ private:
                          {Settings::ConstraintForm::ExactG1, Settings::ConstraintForm::ApproxNG1}, kFormNames);
     ImGui::SetItemTooltip("How a scaled and sheared ribbon is represented.\n"
                           "Exact: degree raised (6 for cubics), the tangent plane kept exactly.\n"
-                          "Approximate: degree kept, least-squares fit; the tangent plane is off\n"
-                          "by the small angle listed below, held under the tolerance by refining knots.");
+                          "Approximate: degree and knots kept, least-squares fit; the tangent plane\n"
+                          "is off by the small angle listed under Sides.");
     if (settings_.constraintForm == Settings::ConstraintForm::ApproxNG1) {
       changed |= ImGui::SliderScalar("Tolerance", ImGuiDataType_Double, &settings_.ng1Tolerance, &kMinNg1Tolerance,
                                      &kMaxNg1Tolerance, "%.3f deg",
                                      ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-      ImGui::SetItemTooltip("Largest allowed angle between the tangent planes\nof the approximate ribbon and of the given one");
+      ImGui::SetItemTooltip("Largest allowed angle between the tangent planes of the approximate ribbon\n"
+                            "and of the given one; a side beyond it is reported");
       changed |= ImGui::SliderInt("Refinements", &settings_.ng1Refinements, 0, kMaxNg1Refinements, "%d",
                                   ImGuiSliderFlags_AlwaysClamp);
-      ImGui::SetItemTooltip("How often the knot spans of a ribbon may be halved to meet the tolerance");
+      ImGui::SetItemTooltip("How often the knot spans of a ribbon may be halved to meet the tolerance;\n"
+                            "0 keeps the knots of the given ribbon");
     }
     if (changed) evaluate(patch::Change::Everything);
 

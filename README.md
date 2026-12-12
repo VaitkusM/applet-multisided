@@ -75,8 +75,10 @@ C++ runs in the browser (WebAssembly) and on the desktop.
     sides; *Reset* returns to the ribbons as given.
   - *Ribbon form*: *Exact (G1)* represents the scaled and sheared ribbon
     exactly, with a raised degree (6 for cubics); *Approximate (NG1)* keeps
-    the degree and fits the second row, refining knots until the tangent
-    plane is within *Tolerance*; the measured angle is listed.
+    degree and knots and fits the second row; the measured angle between
+    the tangent planes is listed, and a side that exceeds *Tolerance* is
+    reported. With *Refinements* above 0 the knots of such a ribbon are
+    refined, that many times at most, to meet the tolerance.
   - *Sides* lists the range of `alpha` and `beta` per side; `+d` raises the
     degree of a side's functions and `+k` halves their knot spans, which
     gives the side more control vectors without changing the functions.
@@ -169,8 +171,8 @@ Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
   the patch with it, slightly, even where `alpha` and `beta` are still 1 and
   0: the weights that share control points between two sides at a corner
   depend on the representation of the ribbons. For the same reason `+d` and
-  `+k` can change the patch a little. The approximate form has such a step
-  only where it has to refine the knots of a ribbon to meet the tolerance.
+  `+k` can change the patch a little. The approximate form has no such
+  step unless *Refinements* lets it refine the knots of a ribbon.
   The control points of a constrained side have no "Selected CP blend": the
   patch is blended from the constrained ribbon, not from them. The control
   vectors and other settings stored in `.ngbs` files are not used, as in

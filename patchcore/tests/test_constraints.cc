@@ -514,6 +514,7 @@ TEST_CASE("constraints: edited patches evaluate as libcdgbs evaluates them, in b
       Settings settings = samples::settingsFor(test.type, 8);
       settings.mergeSmoothCorners = test.merge;
       settings.constraintForm = form;
+      settings.ng1Refinements = 3;  // enough for the tolerance, which is checked below
       settings.patchDepth = 4;
       Evaluator evaluator;
       auto e = evaluator.evaluate(model, settings);
@@ -549,6 +550,7 @@ TEST_CASE("constraints: edited patches evaluate as libcdgbs evaluates them, in b
       params.constraint_form = form == Settings::ConstraintForm::ExactG1
                                    ? libcdgbs::ConstrainedRibbonOptions::Form::ExactG1
                                    : libcdgbs::ConstrainedRibbonOptions::Form::ApproxNG1;
+      params.ng1_max_refinements = std::size_t(settings.ng1Refinements);
       const Reference expected = reference(samples::path(test.file), settings.resolution, params,
                                            constraintsOf(model), hasTemplateNet(test.type) ? &options : nullptr);
       CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
@@ -606,6 +608,10 @@ TEST_CASE("constraints: the approximate form keeps the degree of the ribbons") {
   }
   const auto exact = evaluator.evaluate(model, settings, Change::Interior);
   settings.constraintForm = Settings::ConstraintForm::ApproxNG1;
+  // By default, as in the library, the knots of the given ribbons are kept.
+  CHECK(settings.ng1Refinements == 0);
+  CHECK(settings.ng1Refinements == int(libcdgbs::SurfGBS::InputParams().ng1_max_refinements));
+  CHECK(settings.ng1Tolerance == libcdgbs::SurfGBS::InputParams().ng1_tolerance);
   const auto approximate = evaluator.evaluate(model, settings);
   for (int side = 0; side < 6; ++side) {
     const auto& x = exact->constraints[std::size_t(side)];
@@ -613,6 +619,8 @@ TEST_CASE("constraints: the approximate form keeps the degree of the ribbons") {
     CHECK(x.degree == 6);
     CHECK(x.columns > a.columns);
     CHECK(a.degree == 3);
+    CHECK(a.columns == model.loops[0][std::size_t(side)].columns());
+    CHECK(a.refinements == 0);
     CHECK_FALSE(a.exact);
     CHECK(a.maxAngle > 0.0);
     CHECK(a.scalars == x.scalars);
