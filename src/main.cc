@@ -155,12 +155,17 @@ const af::Vec3 kDomainAxisColor{0.2, 0.2, 0.2};
 const af::Vec3 kPickColor{1.0, 0.0, 0.0};        // the point picked to examine
 
 constexpr const char* kHelp =
+    "The sidebar: four tabs - Patch (type, resolution, blending), Ribbons "
+    "(constrained ribbons, for patches over the curved domain), Inspect "
+    "(iso-lines, Pick & Examine) and View (what is drawn, shading, sizes and "
+    "colours). The selected control point or control vector is shown under "
+    "them, whatever tab is open.\n\n"
     "Views: drag rotates, right-drag pans, the wheel zooms - in the main view "
     "and in the Domain window alike.\n\n"
     "Editing: Shift-click a control point, then Shift-drag one of the arrows "
     "to move it along an axis, or Ctrl-drag (Cmd-drag on macOS) to move it in "
     "the screen plane. Shift-click empty space to deselect. On touch screens "
-    "turn on \"Tap selects\".\n\n"
+    "turn on \"Tap selects\" (View tab).\n\n"
     "Inspecting: tick what to see as iso-lines, on the surface and in the "
     "Domain window: the distance parameter h and the side parameter s of the "
     "selected side, of its neighbours (-1, +1) or of all sides, the blend "
@@ -197,7 +202,7 @@ constexpr const char* kHelp =
     "net, ribbon and boundary curve. In a Generalized Bezier net and in the "
     "medial template, where the sides share points, the colour tells the "
     "role: corner blocks red, the outer two rows green, the interior yellow, "
-    "the middle row blue. Sizes and colours can be changed under Appearance.\n\n"
+    "the middle row blue. Sizes and colours can be changed in the View tab.\n\n"
     "Files: curve loops (.lop), Generalized Bezier nets (.gbp), ribbon files "
     "(.mgbs .gbs .ngbs .cgb .mlp); meshes (.obj .ply .stl .off) and Bezier surfaces "
     "(.bzr) are shown as in a plain viewer. Drop a file onto the page or use "
@@ -1201,15 +1206,7 @@ private:
       ImGui::End();
     }
     if (beginSidebar("Patch")) {
-      if (hasPatch_) {
-        patchSection();
-        if (isCurvedDomain()) constraintSection();
-        showSection();
-        inspectSection();
-      }
-      displaySection();
-      if (hasPatch_) editingSection();
-      appearanceSection();
+      sidebar();
       endSidebar();
     }
     if (showMessages_) messagesWindow();
@@ -1390,12 +1387,82 @@ private:
     ImGui::SetItemTooltip("Forget where interior control points were dragged to:\nall of them are computed again");
   }
 
-  void patchSection() {
-    ImGui::PushID("patch");
-    ImGui::TextUnformatted(fileName_.c_str());
+  // The sidebar, from top to bottom:
+  //  - what is shown, and whether the libraries have notes on it;
+  //  - the controls, sorted into tabs by what one is doing — choosing the
+  //    patch, constraining its ribbons, inspecting its construction, setting
+  //    up the view — so that none of them needs much scrolling;
+  //  - the selected control point or vector, which stays in sight whatever
+  //    tab is open.
+  enum class Tab { Patch, Ribbons, Inspect, View };
+  static constexpr std::array kTabNames{
+      Name{"Patch", "patch"},
+      Name{"Ribbons", "ribbons"},
+      Name{"Inspect", "inspect"},
+      Name{"View", "view"},
+  };
+  std::optional<Tab> wantedTab_;  // to be opened with the next frame (a script asked for it)
+  std::optional<Tab> openTab_;    // the one that is open
+  int settleFrames_ = 0;          // frames still to be drawn although nothing happens
+
+  // One tab of the sidebar with `contents`, scrolling by itself if it must.
+  template <class Contents>
+  void tab(Tab which, Contents&& contents) {
+    const ImGuiTabItemFlags flags = wantedTab_ == which ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+    if (wantedTab_ == which) wantedTab_.reset();
+    if (!ImGui::BeginTabItem(kTabNames[std::size_t(which)].label, nullptr, flags)) return;
+    // A tab that has just been opened needs a frame or two more to settle
+    // (tables size their columns by what the frame before contained).
+    if (openTab_ != which) settleFrames_ = 2;
+    openTab_ = which;
+    if (ImGui::BeginChild("contents")) contents();
+    ImGui::EndChild();
+    ImGui::EndTabItem();
+  }
+
+  void sidebar() {
+    if (hasPatch_) patchHeader();
+    // Room for the selection below the tabs: its three rows at most.
+    const float footer = hasPatch_ ? 3.0f * ImGui::GetFrameHeightWithSpacing() + 2.0f * ImGui::GetStyle().ItemSpacing.y + 2.0f
+                                   : 0.0f;
+    if (ImGui::BeginChild("tabs", {0.0f, -footer})) {
+      if (ImGui::BeginTabBar("sections")) {
+        if (hasPatch_) {
+          tab(Tab::Patch, [this] { patchSection(); });
+          // (Only the patches over the curved domain have ribbons to constrain.)
+          if (isCurvedDomain()) tab(Tab::Ribbons, [this] { constraintSection(); });
+          else if (wantedTab_ == Tab::Ribbons) wantedTab_.reset();
+          tab(Tab::Inspect, [this] { inspectSection(); });
+        } else {
+          wantedTab_.reset();
+        }
+        tab(Tab::View, [this] {
+          if (hasPatch_) showSection();
+          displaySection();
+          if (hasPatch_) {
+            ImGui::SeparatorText("Editing");
+            ImGui::Checkbox("Tap selects", &editor.clickSelects);
+            ImGui::SetItemTooltip("Select and drag with a plain click or tap, without holding Shift");
+          }
+          appearanceSection();
+        });
+        ImGui::EndTabBar();
+      }
+    }
+    ImGui::EndChild();
+    if (hasPatch_) editingSection();
+    if (settleFrames_ > 0) {
+      --settleFrames_;
+      requestRedraw();
+    }
+  }
+
+  // What is shown: the file, the size of the patch, and whether there are
+  // notes on it (which are among the messages).
+  void patchHeader() {
     const patch::Evaluation& e = *evaluation_;
-    ImGui::TextDisabled("%d sides, %zu triangles, %.0f ms", e.sides(), e.surface.triangles.size(), 1e3 * e.seconds);
-    // Notes on the patch are among the messages; here only that there are some.
+    ImGui::TextUnformatted(fileName_.c_str());
+    ImGui::TextDisabled("%d sides, %zu triangles, %.0f ms", sideCount(e), e.surface.triangles.size(), 1e3 * e.seconds);
     if (!e.warning.empty()) {
       const auto notes = 1 + std::count(e.warning.begin(), e.warning.end(), '\n');
       const std::string label = std::to_string(notes) + (notes == 1 ? " note" : " notes") + " - see Messages";
@@ -1404,6 +1471,10 @@ private:
       ImGui::PopStyleColor();
       ImGui::SetItemTooltip("%s", e.warning.c_str());
     }
+  }
+
+  void patchSection() {
+    ImGui::PushID("patch");
 
     // Every type the model can be shown as; a curve loop can also become a
     // curved-domain patch, with ribbons generated from its curves.
@@ -1428,8 +1499,12 @@ private:
     }
     if (ImGui::SliderInt("Resolution", &settings_.resolution, 4, 80)) evaluate(patch::Change::Everything);
 
-    if (hasTemplateNet()) templateControls();
+    if (hasTemplateNet()) {
+      ImGui::SeparatorText("Template");
+      templateControls();
+    }
     if (isCurvedDomain()) {
+      ImGui::SeparatorText("Blending");
       bool changed = false;
       // The blends of the ribbons, which the template patch does not use (it
       // has its own exterior control points, fitted to the ribbons).
@@ -1447,14 +1522,12 @@ private:
     }
 
     if (isTransfinite()) {
-      if (ImGui::TreeNode("Ribbon lengths")) {
-        ImGui::TextDisabled("Length of each side's cross-tangent");
-        std::vector<patch::Side>& sides = model_.loops[0];
-        for (std::size_t i = 0; i < sides.size(); ++i) {
-          const std::string label = "Side " + std::to_string(i);
-          if (slider(label.c_str(), sides[i].multiplier, 0.0, 3.0)) edited(patch::Change::Interior);
-        }
-        ImGui::TreePop();
+      ImGui::SeparatorText("Ribbon lengths");
+      ImGui::SetItemTooltip("Length of each side's cross-tangent");
+      std::vector<patch::Side>& sides = model_.loops[0];
+      for (std::size_t i = 0; i < sides.size(); ++i) {
+        const std::string label = "Side " + std::to_string(i);
+        if (slider(label.c_str(), sides[i].multiplier, 0.0, 3.0)) edited(patch::Change::Interior);
       }
       if (settings_.type == patch::PatchType::Midpoint) {
         // The central point is automatic until the user takes it over; it
@@ -1473,7 +1546,6 @@ private:
   // which scale and shear the cross-derivatives within the tangent planes
   // that the ribbons give.
   void constraintSection() {
-    ImGui::SeparatorText("Constrained ribbons");
     ImGui::PushID("constraints");
     // (Kept alive here: what follows may evaluate the patch anew.)
     const std::shared_ptr<const patch::Evaluation> shown = evaluation_;
@@ -1486,6 +1558,7 @@ private:
       return;
     }
 
+    ImGui::SeparatorText("Show");
     const auto selected = selectedControlVector();
     bool vectors = ImGui::Checkbox("Control vectors", &showVectors_);
     ImGui::SetItemTooltip("The cross-derivative of every side at the places where its scaling and shearing\n"
@@ -1505,17 +1578,20 @@ private:
       if (showVectors_) style.handles = true;  // they are drawn with the control points
       showControlVectors(selected);
     }
-    // Only while a side has a ribbon of its own: alpha and beta other than 1 and 0.
-    if (std::any_of(e.constraints.begin(), e.constraints.end(),
-                    [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); })) {
-      ImGui::Checkbox("Constrained nets", &showConstrainedNets_);
-      ImGui::SetItemTooltip("The control nets of the scaled and sheared ribbons, which the patch is blended from,\n"
-                            "drawn fainter than the nets of the ribbons as given.\n"
-                            "(In the exact form they have a higher degree, and so more points.)");
-    }
+    // Alive only while a side has a ribbon of its own: alpha and beta other
+    // than 1 and 0.  (Always there, so that nothing moves when that changes.)
+    ImGui::BeginDisabled(std::none_of(e.constraints.begin(), e.constraints.end(),
+                                      [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
+    ImGui::Checkbox("Constrained nets", &showConstrainedNets_);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("The control nets of the scaled and sheared ribbons, which the patch is blended from,\n"
+                          "drawn fainter than the nets of the ribbons as given.\n"
+                          "(In the exact form they have a higher degree, and so more points.)\n"
+                          "Available once a side is scaled or sheared.");
 
+    ImGui::SeparatorText("Constrained ribbon");
     using Settings = patch::Settings;
-    bool changed = combo("Ribbon form", settings_.constraintForm,
+    bool changed = combo("Form", settings_.constraintForm,
                          {Settings::ConstraintForm::ExactG1, Settings::ConstraintForm::ApproxNG1}, kFormNames);
     ImGui::SetItemTooltip("How a scaled and sheared ribbon is represented.\n"
                           "Exact: degree raised (6 for cubics), the tangent plane kept exactly.\n"
@@ -1534,6 +1610,7 @@ private:
     }
     if (changed) evaluate(patch::Change::Everything);
 
+    ImGui::SeparatorText("Scaling and shearing");
     if (ImGui::Button("Initial placement")) placeRibbons(placeAlphaOnly_);
     ImGui::SetItemTooltip("Set the scaling and shearing of every side from the domain: the second control row\n"
                           "of a ribbon is put where the patch has its h = 1 / cross-degree isoline");
@@ -1574,7 +1651,8 @@ private:
     // One row per side: the ranges of its functions and the buttons that
     // give them more freedom; the rest is in the tooltip of the row.
     int elevate = -1, refine = -1;
-    if (ImGui::TreeNode("Sides")) {
+    ImGui::SeparatorText("Sides");
+    {
       const bool approximate = shown_.constraintForm == Settings::ConstraintForm::ApproxNG1;
       double worstAngle = 0;
       int worstSide = -1;
@@ -1639,7 +1717,6 @@ private:
       if (approximate && worstSide >= 0)
         ImGui::SetItemTooltip("The largest angle between the tangent planes of an approximate ribbon\nand of the ribbon as given");
       else if (approximate) ImGui::TextDisabled("No side is constrained: nothing approximated");
-      ImGui::TreePop();
     }
     ImGui::PopID();
     if (elevate >= 0) constrain([&] { patch::elevateScalars(model_, *evaluation_, elevate); });
@@ -1752,6 +1829,8 @@ private:
     }
 
     ImGui::Checkbox("Domain window", &showDomain_);
+    ImGui::SameLine();
+    ImGui::Checkbox("Messages", &showMessages_);
     ImGui::PopID();
   }
 
@@ -1788,7 +1867,6 @@ private:
   }
 
   void inspectSection() {
-    ImGui::SeparatorText("Inspect");
     ImGui::PushID("inspect");
     const patch::Evaluation& e = *evaluation_;
     bool changed = false;
@@ -1796,7 +1874,8 @@ private:
     ImGui::Checkbox("Pick & Examine", &examine_);
     ImGui::SetItemTooltip("Click a point of the surface or of the domain\nto see the values of the fields there");
 
-    ImGui::TextUnformatted("Iso-lines:");
+    ImGui::SeparatorText("Iso-lines");
+    ImGui::TextUnformatted("Drawn in:");
     ImGui::SameLine();
     ImGui::Checkbox("3D", &showSurfaceIso_);
     ImGui::SetItemTooltip("On the surface");
@@ -1864,13 +1943,13 @@ private:
   }
 
   void displaySection() {
-    ImGui::SeparatorText("Display");
+    ImGui::SeparatorText("Surface");
     af::panels::display(style);
   }
 
   // Sizes and colours of everything that is not the surface's shading.
   void appearanceSection() {
-    if (!ImGui::CollapsingHeader("Appearance")) return;
+    ImGui::SeparatorText("Appearance");
     ImGui::PushID("appearance");
     af::panels::markers(style);
     af::panels::opacity("Surface opacity", style.surfaceOpacity);
@@ -1920,11 +1999,10 @@ private:
     ImGui::PopID();
   }
 
+  // The selection, under the tabs.
   void editingSection() {
-    ImGui::SeparatorText("Editing");
+    ImGui::Separator();
     ImGui::PushID("editing");
-    ImGui::Checkbox("Tap selects", &editor.clickSelects);
-    ImGui::SetItemTooltip("Select and drag with a plain click or tap, without holding Shift");
     if (const std::optional<patch::Handle> selected = selectedControlPoint()) {
       const patch::Handle& h = *selected;
       if (h.kind == patch::Handle::Center) ImGui::TextUnformatted("Central control point");
@@ -1972,7 +2050,8 @@ private:
         ImGui::SetItemTooltip("The scaling and the shearing of the cross-derivative there");
       }
     } else {
-      ImGui::TextDisabled("Shift-click a control point.");
+      ImGui::TextDisabled(showVectors_ ? "Shift-click a control point or the tip\nof a control vector to edit it."
+                                       : "Shift-click a control point to edit it.");
     }
     ImGui::PopID();
   }
@@ -2186,7 +2265,7 @@ private:
         "surfaceIsolines, "
         "controlVectors, freeCorners, tangentPlanes, constrainedNets (the control vectors of constrained ribbons; "
         "those at the corners as handles; the planes the vectors are confined to; the control nets of the "
-        "constrained ribbons), messages (the Messages window)}.",
+        "constrained ribbons), messages (the Messages window), tab: patch|ribbons|inspect|view (of the sidebar)}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
           const int depth = args.value("templateDepth", templateDepth_);
@@ -2202,6 +2281,8 @@ private:
           const bool planes = args.value("tangentPlanes", showPlanes_);
           const bool constrainedNets = args.value("constrainedNets", showConstrainedNets_);
           const bool messages = args.value("messages", showMessages_);
+          const std::optional<Tab> tabWanted =
+              args.contains("tab") ? std::optional<Tab>(parse<Tab>(args["tab"], kTabNames, "tab")) : std::nullopt;
           const bool nets = args.value("ribbonNets", showRibbonNets_);
           const bool netsChanged = nets != showRibbonNets_;
           showRibbonNets_ = nets;
@@ -2222,6 +2303,7 @@ private:
           showPlanes_ = planes;
           showConstrainedNets_ = constrainedNets;
           showMessages_ = messages;
+          if (tabWanted) wantedTab_ = tabWanted;
 
           setTemplateSettings(settings_);
           if (netsChanged || settings_ != shown_) modelChanged(patch::Change::Everything);

@@ -16,6 +16,12 @@ C++ runs in the browser (WebAssembly) and on the desktop.
 
 ## What it does
 
+The sidebar has four tabs — **Patch** (type, resolution and how the patch
+is blended), **Ribbons** (constrained ribbons; for the patches over the
+curved domain), **Inspect** (iso-lines, Pick & Examine) and **View** (what
+is drawn, shading, sizes and colours) — and under them, always in sight, the
+selected control point or control vector with its coordinates.
+
 - **Reads** curve loops (`.lop`), Generalized Bezier control nets (`.gbp`) and
   ribbon files (`.mgbs`, `.gbs`, `.ngbs`, `.cgb`, `.mlp`), as the two libraries define
   them; also meshes (`.obj`, `.ply`, `.stl`, `.off`) and Bezier surfaces
@@ -52,8 +58,7 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   cross-derivative of the side is `alpha D + beta R_s` — the given one, `D`,
   scaled by `alpha(s)`, plus the derivative of the boundary curve times
   `beta(s)`, a shear. Whatever these two functions are, the patch keeps its
-  G1 connection to the surface the ribbon came from. Under *Constrained
-  ribbons*:
+  G1 connection to the surface the ribbon came from. In the *Ribbons* tab:
   - *Control vectors* draws the cross-derivative of every side where its
     scalars are controlled (one vector per coefficient, at its Greville
     abscissa) as an arrow from the boundary to the second control row,
@@ -67,7 +72,7 @@ C++ runs in the browser (WebAssembly) and on the desktop.
     control point: it stays in the tangent plane, under the pointer, and
     the patch follows without being meshed again. The vectors at the corners
     of a side move only with *Free corners*. A selected vector also has its
-    tip, `alpha` and `beta` as numbers under *Editing*.
+    tip, `alpha` and `beta` as numbers at the bottom of the sidebar.
   - *Initial placement* sets `alpha` and `beta` of every side from the
     domain, so that the second control row of a ribbon lies where the patch
     has its `h = 1 / cross-degree` isoline — or `alpha` only, the rule of the
@@ -90,7 +95,7 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   they are applied when the file is loaded. Sides merged at smooth corners
   and closed sides (holes) are constrained like the others.
 - **Inspects the construction.** The *Domain* window shows the parametric
-  domain, in white, and its mesh on request (*Wireframe*). Under *Inspect*, tick what to see as iso-lines, on the
+  domain, in white, and its mesh on request (*Wireframe*). In the *Inspect* tab, tick what to see as iso-lines, on the
   surface and in the domain at once: the distance parameter `h` and the side
   parameter `s` of the selected side, of its two neighbours, or of all sides;
   the blend functions of sides and of the selected control point; the
@@ -115,7 +120,7 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   values of its corners are interpolated linearly, as for the iso-lines, and
   *Snap to mesh vertex* shows the computed values of the nearest vertex
   instead. The point stays picked while the patch is edited.
-- **Shows what you ask for** (*Show*): control points and nets, the inner
+- **Shows what you ask for** (*View* tab, *Show*): control points and nets, the inner
   rows of the ribbons' nets, the ribbons themselves as translucent surfaces
   in their side's colour, the boundary curves, and — for curved-domain
   patches — the medial-axis template on the surface (3D) and in the domain
@@ -123,7 +128,7 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   parametric medial axis (MAT) as traced, the template of the previous
   depth, or the base template of depth 2. The Domain window has its own switches for its wireframe and its
   iso-lines.
-- **Keeps a list of messages** (*View > Messages*): the notes of the
+- **Keeps a list of messages** (*View > Messages*, or *Messages* in the *View* tab): the notes of the
   libraries on the patch — a tolerance that is not met, constraints that
   were left out, a side that could not be placed —, errors, and what was
   loaded. The sidebar only says that the patch on screen has notes; a click
@@ -144,7 +149,7 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   green, the interior yellow, the middle row blue; an edge takes the colour
   of its higher-ranking end (red < green < yellow < blue). Sizes, all of
   these colours, and the opacity of the surface and of the control structure
-  can be changed under *Appearance*.
+  can be changed in the *View* tab (*Appearance*).
 
 **Mouse:** drag rotates, right-drag pans, the wheel zooms — in the main view
 and in the Domain window. **Editing:** Shift-click a control point, then
