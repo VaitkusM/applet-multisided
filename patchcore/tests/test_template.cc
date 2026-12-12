@@ -318,3 +318,36 @@ TEST_CASE("template types: fields") {
       CHECK(largest > 0.05);
     }
 }
+
+// The biharmonic guide reads the cross-derivatives of the ribbons along the
+// boundary; an interior update must give it those of the ribbons as they are
+// now — as it does for a patch with constraints, whose ribbons the library
+// rebuilds (identity scalars leave them the given ones, to the bit).
+TEST_CASE("template types: an interior update of a ribbon reaches the biharmonic guide") {
+  for (const char* file : {"patch-1.mgbs", "VShape.ngbs"}) {
+    INFO(std::string(file));
+    const PatchModel original = samples::load(file);
+    Settings settings = settingsFor(PatchType::HybridGBS, hybridDepth(original), 8);
+    settings.templateInterior = Settings::TemplateInterior::GuideBiharmonic;
+    PatchModel moved = original;
+    const Handle handle{Handle::Control, 0, 1, 1, 1};
+    const af::Vec3 size = Evaluator().evaluate(original, settings)->surface.bounds().size();
+    REQUIRE(move(moved, handle, position(moved, handle) + 0.1 * af::Vec3(0.0, 0.0, size.norm())) == Change::Interior);
+
+    // Without constraints ...
+    Evaluator plain;
+    const auto before = plain.evaluate(original, settings);
+    const auto updated = plain.evaluate(moved, settings, Change::Interior);
+    CHECK(samples::distance(updated->surface.points, before->surface.points) > 1e-4 * size.norm());
+    // ... and with scalars that are 1 and 0.
+    Evaluator constrained;
+    PatchModel same = original;
+    setConstantScalars(same, *constrained.evaluate(original, settings), 1.0, 0.0);
+    constrained.evaluate(same, settings, Change::Interior);
+    PatchModel sameMoved = moved;
+    sameMoved.constraints = same.constraints;
+    sameMoved.constraintStructure = same.constraintStructure;
+    const auto reference = constrained.evaluate(sameMoved, settings, Change::Interior);
+    CHECK(samples::distance(updated->surface.points, reference->surface.points) < 1e-9 * size.norm());
+  }
+}

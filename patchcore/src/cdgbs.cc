@@ -739,6 +739,26 @@ private:
     if (!input.load(scratch) || !sameShape(scratch.ribbons, constrained ? surf_->direction_ribbons : surf_->ribbons))
       return false;
     (constrained ? surf_->direction_ribbons : surf_->ribbons) = std::move(scratch.ribbons);
+    // The cross-derivatives sampled along the boundary, which the biharmonic
+    // surface reads (a guide of the template patches), follow the ribbons:
+    // SurfGBS::apply_constraints() brings them up to date in constrain(), but
+    // only for a patch with constraints.  The same for one without.
+    if (!constrained) {
+      SurfGBS& surf = *surf_;
+      for (std::size_t loop = 0; loop < surf.ribbons.size() && loop < surf.boundary_crossderivatives.size() &&
+                                 loop < surf.domain_boundary_params.size(); ++loop)
+        for (std::size_t side = 0; side < surf.ribbons[loop].size() && side < surf.boundary_crossderivatives[loop].size() &&
+                                   side < surf.domain_boundary_params[loop].size(); ++side) {
+          const auto& params = surf.domain_boundary_params[loop][side];
+          auto& cross = surf.boundary_crossderivatives[loop][side];
+          if (cross.size() != params.size()) continue;
+          for (std::size_t i = 0; i < params.size(); ++i) {
+            Geometry::VectorMatrix derivatives;
+            surf.ribbons[loop][side].eval(params[i], 0.0, 1, derivatives);
+            cross[i] = Eigen::Vector3d(derivatives[0][1][0], derivatives[0][1][1], derivatives[0][1][2]);
+          }
+        }
+    }
     // The Displacement GBS correction is computed along with the blends:
     // constrain() computes them anew.
     if (surf_->displacement) surf_->blend_functions.clear();
