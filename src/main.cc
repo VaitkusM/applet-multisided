@@ -145,13 +145,13 @@ constexpr double kMinNg1Tolerance = 0.001, kMaxNg1Tolerance = 5.0;  // degrees
 constexpr int kMaxNg1Refinements = 6;
 
 const af::Vec3 kDomainBackground{0.13, 0.14, 0.17};
-const af::Vec3 kDomainColor{0.55, 0.6, 0.7};
+const af::Vec3 kDomainColor{1.0, 1.0, 1.0};
 const af::Vec3 kNeutralColor{0.85, 0.85, 0.85};  // sides of a patch whose colours mean something else
 const af::Vec3 kSideColor{1.0, 0.45, 0.7};       // the selected side, in the domain
-// The parametric medial axis under the template: dark on the light surface,
-// light in the dark domain view.
+// The parametric medial axis under the template: dark, on the light surface
+// and on the white domain.
 const af::Vec3 kSurfaceAxisColor{0.2, 0.2, 0.2};
-const af::Vec3 kDomainAxisColor{0.92, 0.92, 0.92};
+const af::Vec3 kDomainAxisColor{0.2, 0.2, 0.2};
 const af::Vec3 kPickColor{1.0, 0.0, 0.0};        // the point picked to examine
 
 constexpr const char* kHelp =
@@ -261,8 +261,9 @@ private:
   int templateDepth_ = 4;
   // What is drawn under the template, fainter, to compare it with.
   patch::Settings::TemplateOverlay templateOverlay_ = patch::Settings::TemplateOverlay::None;
-  bool showDomainMesh_ = true;       // the triangles of the domain, as wireframe
-  bool showDomainIso_ = true;        // the iso-lines in the domain (those on the surface stay)
+  bool showDomainMesh_ = false;      // the triangles of the domain, as wireframe
+  bool showDomainIso_ = true;        // the iso-lines in the domain
+  bool showSurfaceIso_ = true;       // the iso-lines on the surface
 
   // The inspector: which fields are drawn as iso-lines.
   Inspector inspector_;
@@ -1259,6 +1260,7 @@ private:
     }
     surfaceIso_->width = domainIso_->width = look_.isoWidth;
     domainIso_->visible = showDomainIso_;
+    surfaceIso_->visible = showSurfaceIso_;
     ribbons_->visible = showRibbonSurfaces_;
     // The picked point, a little larger than the control points.
     for (const auto& mark : {surfaceMark_, domainMark_}) {
@@ -1794,6 +1796,14 @@ private:
     ImGui::Checkbox("Pick & Examine", &examine_);
     ImGui::SetItemTooltip("Click a point of the surface or of the domain\nto see the values of the fields there");
 
+    ImGui::TextUnformatted("Iso-lines:");
+    ImGui::SameLine();
+    ImGui::Checkbox("3D", &showSurfaceIso_);
+    ImGui::SetItemTooltip("On the surface");
+    ImGui::SameLine();
+    ImGui::Checkbox("2D", &showDomainIso_);
+    ImGui::SetItemTooltip("In the Domain window (also switched there)");
+
     const int sides = sideCount(e);
     changed |= ImGui::SliderInt("Side", &inspector_.side, 0, std::max(sides - 1, 0));
 
@@ -1997,9 +2007,13 @@ private:
         const af::Vec2& middle = side[side.size() / 2];
         const af::Vec3 pixel = domainView_.project({middle.x(), middle.y(), 0.0});
         const std::string label = std::to_string(i);
-        drawList->AddText({float(pixel.x()) + 4.0f, float(pixel.y()) + 2.0f},
+        // Light on a dark rim, to be read on the white domain and beside it.
+        const ImVec2 at{float(pixel.x()) + 4.0f, float(pixel.y()) + 2.0f};
+        for (const ImVec2 offset : {ImVec2{-1, 0}, ImVec2{1, 0}, ImVec2{0, -1}, ImVec2{0, 1}})
+          drawList->AddText({at.x + offset.x, at.y + offset.y}, IM_COL32(20, 20, 20, 255), label.c_str());
+        drawList->AddText(at,
                           marked && int(i) == inspector_.side ? IM_COL32(255, 130, 190, 255)
-                                                              : IM_COL32(230, 230, 230, 255),
+                                                              : IM_COL32(240, 240, 240, 255),
                           label.c_str());
       }
     }
@@ -2169,6 +2183,7 @@ private:
         "patch.show",
         "Switch what is drawn: any of {ribbonNets, ribbonSurfaces, ribbonLength, boundaryCurves, template3d, template2d, "
         "templateDepth, templateOverlay: none|mat|previousDepth|base, domainWindow, domainWireframe, domainIsolines, "
+        "surfaceIsolines, "
         "controlVectors, freeCorners, tangentPlanes, constrainedNets (the control vectors of constrained ribbons; "
         "those at the corners as handles; the planes the vectors are confined to; the control nets of the "
         "constrained ribbons), messages (the Messages window)}.",
@@ -2200,6 +2215,7 @@ private:
           showDomain_ = args.value("domainWindow", showDomain_);
           showDomainMesh_ = args.value("domainWireframe", showDomainMesh_);
           showDomainIso_ = args.value("domainIsolines", showDomainIso_);
+          showSurfaceIso_ = args.value("surfaceIsolines", showSurfaceIso_);
           const auto selectedVector = selectedControlVector();
           showVectors_ = vectors;
           freeCorners_ = corners;

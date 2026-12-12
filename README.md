@@ -90,14 +90,16 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   they are applied when the file is loaded. Sides merged at smooth corners
   and closed sides (holes) are constrained like the others.
 - **Inspects the construction.** The *Domain* window shows the parametric
-  domain with its mesh. Under *Inspect*, tick what to see as iso-lines, on the
+  domain, in white, and its mesh on request (*Wireframe*). Under *Inspect*, tick what to see as iso-lines, on the
   surface and in the domain at once: the distance parameter `h` and the side
   parameter `s` of the selected side, of its two neighbours, or of all sides;
   the blend functions of sides and of the selected control point; the
   deficiency of the blend sum — whatever the patch type has. The levels are
   evenly spaced or listed explicitly (`0.1 0.25 0.5`). h-lines are blue,
   s-lines red, blends dark magenta, the deficiency dark turquoise; lines of
-  sides other than the selected one are drawn lighter. While the weight
+  sides other than the selected one are drawn a little lighter. The
+  iso-lines can be switched off on the surface (*3D*) and in the domain
+  (*2D*) separately. While the weight
   deficiency is shown, its minimum and maximum are printed too. *Level surf.*
   lifts the domain by one of the shown fields (a level surface).
 - **Examines a point.** With *Pick & Examine* switched on, a click on the

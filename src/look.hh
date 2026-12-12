@@ -67,10 +67,11 @@ struct Look {
   }
 
   // The colour of the iso-lines of field type `type` (a FieldType as int):
-  // in full for the selected side, lighter for the other sides.
+  // in full for the selected side, a little lighter for the other sides —
+  // still clearly lines of that colour, also on a white domain.
   af::Vec3 fieldColor(int type, bool emphasized) const {
     const af::Vec3& color = fieldColors[std::size_t(type) % fieldColors.size()];
-    return emphasized ? color : af::Vec3(0.5 * color + af::Vec3::Constant(0.5));
+    return emphasized ? color : af::Vec3(0.72 * color + af::Vec3::Constant(0.28));
   }
 
   // A colour for something drawn under its like for comparison: duller.
