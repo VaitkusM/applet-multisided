@@ -49,7 +49,7 @@ void Multisided::examinedValues(const Examined& x) {
     else ImGui::TextDisabled("-");
   };
   const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
-  if (ImGui::BeginTable("sides", mu ? 6 : 4, flags)) {
+  if (ImGui::BeginTable("sides", mu ? 6 : x.hasBlends ? 4 : 3, flags)) {
     ImGui::TableSetupColumn("side");
     ImGui::TableSetupColumn("s");
     ImGui::TableSetupColumn("h");
@@ -57,7 +57,7 @@ void Multisided::examinedValues(const Examined& x) {
       ImGui::TableSetupColumn("no mu");
       ImGui::TableSetupColumn("with mu");
       ImGui::TableSetupColumn("with mu, norm.");
-    } else {
+    } else if (x.hasBlends) {
       ImGui::TableSetupColumn("blend");
     }
     ImGui::TableHeadersRow();
@@ -75,10 +75,14 @@ void Multisided::examinedValues(const Examined& x) {
         cell(side.plain);
         cell(side.blend);
         cell(blendShare);
-      } else {
+      } else if (x.hasBlends) {
         cell(side.blend);
       }
     }
+    // (No sums where there is nothing to sum: s and h only.)
+    if (!mu && !x.hasBlends) {
+      ImGui::EndTable();
+    } else {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::TextUnformatted("sum");
@@ -92,6 +96,7 @@ void Multisided::examinedValues(const Examined& x) {
       cell(blendTotal);
     }
     ImGui::EndTable();
+    }
   }
   if (mu) {
     ImGui::TextDisabled("(?) the columns");
@@ -266,11 +271,21 @@ void Multisided::patchTab() {
     templateControls();
   }
   if (isCurvedDomain()) {
-    ImGui::SeparatorText("Blending");
+    const bool biharmonic = settings_.type == patch::PatchType::CurvedDomainBiharmonic;
+    ImGui::SeparatorText(biharmonic ? "Domain" : "Blending");
+    if (biharmonic) {
+      ImGui::TextDisabled("(?) what this patch is");
+      ImGui::SetItemTooltip("The discrete biharmonic surface over the mesh of the curved domain: it takes the\n"
+                            "boundary curves and the cross-derivatives of the ribbons (their first two rows)\n"
+                            "as its boundary conditions. It is not blended from control points, so it has\n"
+                            "local parameters (s, h) but no blend functions; the cross-derivatives are met\n"
+                            "the better the finer the mesh (Resolution).");
+    }
     bool changed = false;
     // The blends of the ribbons, which the template patch does not use (it
-    // has its own exterior control points, fitted to the ribbons).
-    if (settings_.type != patch::PatchType::TemplateGBS) {
+    // has its own exterior control points, fitted to the ribbons), and the
+    // biharmonic surface neither (it is not blended at all).
+    if (settings_.type != patch::PatchType::TemplateGBS && settings_.type != patch::PatchType::CurvedDomainBiharmonic) {
       // The mu weights of the blends: the library's corner-based ones or
       // the base-refined variant.
       int mu = settings_.baseRefinedMu ? 1 : 0;

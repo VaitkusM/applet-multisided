@@ -277,7 +277,7 @@ void forEachReproducible(Visit visit) {
 
 const PatchType SB = PatchType::SideBased, GC = PatchType::GeneralizedCoons, MP = PatchType::Midpoint,
                 GB = PatchType::GeneralizedBezier, CD = PatchType::CurvedDomainGBS, TG = PatchType::TemplateGBS,
-                HG = PatchType::HybridGBS;
+                HG = PatchType::HybridGBS, BH = PatchType::CurvedDomainBiharmonic;
 const std::vector<Digest> kDigests{
 #include "digests.inc"
 };
@@ -285,7 +285,7 @@ const std::vector<Digest> kDigests{
 }  // namespace
 
 TEST_CASE("print the digests" * doctest::skip()) {
-  const char* names[] = {"SB", "GC", "MP", "GB", "CD", "TG", "HG"};
+  const char* names[] = {"SB", "GC", "MP", "GB", "CD", "TG", "HG", "BH"};
   forEachReproducible([&](const char* file, PatchType type) {
     const Digest d = digestOf(file, type);
     std::printf("    {\"%s\", %s, %zu, {%.15g, %.15g, %.15g}},\n", file, names[int(type)], d.vertices, d.sum.x(),

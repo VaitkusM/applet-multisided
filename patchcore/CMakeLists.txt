@@ -40,6 +40,7 @@ patchcore_program(patchcli cli/patchcli.cc)
 # The tests compare against the libraries used directly, so they link them too.
 patchcore_program(patchcore_tests
   tests/main.cc
+  tests/test_biharmonic.cc
   tests/test_constraints.cc
   tests/test_formats.cc
   tests/test_groups.cc

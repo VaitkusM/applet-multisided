@@ -28,6 +28,7 @@ inline constexpr std::array kTypeNames{
     Name{"Curved-domain GBS", "curvedDomainGBS"},
     Name{"Template GBS", "templateGBS"},
     Name{"Hybrid GBS", "hybridGBS"},
+    Name{"Biharmonic", "biharmonic"},
 };
 // Indexed by patch::Settings::TemplateType and TemplateInterior.
 inline constexpr std::array kTemplateTypeNames{
@@ -156,6 +157,10 @@ inline constexpr const char* kHelp =
     "functions and the deficiency of their sum. Lines of the selected side "
     "are drawn in the full colour, those of other sides lighter. The levels "
     "are evenly spaced, or the values you list.\n\n"
+    "Biharmonic: the biharmonic surface over the curved domain. "
+    "It takes the boundary curves and the cross-derivatives of the ribbons as "
+    "boundary conditions and is not blended from control points: it has the "
+    "local parameters s and h, but no blend functions.\n\n"
     "Template GBS and Hybrid GBS: patches over the curved domain with interior "
     "control points, which belong to the medial-axis template of the domain "
     "(\"Template depth\" in the Patch tab). The Template patch has its own "

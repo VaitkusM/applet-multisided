@@ -410,7 +410,7 @@ private:
     const bool curveLoop = model_.loops.size() == 1 && !model_.net;
     if (curveLoop && std::find(types.begin(), types.end(), patch::PatchType::CurvedDomainGBS) == types.end())
       types.insert(types.end(), {patch::PatchType::CurvedDomainGBS, patch::PatchType::TemplateGBS,
-                                 patch::PatchType::HybridGBS});
+                                 patch::PatchType::HybridGBS, patch::PatchType::CurvedDomainBiharmonic});
     return types;
   }
 

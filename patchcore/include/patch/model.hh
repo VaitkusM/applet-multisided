@@ -29,12 +29,19 @@ enum class PatchType {
   /// from the medial-axis template of the domain (libcdgbs):
   TemplateGBS,        ///< the template patch, which approximates the ribbons with the template's own exterior
   HybridGBS,          ///< the Hybrid GBS patch: the ribbons as in CurvedDomainGBS, the template's interior
+  /// The biharmonic surface over the same curved domain (libcdgbs): the
+  /// discrete solution of the biharmonic equation on the domain mesh that
+  /// takes the boundary curves and the cross-derivatives of the ribbons —
+  /// their first two rows — as boundary conditions.  It is not blended from
+  /// control points: it has local parameters, but no blend functions.
+  CurvedDomainBiharmonic,
 };
 
 /// The types evaluated over libcdgbs's curved domain, from ribbons with at
 /// least two rows; they take every loop of the model.
 constexpr bool overCurvedDomain(PatchType type) {
-  return type == PatchType::CurvedDomainGBS || type == PatchType::TemplateGBS || type == PatchType::HybridGBS;
+  return type == PatchType::CurvedDomainGBS || type == PatchType::TemplateGBS || type == PatchType::HybridGBS ||
+         type == PatchType::CurvedDomainBiharmonic;
 }
 /// The types with the interior control points of a template.
 constexpr bool hasTemplateNet(PatchType type) {
@@ -191,7 +198,7 @@ PatchModel load(std::string_view data, std::string_view format);
 ///  - SideBased, GeneralizedCoons, Midpoint: a single loop of 3 or more clamped
 ///    sides (only rows[0] is used; the ribbons are computed from the loop);
 ///  - GeneralizedBezier: a model with a `net` of consistent structure;
-///  - CurvedDomainGBS, TemplateGBS, HybridGBS: every side has at least two
+///  - CurvedDomainGBS, TemplateGBS, HybridGBS, CurvedDomainBiharmonic: every side has at least two
 ///    rows.  A curve loop does not qualify until generateRibbons() has been
 ///    called on it — there is no implicit ribbon generation.  (Whether the
 ///    domain has a template of the wanted depth is found out by evaluating.)
@@ -233,7 +240,7 @@ struct Handle {
 ///  - transfinite types: the boundary control points (row 0) of loop 0, and for
 ///    Midpoint the midpoint if PatchModel::midpoint is set;
 ///  - GeneralizedBezier: all control points of loop 0 and the centre;
-///  - CurvedDomainGBS, TemplateGBS, HybridGBS: all control points of all
+///  - the types overCurvedDomain(): all control points of all
 ///    loops (the ribbons; the interior control points of a template are not
 ///    part of the model until they are moved, see Evaluation::templateNet).
 /// Empty if `type` is not available for the model.

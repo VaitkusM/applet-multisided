@@ -22,7 +22,8 @@ std::vector<std::size_t> someVertices(std::size_t count) {
 }
 
 bool hasWeights(PatchType type) {
-  return type == PatchType::GeneralizedBezier || overCurvedDomain(type);
+  return type == PatchType::GeneralizedBezier ||
+         (overCurvedDomain(type) && type != PatchType::CurvedDomainBiharmonic);
 }
 
 }  // namespace
@@ -44,8 +45,11 @@ TEST_CASE("sideValues: agree with the fields, for every sample and type") {
         for (int side = 0; side < e->sides(loop); ++side) {
           s.push_back(e->field({FieldId::S, loop, side}));
           h.push_back(e->field({FieldId::H, loop, side}));
-          blend.push_back(e->field({FieldId::SideBlend, loop, side}));
+          // (The biharmonic surface is not blended: no such field, and 0 in sideValues().)
+          if (e->has(FieldId::SideBlend)) blend.push_back(e->field({FieldId::SideBlend, loop, side}));
+          else blend.emplace_back(h.back().size(), 0.0);
         }
+      CHECK(e->has(FieldId::SideBlend) == (type != PatchType::CurvedDomainBiharmonic));
       REQUIRE(s.size() == e->outline.size());
       const std::vector<double> deficiency =
           e->has(FieldId::Deficiency) ? e->field({FieldId::Deficiency}) : std::vector<double>{};
@@ -70,7 +74,8 @@ TEST_CASE("sideValues: agree with the fields, for every sample and type") {
           }
         }
         if (!deficiency.empty()) CHECK(1.0 - total == doctest::Approx(deficiency[vertex]).epsilon(1e-9));
-        else CHECK(total == doctest::Approx(1.0).epsilon(1e-9));
+        else if (e->has(FieldId::SideBlend)) CHECK(total == doctest::Approx(1.0).epsilon(1e-9));
+        else CHECK(total == 0.0);
       }
       CHECK_THROWS_AS(e->sideValues(e->surface.points.size()), af::Error);
     }

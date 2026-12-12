@@ -30,6 +30,7 @@ struct Examined {
   af::Vec2 domain = af::Vec2::Zero();
   af::Vec3 position = af::Vec3::Zero();
   std::vector<Side> sides;  // in the order of patch::Evaluation::outline
+  bool hasBlends = true;  // false: the patch is not blended (the biharmonic surface); `blend` means nothing
   bool hasDeficiency = false;
   // Blend of the control point selected for editing (patch::FieldId::ControlBlend), if there is one.
   std::optional<double> controlBlend;
@@ -82,6 +83,7 @@ inline Examined examine(const patch::Evaluation& e, const af::MeshPoint& at,
   result.at = at;
   result.domain = af::interpolate<af::Vec2>(at, triangles, e.domain);
   result.position = af::interpolate<af::Vec3>(at, triangles, e.surface.points);
+  result.hasBlends = e.has(patch::FieldId::SideBlend);
   result.hasDeficiency = e.has(patch::FieldId::Deficiency);
 
   // The values of the corners that count, weighted.

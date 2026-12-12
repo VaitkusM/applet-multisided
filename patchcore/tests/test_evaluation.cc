@@ -170,9 +170,18 @@ void checkFields(const Evaluation& e) {
         CHECK(std::abs(sAtStart) < 1e-9);
         CHECK(std::abs(sAtEnd - 1) < 1e-9);
       }
+      if (!e.has(FieldId::SideBlend)) continue;
       const auto blend = e.field({FieldId::SideBlend, l, i});
       for (std::size_t v = 0; v < vertices; ++v) total[v] += blend[v];
     }
+  // The biharmonic surface is not blended: it has the local parameters only.
+  if (!e.has(FieldId::SideBlend)) {
+    CHECK_FALSE(e.has(FieldId::Deficiency));
+    CHECK_FALSE(e.has(FieldId::ControlBlend));
+    CHECK_THROWS_AS(e.field({FieldId::SideBlend, 0, 0}), af::Error);
+    CHECK_THROWS_AS(e.field({FieldId::Deficiency}), af::Error);
+    return;
+  }
   if (e.has(FieldId::Deficiency)) {
     const auto deficiency = e.field({FieldId::Deficiency});
     for (std::size_t v = 0; v < vertices; ++v) total[v] += deficiency[v];
@@ -206,8 +215,10 @@ TEST_CASE("every offered combination evaluates, interpolates the boundary and ha
         const auto evaluation = evaluator.evaluate(model, settings);
         checkEvaluation(model, settings, *evaluation);
         checkFields(*evaluation);
+        CHECK(evaluation->has(FieldId::SideBlend) == (type != PatchType::CurvedDomainBiharmonic));
         CHECK(evaluation->has(FieldId::Deficiency) ==
-              (type == PatchType::Midpoint || type == PatchType::GeneralizedBezier || overCurvedDomain(type)));
+              (type == PatchType::Midpoint || type == PatchType::GeneralizedBezier ||
+               (overCurvedDomain(type) && type != PatchType::CurvedDomainBiharmonic)));
         CHECK(evaluation->midpoint.has_value() == (type == PatchType::Midpoint));
       }
     }

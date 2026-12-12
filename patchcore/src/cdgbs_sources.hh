@@ -335,4 +335,39 @@ private:
   bool hybrid_;
 };
 
+// The biharmonic surface over the curved domain.  It has the local
+// parameters of the domain and the ribbons of the sides (their cross-
+// derivatives are its boundary conditions, constrained or not), but it is
+// not blended: there are no blend functions of sides or control points.
+class BiharmonicSource final : public Source {
+public:
+  explicit BiharmonicSource(CdgbsSource gbs) : gbs_(std::move(gbs)) {}
+
+  int loops() const override { return gbs_.loops(); }
+  int sides(int loop) const override { return gbs_.sides(loop); }
+  bool has(FieldId::Kind kind) const override { return kind == FieldId::S || kind == FieldId::H; }
+  std::vector<double> field(const FieldId& id) const override { return gbs_.field(id); }  // (S or H, see has())
+  std::vector<SideValues> sideValues(std::size_t vertex) const override {
+    std::vector<SideValues> values = gbs_.sideValues(vertex);
+    for (SideValues& v : values) {
+      v.blend = 0;
+      v.plain.reset();
+    }
+    return values;
+  }
+  std::vector<af::TriMesh> ribbonSurfaces(double length, int along, int across) const override {
+    return gbs_.ribbonSurfaces(length, along, across);
+  }
+  Scalars withControlVector(std::size_t side, const Scalars& scalars, double s, const af::Vec3& vector,
+                            int pinnedEnds) const override {
+    return gbs_.withControlVector(side, scalars, s, vector, pinnedEnds);
+  }
+  Scalars constantScalars(std::size_t side, double alpha, double beta) const override {
+    return gbs_.constantScalars(side, alpha, beta);
+  }
+
+private:
+  CdgbsSource gbs_;
+};
+
 }  // namespace patch::cdgbs

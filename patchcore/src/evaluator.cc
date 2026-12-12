@@ -57,7 +57,7 @@ Settings defaults(const PatchModel& model) {
   settings.type = offers(PatchType::GeneralizedBezier) ? PatchType::GeneralizedBezier
                   : offers(PatchType::CurvedDomainGBS) ? PatchType::CurvedDomainGBS
                                                        : PatchType::Midpoint;
-  if (settings.type != PatchType::CurvedDomainGBS) {
+  if (!overCurvedDomain(settings.type)) {
     settings.domain = domains(settings.type).front();
     settings.parameterization = parameterizations(settings.type).front();
   }

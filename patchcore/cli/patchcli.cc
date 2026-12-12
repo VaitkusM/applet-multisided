@@ -18,9 +18,9 @@ namespace {
 const char* const kUsage =
     "usage: patchcli <file> [options]\n"
     "  <file>               .lop, .gbp, .mgbs, .gbs, .ngbs, .cgb or .mlp\n"
-    "  --type <t>           sb | gc | mp | gb | cdgbs | template | hybrid  (default: the\n"
-    "                       model's default type; the last three generate the ribbons\n"
-    "                       of a curve loop first)\n"
+    "  --type <t>           sb | gc | mp | gb | cdgbs | template | hybrid | biharmonic\n"
+    "                       (default: the model's default type; the last four generate\n"
+    "                       the ribbons of a curve loop first)\n"
     "  --depth <n>          template, hybrid: depth of the template, 4 ... 10 (default:\n"
     "                       4, for hybrid the smallest that has room for the ribbons)\n"
     "  --res <n>            resolution (default 30)\n"
@@ -50,7 +50,8 @@ const TypeName kTypes[] = {{"sb", patch::PatchType::SideBased},
                            {"gb", patch::PatchType::GeneralizedBezier},
                            {"cdgbs", patch::PatchType::CurvedDomainGBS},
                            {"template", patch::PatchType::TemplateGBS},
-                           {"hybrid", patch::PatchType::HybridGBS}};
+                           {"hybrid", patch::PatchType::HybridGBS},
+                           {"biharmonic", patch::PatchType::CurvedDomainBiharmonic}};
 
 const char* nameOf(patch::PatchType type) {
   return std::find_if(std::begin(kTypes), std::end(kTypes), [&](const TypeName& t) { return t.type == type; })->name;

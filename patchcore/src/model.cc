@@ -115,7 +115,8 @@ std::vector<PatchType> availableTypes(const PatchModel& model) {
   const auto isRibbon = [](const Side& side) { return side.rows.size() >= 2; };
   if (std::all_of(model.loops.begin(), model.loops.end(),
                   [&](const auto& loop) { return std::all_of(loop.begin(), loop.end(), isRibbon); }))
-    types.insert(types.end(), {PatchType::CurvedDomainGBS, PatchType::TemplateGBS, PatchType::HybridGBS});
+    types.insert(types.end(), {PatchType::CurvedDomainGBS, PatchType::TemplateGBS, PatchType::HybridGBS,
+                               PatchType::CurvedDomainBiharmonic});
   return types;
 }
 

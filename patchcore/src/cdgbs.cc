@@ -274,6 +274,20 @@ public:
         notes << "The ribbons have more rows than a template of depth " << settings.patchDepth
               << " leaves room for: the interior control points get a negative weight in places. Depth "
               << hybridDepth(model) << " or more avoids that.\n";
+    } else if (settings.type == PatchType::CurvedDomainBiharmonic) {
+      // The library solves for the surface on the mesh of the domain.  (It
+      // reports a failed factorization on its message stream and goes on:
+      // what comes out is looked at.)
+      libcdgbs::Mesh mesh;
+      if (!surf_->evaluate_mesh_biharmonic(mesh, true) || mesh.n_vertices() != domain.points.size())
+        throw af::Error("the biharmonic surface could not be evaluated");
+      result.surface.points.reserve(domain.points.size());
+      for (std::size_t v = 0; v < domain.points.size(); ++v) {
+        const auto& q = mesh.point(mesh.vertex_handle(static_cast<unsigned int>(v)));
+        result.surface.points.emplace_back(q[0], q[1], q[2]);
+        if (!result.surface.points.back().allFinite())
+          throw af::Error("the biharmonic surface could not be evaluated: its linear system has no solution");
+      }
     } else {
       // The patch is the blend-weighted mean of the control points
       // (SurfGBS::evaluate_mesh_gbs, without the copy of the mesh).
@@ -315,6 +329,8 @@ public:
     if (withTemplate)
       result.source = std::make_shared<TemplateSource>(std::move(gbs), frame_, ofDomain_.stage,
                                                        settings.type == PatchType::HybridGBS);
+    else if (settings.type == PatchType::CurvedDomainBiharmonic)
+      result.source = std::make_shared<BiharmonicSource>(std::move(gbs));
     else result.source = std::make_shared<CdgbsSource>(std::move(gbs));
     return result;
   }

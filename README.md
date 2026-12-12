@@ -5,7 +5,8 @@ surface patch**: side-based, generalized Coons, midpoint and Generalized
 Bezier patches from [transfinite](https://github.com/salvipeter/transfinite),
 and Generalized B-spline patches over curved domains, with holes, from
 [libcdgbs](https://github.com/VaitkusM/libcdgbs) — also with the interior
-control points of a medial-axis template (Template GBS, Hybrid GBS).  Built on
+control points of a medial-axis template (Template GBS, Hybrid GBS), and the
+biharmonic surface over the same domain.  Built on
 [applet-framework](https://github.com/VaitkusM/applet-framework): the same
 C++ runs in the browser (WebAssembly) and on the desktop.
 
@@ -36,7 +37,8 @@ selected control point or control vector with its coordinates.
   only — and *Clear this list* empties it.
 - **Shows the same data as different patches.** *Type* switches between
   side-based, generalized Coons, midpoint, Generalized Bezier, curved-domain
-  GBS, Template GBS and Hybrid GBS patches, as far as the data allows; a curve
+  GBS, Template GBS, Hybrid GBS and biharmonic patches, as far
+  as the data allows; a curve
   loop gets ribbons generated for the patches over the curved domain. For the first four, *Domain* (regular, circular,
   angular polygon) and *Parameters* (bilinear, Wachspress, mean value,
   interconnected, parallel, constrained barycentric) offer every combination
@@ -45,6 +47,18 @@ selected control point or control vector with its coordinates.
   ribbon rows or the control net (yellow) are dragged in 3D; the patch follows
   while dragging. Transfinite ribbons have a length slider per side, and the
   midpoint patch a draggable central point.
+- **The biharmonic patch.** *Biharmonic* is libcdgbs's
+  biharmonic surface: the discrete solution of the biharmonic equation on
+  the mesh of the curved domain, with the boundary curves and the
+  cross-derivatives of the ribbons — their first two rows; further rows have
+  no effect — as boundary conditions. The boundary is interpolated; the
+  cross-derivatives are met the better the finer the mesh (*Resolution*).
+  It is a fair filling surface rather than a blend of control points: it has
+  the local parameters `s` and `h` of the domain, which the *Inspect* tab
+  and *Pick & Examine* show, but no blend functions, and so none of the
+  settings that shape blends (*Mu weights*, *Displacement eval.*). The
+  ribbons can be scaled and sheared as for the GBS patch (the *Ribbons*
+  tab), and holes are supported.
 - **Adds interior control.** *Template GBS* and *Hybrid GBS* are libcdgbs's
   patches with the interior control points of the medial-axis template of
   the curved domain. *Template depth* (4 to 8) sets how many there are,
@@ -194,6 +208,10 @@ scaled or sheared takes the control points it has to itself out of them (unless
 `firstHandle` again after constraining a side.
 
 ## Limits of this version
+
+- The biharmonic patch is computed anew — one sparse factorization — with
+  every change, also while a control point is dragged; on large meshes that
+  takes noticeably longer than the blended patches.
 
 - Template GBS and Hybrid GBS use libcdgbs's defaults for the smoothing
   order, the weight of the guide fit and the template's own `mu` rule; the

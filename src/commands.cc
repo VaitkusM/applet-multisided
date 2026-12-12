@@ -22,11 +22,11 @@ af::Json Multisided::examinationJson() const {
   for (const Examined::Side& side : x.sides)
     r["sides"].push_back({{"s", side.s},
                           {"h", side.h},
-                          {"blend", side.blend},
+                          {"blend", x.hasBlends ? af::Json(side.blend) : af::Json()},
                           {"blendNormalized", orNull(Examined::share(side.blend, blendTotal))},
                           {"plain", orNull(side.plain)},
                           {"plainNormalized", orNull(Examined::share(side.plain, plainTotal))}});
-  r["blendTotal"] = blendTotal;
+  r["blendTotal"] = x.hasBlends ? af::Json(blendTotal) : af::Json();
   r["plainTotal"] = orNull(plainTotal);
   r["deficiency"] = orNull(x.deficiency());
   r["controlBlend"] = orNull(x.controlBlend);

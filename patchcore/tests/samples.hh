@@ -33,7 +33,7 @@ inline std::vector<PatchType> with(std::vector<PatchType> types, std::initialize
 
 // The types over the curved domain, which every model with ribbons offers.
 inline const std::initializer_list<PatchType> kCurved{PatchType::CurvedDomainGBS, PatchType::TemplateGBS,
-                                                      PatchType::HybridGBS};
+                                                      PatchType::HybridGBS, PatchType::CurvedDomainBiharmonic};
 
 inline const std::vector<Sample> kSamples{
     {"cagd86.lop", 1, 5, kTransfinite},
