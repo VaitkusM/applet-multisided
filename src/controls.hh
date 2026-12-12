@@ -393,16 +393,16 @@ public:
           const bool emphasize = selected && selected->first == int(side) && selected->second == i;
           af::Vec3 from, to, half;
           if (emphasize) {
-            // A rectangle with room to move in, laid out along the boundary
-            // (which does not change with the vector) and sized by the
-            // vector as it was when it got selected.
+            // A parallelogram with room to move in, its edges along the two
+            // directions the vector is dragged in (handleAxes(): the given
+            // cross-derivative and the boundary), which do not change with
+            // the vector; sized by the vector as it was when it got selected.
             if (!frozen_ || frozen_->first != *selected) frozen_ = {*selected, extent};
             const double size = frozen_->second;
-            af::Vec3 across = vector.tangent - vector.tangent.dot(vector.normal) * vector.normal;
+            // (Where the ribbon lacks one of the directions: any in the plane.)
+            af::Vec3 across = vector.tangent, inward = vector.direction;
             if (!(across.norm() > 0)) across = vector.normal.unitOrthogonal();
-            across.normalize();
-            af::Vec3 inward = vector.normal.cross(across);
-            if (inward.dot(along) < 0) inward = -inward;
+            if (!(inward.norm() > 0)) inward = vector.normal.cross(across);
             from = vector.base - 0.3 * size * inward;
             to = vector.base + 1.6 * size * inward;
             half = 0.9 * size * across;

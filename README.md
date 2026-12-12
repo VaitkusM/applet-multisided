@@ -59,7 +59,8 @@ C++ runs in the browser (WebAssembly) and on the desktop.
     abscissa) as an arrow from the boundary to the second control row,
     lighter than the control nets. *Tangent planes* shows, around every
     arrow, a translucent strip of the plane it is confined to, and for the
-    selected vector a larger piece that stays put while the vector is
+    selected vector a larger piece, with its edges along the two drag
+    arrows described next, that stays put while the vector is
     edited. A selected vector has two arrows to drag it by, both in that
     plane: the red one scales it (`alpha`), the green one, along the
     boundary, shears it (`beta`). Shift-click a tip and drag it like a
