@@ -125,11 +125,11 @@ void Multisided::menuBar() {
         if (ImGui::MenuItem(sample)) openSample(sample);
       ImGui::EndMenu();
     }
-    // The files opened lately, here and in earlier sessions (see recent.hh).
+    // The files opened lately, here and in earlier sessions (af/recent.hh).
     if (ImGui::BeginMenu("Recent", !recent_.entries().empty())) {
-      std::optional<RecentFiles::Entry> chosen;  // opened after the loop: opening reorders the list
+      std::optional<af::RecentFiles::Entry> chosen;  // opened after the loop: opening reorders the list
       for (std::size_t i = 0; i < recent_.entries().size(); ++i) {
-        const RecentFiles::Entry& entry = recent_.entries()[i];
+        const af::RecentFiles::Entry& entry = recent_.entries()[i];
         ImGui::PushID(int(i));
         if (ImGui::MenuItem(entry.name.c_str(), entry.sample ? "sample" : nullptr)) chosen = entry;
         ImGui::PopID();

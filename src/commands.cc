@@ -412,7 +412,7 @@ void Multisided::addCommands() {
         if (args.contains("open")) {
           const std::int64_t index = args["open"].get<std::int64_t>();
           if (index < 0 || std::size_t(index) >= recent_.entries().size()) throw af::Error("there is no such recent file");
-          const RecentFiles::Entry entry = recent_.entries()[std::size_t(index)];  // (opening reorders the list)
+          const af::RecentFiles::Entry entry = recent_.entries()[std::size_t(index)];  // (opening reorders the list)
           if (entry.sample) load(sample(entry.name), true);
           else load(af::File{entry.name, entry.data});
         } else if (args.value("clear", false)) {
@@ -420,7 +420,7 @@ void Multisided::addCommands() {
         }
         af::Reply reply;
         reply.result["files"] = af::Json::array();
-        for (const RecentFiles::Entry& entry : recent_.entries())
+        for (const af::RecentFiles::Entry& entry : recent_.entries())
           reply.result["files"].push_back({{"name", entry.name}, {"sample", entry.sample}, {"bytes", entry.data.size()}});
         requestRedraw();
         return reply;

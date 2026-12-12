@@ -25,7 +25,6 @@
 #include "inspect.hh"
 #include "messages.hh"
 #include "names.hh"
-#include "recent.hh"
 
 #include <algorithm>
 #include <array>
@@ -147,7 +146,7 @@ private:
   bool showAbout_ = false;
 
   MessageLog messages_;  // behind the "Messages" window
-  RecentFiles recent_;   // behind File > Recent
+  af::RecentFiles recent_;   // behind File > Recent
 
   // Tell the user something: for a few seconds in the main view, and for
   // good in the list of messages.
@@ -228,7 +227,7 @@ private:
   }
 
   // One of the recent files, again.
-  void openRecent(const RecentFiles::Entry& entry) {
+  void openRecent(const af::RecentFiles::Entry& entry) {
     if (entry.sample) openSample(entry.name);
     else open(af::File{entry.name, entry.data});
   }
