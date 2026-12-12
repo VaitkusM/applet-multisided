@@ -20,6 +20,8 @@
 #include "controls.hh"
 #include "examine.hh"
 #include "inspect.hh"
+#include "messages.hh"
+#include "names.hh"
 
 #include <algorithm>
 #include <array>
@@ -32,210 +34,7 @@
 #include <tuple>
 #include <utility>
 
-namespace {
-
-// --- Names --------------------------------------------------------------------------
-// Each table is indexed by its enum: `label` is shown in the interface, `key`
-// is the name used by the script commands.
-
-struct Name {
-  const char* label;
-  const char* key;
-};
-constexpr std::array kTypeNames{
-    Name{"Side-based", "sideBased"},
-    Name{"Generalized Coons", "generalizedCoons"},
-    Name{"Midpoint", "midpoint"},
-    Name{"Generalized Bezier", "generalizedBezier"},
-    Name{"Curved-domain GBS", "curvedDomainGBS"},
-    Name{"Template GBS", "templateGBS"},
-    Name{"Hybrid GBS", "hybridGBS"},
-};
-// Indexed by patch::Settings::TemplateType and TemplateInterior.
-constexpr std::array kTemplateTypeNames{
-    Name{"Auto", "auto"},
-    Name{"Bezier", "bezier"},
-    Name{"B-spline", "bspline"},
-};
-constexpr std::array kInteriorNames{
-    Name{"Smoothing", "smoothing"},
-    Name{"Depth elevation", "elevation"},
-    Name{"GBS guide", "gbsGuide"},
-    Name{"Biharmonic guide", "biharmonicGuide"},
-};
-constexpr int kMinPatchDepth = 4, kMaxPatchDepth = 8;  // of a template patch, in the interface
-// ... and from scripts, which may go as deep as patchcore does (slow, and crowded on screen).
-constexpr int kMaxScriptedDepth = 10;
-constexpr int kMinShownDepth = 2, kMaxShownDepth = 8;  // of the medial template shown for a patch without one
-constexpr int kMinResolution = 4, kMaxResolution = 80;  // of the interface
-constexpr std::array kDomainNames{
-    Name{"Regular polygon", "regular"},
-    Name{"Circular (arc lengths)", "circular"},
-    Name{"Angular (lengths and angles)", "angular"},
-};
-constexpr std::array kParamNames{
-    Name{"Bilinear", "bilinear"},
-    Name{"Barycentric (Wachspress)", "barycentric"},
-    Name{"Mean value", "meanValue"},
-    Name{"Interconnected", "interconnected"},
-    Name{"Parallel", "parallel"},
-    Name{"Constrained barycentric", "constrainedBarycentric"},
-};
-constexpr std::array kHWidthNames{
-    Name{"Off", "off"},
-    Name{"Automatic", "automatic"},
-    Name{"Manual", "manual"},
-};
-// Indexed by patch::Settings::TemplateOverlay.
-constexpr std::array kOverlayNames{
-    Name{"None", "none"},
-    Name{"Parametric MAT", "mat"},
-    Name{"Previous depth", "previousDepth"},
-    Name{"Base (depth 2)", "base"},
-};
-// Indexed by patch::Settings::ConstraintForm.
-constexpr std::array kFormNames{
-    Name{"Exact (G1)", "exact"},
-    Name{"Approximate (NG1)", "approximate"},
-};
-// What the initial placement of the ribbons sets; indexed by "alpha only".
-constexpr std::array kPlacementNames{
-    Name{"alpha, beta", "alphaBeta"},
-    Name{"alpha only", "alpha"},
-};
-// Indexed by FieldType.
-constexpr std::array kFieldNames{
-    Name{"h-lines", "h"},
-    Name{"s-lines", "s"},
-    Name{"Side blends", "sideBlend"},
-    Name{"Selected CP blend", "controlBlend"},
-    Name{"Weight deficiency", "deficiency"},
-};
-
-template <class E, std::size_t N>
-E parse(const af::Json& value, const std::array<Name, N>& names, const char* what) {
-  const std::string key = value.get<std::string>();
-  for (std::size_t i = 0; i < N; ++i)
-    if (key == names[i].key) return E(i);
-  throw af::Error(std::string("unknown ") + what + " '" + key + "'");
-}
-
-// --- Constants ----------------------------------------------------------------------
-
-constexpr const char* kPatchFiles = ".lop,.gbp,.mgbs,.gbs,.ngbs,.cgb,.mlp";
-constexpr const char* kOtherFiles = ".obj,.ply,.stl,.off,.bzr";
-constexpr const char* kSamples[] = {
-    "cagd86.gbp",   "cagd86.lop", "pocket6sided.lop", "Pocket6.gbp",      "patch-1.mgbs",
-    "DoubleVB.gbs", "Pocket.cgb", "pd-pocket.mgbs",   "VShape_hole.mgbs", "threeloops.mlp",
-    "VShape.ngbs",
-};
-
-// While a boundary control point is dragged, the whole patch is rebuilt on
-// every mouse move: do that at a mesh density that keeps the drag fluid.
-constexpr int kDragResolution = 12;
-
-// Points per boundary curve as drawn; vertices along and across a ribbon surface.
-constexpr int kCurveSamples = 96;
-constexpr int kRibbonAlong = 48, kRibbonAcross = 6;
-
-// Limits of the h-width controls.
-constexpr double kMinHWidth = 0.05, kMaxHWidth = 1.0;
-constexpr double kMinHWidthAngle = 15.0, kMaxHWidthAngle = 90.0;
-constexpr double kMinHWidthRatio = 0.25, kMaxHWidthRatio = 3.0;
-constexpr int kMaxIsolines = 30;
-
-// Limits of the controls of the constrained ribbons.
-constexpr double kMinAlpha = 0.1, kMaxAlpha = 3.0;        // constant scaling of all sides
-constexpr double kMinBeta = -0.5, kMaxBeta = 0.5;         // constant shearing of all sides
-constexpr double kMinNg1Tolerance = 0.001, kMaxNg1Tolerance = 5.0;  // degrees
-constexpr int kMaxNg1Refinements = 6;
-
-const af::Vec3 kDomainBackground{0.13, 0.14, 0.17};
-const af::Vec3 kDomainColor{1.0, 1.0, 1.0};
-const af::Vec3 kNeutralColor{0.85, 0.85, 0.85};  // sides of a patch whose colours mean something else
-const af::Vec3 kSideColor{1.0, 0.45, 0.7};       // the selected side, in the domain
-// The parametric medial axis under the template: dark, on the light surface
-// and on the white domain.
-const af::Vec3 kSurfaceAxisColor{0.2, 0.2, 0.2};
-const af::Vec3 kDomainAxisColor{0.2, 0.2, 0.2};
-const af::Vec3 kPickColor{1.0, 0.0, 0.0};        // the point picked to examine
-
-constexpr const char* kHelp =
-    "The sidebar: four tabs - Patch (type, resolution, blending), Ribbons "
-    "(constrained ribbons, for patches over the curved domain), Inspect "
-    "(iso-lines, Pick & Examine) and View (what is drawn, shading, sizes and "
-    "colours). The selected control point or control vector is shown under "
-    "them, whatever tab is open.\n\n"
-    "Views: drag rotates, right-drag pans, the wheel zooms - in the main view "
-    "and in the Domain window alike.\n\n"
-    "Editing: Shift-click a control point, then Shift-drag one of the arrows "
-    "to move it along an axis, or Ctrl-drag (Cmd-drag on macOS) to move it in "
-    "the screen plane. Shift-click empty space to deselect. On touch screens "
-    "turn on \"Tap selects\" (View tab).\n\n"
-    "Inspecting: tick what to see as iso-lines, on the surface and in the "
-    "Domain window: the distance parameter h and the side parameter s of the "
-    "selected side, of its neighbours (-1, +1) or of all sides, the blend "
-    "functions and the deficiency of their sum. Lines of the selected side "
-    "are drawn in the full colour, those of other sides lighter. The levels "
-    "are evenly spaced, or the values you list.\n\n"
-    "Template GBS and Hybrid GBS: patches over the curved domain with interior "
-    "control points, which belong to the medial-axis template of the domain "
-    "(\"Template depth\" in the Patch tab). The Template patch has its own "
-    "control net and approximates the ribbons; the Hybrid patch keeps the "
-    "ribbons and interpolates them. The interior control points are computed "
-    "(Interior) until you drag one: it then stays where you put it, shown in "
-    "white, and the others follow. \"Reset interior points\" forgets that.\n\n"
-    "Constrained ribbons (patches over the curved domain, ribbons with two "
-    "rows): a ribbon only fixes the tangent plane along its side. Within that "
-    "plane the cross-derivative can be scaled (alpha) and sheared (beta) along "
-    "the side, which changes the patch but not its G1 connection to the "
-    "neighbouring surface. Switch on \"Control vectors\": each arrow is the "
-    "cross-derivative at one place of a side, from the boundary to the second "
-    "control row, on a translucent piece of the tangent plane it is confined "
-    "to. Shift-click its tip and drag it like a control point; it "
-    "stays in that plane. \"Initial placement\" sets alpha and beta of "
-    "all sides from the h-isolines of the domain; the two sliders set them "
-    "constant; \"+d\" and \"+k\" in the list of sides give a side more control "
-    "vectors (a higher degree, more knots). "
-    "Exact (G1) ribbons have a raised degree, Approximate (NG1) ones keep "
-    "degree and knots and deviate from the tangent plane by the angle shown.\n\n"
-    "Pick & Examine: with it switched on, click a point of the patch - on the "
-    "surface or in the Domain window - to read the values there: s and h of "
-    "every side, the sum of the blend functions of each side without and with "
-    "the weights mu, the latter also normalized (divided by the sum over all "
-    "sides), the weight deficiency and the blend of the selected control "
-    "point. Dragging still moves the view.\n\n"
-    "Colours: every side has its own colour for its control points, control "
-    "net, ribbon and boundary curve. In a Generalized Bezier net and in the "
-    "medial template, where the sides share points, the colour tells the "
-    "role: corner blocks red, the outer two rows green, the interior yellow, "
-    "the middle row blue. Sizes and colours can be changed in the View tab.\n\n"
-    "Files: curve loops (.lop), Generalized Bezier nets (.gbp), ribbon files "
-    "(.mgbs .gbs .ngbs .cgb .mlp); meshes (.obj .ply .stl .off) and Bezier surfaces "
-    "(.bzr) are shown as in a plain viewer. Drop a file onto the page or use "
-    "File > Open.";
-
-// What the applet is made of and on what terms; the notices themselves are in
-// licenses.txt, which the build writes from LICENSES/ and publishes beside
-// the page.
-constexpr const char* kAbout =
-    "applet-multisided - view, edit and inspect a multi-sided surface patch.\n"
-    "https://github.com/VaitkusM/applet-multisided\n\n"
-    "NOT FREE FOR COMMERCIAL USE. The domains of the patches are meshed by "
-    "Triangle (J. R. Shewchuk), which is free for private, research and "
-    "institutional use and may be part of a commercial system only by "
-    "arrangement with its author.\n\n"
-    "The applet's own code is under the MIT licence. It is built from: "
-    "applet-framework (MIT) with Dear ImGui (MIT), nlohmann/json (MIT), stb "
-    "(MIT / public domain), GLFW (zlib; in the browser emscripten-glfw, "
-    "Apache-2.0, and the Emscripten run-time library, MIT / NCSA); "
-    "transfinite and libgeom by Peter Salvi (MIT); libcdgbs by Marton Vaitkus "
-    "(MIT according to its README); OpenMesh (BSD 3-Clause); Eigen (MPL 2.0); "
-    "Triangle (Shewchuk's licence, see above).\n\n"
-    "The licence notices: the file licenses.txt beside this page, or the "
-    "folder LICENSES of the repository.";
-
-}  // namespace
+namespace ms {
 
 class Multisided : public af::App {
 public:
@@ -340,55 +139,13 @@ private:
   bool showHelp_ = false;
   bool showAbout_ = false;
 
-  // The "Messages" window: what the libraries and the applet had to say —
-  // notes on the patch (a tolerance that is not met, constraints left out,
-  // ...), errors, and what was loaded.
-  struct Message {
-    double time;       // seconds since the applet started
-    std::string text;
-    int count;         // how often in a row
-  };
-  static constexpr std::size_t kMaxMessages = 300;
-  std::vector<Message> messages_;
-  bool showMessages_ = false;
-  bool scrollMessages_ = false;  // a message was added: show the end of the list
-  std::string loggedNotes_;      // the notes of the patch as last written to the list
-
-  // Add a message to the list, line by line.
-  void log(const std::string& text) {
-    std::size_t from = 0;
-    while (from <= text.size()) {
-      const std::size_t end = std::min(text.find('\n', from), text.size());
-      const std::string line = text.substr(from, end - from);
-      from = end + 1;
-      if (line.empty()) continue;
-      if (!messages_.empty() && messages_.back().text == line) {
-        ++messages_.back().count;
-        messages_.back().time = ImGui::GetTime();
-      } else {
-        messages_.push_back({ImGui::GetTime(), line, 1});
-      }
-    }
-    if (messages_.size() > kMaxMessages)
-      messages_.erase(messages_.begin(), messages_.end() - std::ptrdiff_t(kMaxMessages));
-    scrollMessages_ = true;
-  }
+  MessageLog messages_;  // behind the "Messages" window
 
   // Tell the user something: for a few seconds in the main view, and for
   // good in the list of messages.
   void say(const std::string& message) {
     status(message);
-    log(message);
-  }
-
-  // The notes of the evaluation on screen go to the list when they change
-  // (not with every step of a drag that leaves them as they are).
-  void logNotes() {
-    const std::string& notes = evaluation_->warning;
-    if (notes == loggedNotes_) return;
-    if (!notes.empty()) log(notes);
-    else log("The patch has no notes any more.");
-    loggedNotes_ = notes;
+    messages_.add(message);
   }
 
   bool isTransfinite() const {
@@ -548,8 +305,8 @@ private:
     fitView();
     fitDomain_ = true;
     say("Loaded " + name);
-    loggedNotes_.clear();
-    logNotes();
+    messages_.forgetNotes();
+    messages_.notes(evaluation_->warning);
   }
 
   // --- Evaluation --------------------------------------------------------------------------
@@ -571,7 +328,7 @@ private:
     shown_ = settings_;
     rememberConstraints();
     showEvaluation();
-    logNotes();
+    messages_.notes(evaluation_->warning);
     return true;
   }
 
@@ -626,7 +383,7 @@ private:
     }
     // In short beside the button, in full among the messages.
     placementNote_ = "Placed " + std::to_string(placed) + " of " + std::to_string(report.size()) + " sides.";
-    log("Initial placement: " + placementNote_ + notes);
+    messages_.add("Initial placement: " + placementNote_ + notes);
     return report;
   }
 
@@ -1269,7 +1026,7 @@ private:
       sidebar();
       endSidebar();
     }
-    if (showMessages_) messagesWindow();
+    messages_.window(view.rect.x, hasPatch_ && evaluation_ ? &evaluation_->warning : nullptr);
     domainHovered_ = false;
     if (hasPatch_ && showDomain_) domainWindow();
     examineInput();  // after the windows: it needs to know what the pointer is over
@@ -1360,45 +1117,12 @@ private:
       }
       ImGui::MenuItem("Orthographic", nullptr, &view.camera.orthographic);
       ImGui::MenuItem("Domain window", nullptr, &showDomain_, hasPatch_);
-      ImGui::MenuItem("Messages", nullptr, &showMessages_);
+      ImGui::MenuItem("Messages", nullptr, &messages_.shown);
       ImGui::EndMenu();
     }
     if (ImGui::MenuItem("Help")) showHelp_ = !showHelp_;
     if (ImGui::MenuItem("About")) showAbout_ = !showAbout_;
     ImGui::EndMainMenuBar();
-  }
-
-  // The list of messages, the notes of the patch on screen above it.
-  void messagesWindow() {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float width = std::clamp(0.45f * viewport->WorkSize.x, 320.0f, 640.0f), height = 300.0f;
-    ImGui::SetNextWindowSize({width, height}, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos({view.rect.x + 12.0f, viewport->WorkPos.y + viewport->WorkSize.y - height - 40.0f},
-                            ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Messages", &showMessages_)) {
-      if (ImGui::Button("Clear")) messages_.clear();
-      ImGui::SameLine();
-      const bool notes = hasPatch_ && evaluation_ && !evaluation_->warning.empty();
-      ImGui::TextDisabled(notes ? "Notes on the patch as it is now:" : "No notes on the patch as it is now.");
-      if (notes) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.78f, 0.3f, 1.0f));
-        ImGui::TextWrapped("%s", evaluation_->warning.c_str());
-        ImGui::PopStyleColor();
-      }
-      ImGui::Separator();
-      if (ImGui::BeginChild("list")) {
-        for (const Message& message : messages_) {
-          const int seconds = int(message.time);
-          ImGui::TextDisabled("%02d:%02d", seconds / 60, seconds % 60);
-          ImGui::SameLine();
-          if (message.count > 1) ImGui::TextWrapped("%s  (x%d)", message.text.c_str(), message.count);
-          else ImGui::TextWrapped("%s", message.text.c_str());
-        }
-        if (std::exchange(scrollMessages_, false)) ImGui::SetScrollHereY(1.0f);
-      }
-      ImGui::EndChild();
-    }
-    ImGui::End();
   }
 
   // A combo box over the entries of `choices`, labelled from `names`.
@@ -1530,8 +1254,8 @@ private:
     if (!e.warning.empty()) {
       const auto notes = 1 + std::count(e.warning.begin(), e.warning.end(), '\n');
       const std::string label = std::to_string(notes) + (notes == 1 ? " note" : " notes") + " - see Messages";
-      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.78f, 0.3f, 1.0f));
-      if (ImGui::Selectable(label.c_str(), false)) showMessages_ = true;
+      ImGui::PushStyleColor(ImGuiCol_Text, kNoteColor);
+      if (ImGui::Selectable(label.c_str(), false)) messages_.shown = true;
       ImGui::PopStyleColor();
       ImGui::SetItemTooltip("%s", e.warning.c_str());
     }
@@ -1902,7 +1626,7 @@ private:
 
     ImGui::Checkbox("Domain window", &showDomain_);
     ImGui::SameLine();
-    ImGui::Checkbox("Messages", &showMessages_);
+    ImGui::Checkbox("Messages", &messages_.shown);
     ImGui::PopID();
   }
 
@@ -2353,7 +2077,7 @@ private:
           const bool corners = args.value("freeCorners", freeCorners_);
           const bool planes = args.value("tangentPlanes", showPlanes_);
           const bool constrainedNets = args.value("constrainedNets", showConstrainedNets_);
-          const bool messages = args.value("messages", showMessages_);
+          const bool messages = args.value("messages", messages_.shown);
           const std::optional<Tab> tabWanted =
               args.contains("tab") ? std::optional<Tab>(parse<Tab>(args["tab"], kTabNames, "tab")) : std::nullopt;
           const bool nets = args.value("ribbonNets", showRibbonNets_);
@@ -2372,13 +2096,13 @@ private:
             return std::tie(showRibbonNets_, showRibbonSurfaces_, ribbonLength_, showCurves_, showSurfaceTemplate_,
                             showDomainTemplate_, templateDepth_, templateOverlay_, showDomain_, showDomainMesh_,
                             showDomainIso_, showSurfaceIso_, showVectors_, freeCorners_, showPlanes_,
-                            showConstrainedNets_, showMessages_);
+                            showConstrainedNets_, messages_.shown);
           };
           const auto before = std::make_tuple(showRibbonNets_, showRibbonSurfaces_, ribbonLength_, showCurves_,
                                               showSurfaceTemplate_, showDomainTemplate_, templateDepth_,
                                               templateOverlay_, showDomain_, showDomainMesh_, showDomainIso_,
                                               showSurfaceIso_, showVectors_, freeCorners_, showPlanes_,
-                                              showConstrainedNets_, showMessages_);
+                                              showConstrainedNets_, messages_.shown);
           const auto selectedVector = selectedControlVector();
           all() = std::make_tuple(nets, surfaces, length, curves, template3d, template2d, depth, overlay, domain,
                                   domainMesh, domainIso, surfaceIso, vectors, corners, planes, constrainedNets, messages);
@@ -2505,7 +2229,7 @@ private:
           if (args.value("clear", false)) messages_.clear();
           af::Reply reply;
           reply.result["messages"] = af::Json::array();
-          for (const Message& message : messages_)
+          for (const MessageLog::Message& message : messages_.messages())
             reply.result["messages"].push_back({{"time", message.time}, {"text", message.text}, {"count", message.count}});
           reply.result["notes"] = hasPatch_ && evaluation_ ? evaluation_->warning : std::string();
           requestRedraw();
@@ -2684,4 +2408,6 @@ private:
   }
 };
 
-AF_MAIN(Multisided)
+}  // namespace ms
+
+AF_MAIN(ms::Multisided)

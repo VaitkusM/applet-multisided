@@ -1,0 +1,216 @@
+// Names, limits and texts of the applet's interface: the tables that map the
+// enumerators of patchcore to labels (for the interface) and keys (for the
+// script commands), the ranges of the controls, the colours that are not the
+// user's to choose, and the texts of the Help and About windows.
+#pragma once
+
+#include <af/af.hh>
+
+#include <array>
+#include <cstddef>
+#include <string>
+
+namespace ms {
+
+// --- Names --------------------------------------------------------------------------
+// Each table is indexed by its enum: `label` is shown in the interface, `key`
+// is the name used by the script commands.
+
+struct Name {
+  const char* label;
+  const char* key;
+};
+inline constexpr std::array kTypeNames{
+    Name{"Side-based", "sideBased"},
+    Name{"Generalized Coons", "generalizedCoons"},
+    Name{"Midpoint", "midpoint"},
+    Name{"Generalized Bezier", "generalizedBezier"},
+    Name{"Curved-domain GBS", "curvedDomainGBS"},
+    Name{"Template GBS", "templateGBS"},
+    Name{"Hybrid GBS", "hybridGBS"},
+};
+// Indexed by patch::Settings::TemplateType and TemplateInterior.
+inline constexpr std::array kTemplateTypeNames{
+    Name{"Auto", "auto"},
+    Name{"Bezier", "bezier"},
+    Name{"B-spline", "bspline"},
+};
+inline constexpr std::array kInteriorNames{
+    Name{"Smoothing", "smoothing"},
+    Name{"Depth elevation", "elevation"},
+    Name{"GBS guide", "gbsGuide"},
+    Name{"Biharmonic guide", "biharmonicGuide"},
+};
+inline constexpr int kMinPatchDepth = 4, kMaxPatchDepth = 8;  // of a template patch, in the interface
+// ... and from scripts, which may go as deep as patchcore does (slow, and crowded on screen).
+inline constexpr int kMaxScriptedDepth = 10;
+inline constexpr int kMinShownDepth = 2, kMaxShownDepth = 8;  // of the medial template shown for a patch without one
+inline constexpr int kMinResolution = 4, kMaxResolution = 80;  // of the interface
+inline constexpr std::array kDomainNames{
+    Name{"Regular polygon", "regular"},
+    Name{"Circular (arc lengths)", "circular"},
+    Name{"Angular (lengths and angles)", "angular"},
+};
+inline constexpr std::array kParamNames{
+    Name{"Bilinear", "bilinear"},
+    Name{"Barycentric (Wachspress)", "barycentric"},
+    Name{"Mean value", "meanValue"},
+    Name{"Interconnected", "interconnected"},
+    Name{"Parallel", "parallel"},
+    Name{"Constrained barycentric", "constrainedBarycentric"},
+};
+inline constexpr std::array kHWidthNames{
+    Name{"Off", "off"},
+    Name{"Automatic", "automatic"},
+    Name{"Manual", "manual"},
+};
+// Indexed by patch::Settings::TemplateOverlay.
+inline constexpr std::array kOverlayNames{
+    Name{"None", "none"},
+    Name{"Parametric MAT", "mat"},
+    Name{"Previous depth", "previousDepth"},
+    Name{"Base (depth 2)", "base"},
+};
+// Indexed by patch::Settings::ConstraintForm.
+inline constexpr std::array kFormNames{
+    Name{"Exact (G1)", "exact"},
+    Name{"Approximate (NG1)", "approximate"},
+};
+// What the initial placement of the ribbons sets; indexed by "alpha only".
+inline constexpr std::array kPlacementNames{
+    Name{"alpha, beta", "alphaBeta"},
+    Name{"alpha only", "alpha"},
+};
+// Indexed by FieldType.
+inline constexpr std::array kFieldNames{
+    Name{"h-lines", "h"},
+    Name{"s-lines", "s"},
+    Name{"Side blends", "sideBlend"},
+    Name{"Selected CP blend", "controlBlend"},
+    Name{"Weight deficiency", "deficiency"},
+};
+
+template <class E, std::size_t N>
+E parse(const af::Json& value, const std::array<Name, N>& names, const char* what) {
+  const std::string key = value.get<std::string>();
+  for (std::size_t i = 0; i < N; ++i)
+    if (key == names[i].key) return E(i);
+  throw af::Error(std::string("unknown ") + what + " '" + key + "'");
+}
+
+// --- Constants ----------------------------------------------------------------------
+
+inline constexpr const char* kPatchFiles = ".lop,.gbp,.mgbs,.gbs,.ngbs,.cgb,.mlp";
+inline constexpr const char* kOtherFiles = ".obj,.ply,.stl,.off,.bzr";
+inline constexpr const char* kSamples[] = {
+    "cagd86.gbp",   "cagd86.lop", "pocket6sided.lop", "Pocket6.gbp",      "patch-1.mgbs",
+    "DoubleVB.gbs", "Pocket.cgb", "pd-pocket.mgbs",   "VShape_hole.mgbs", "threeloops.mlp",
+    "VShape.ngbs",
+};
+
+// While a boundary control point is dragged, the whole patch is rebuilt on
+// every mouse move: do that at a mesh density that keeps the drag fluid.
+inline constexpr int kDragResolution = 12;
+
+// Points per boundary curve as drawn; vertices along and across a ribbon surface.
+inline constexpr int kCurveSamples = 96;
+inline constexpr int kRibbonAlong = 48, kRibbonAcross = 6;
+
+// Limits of the h-width controls.
+inline constexpr double kMinHWidth = 0.05, kMaxHWidth = 1.0;
+inline constexpr double kMinHWidthAngle = 15.0, kMaxHWidthAngle = 90.0;
+inline constexpr double kMinHWidthRatio = 0.25, kMaxHWidthRatio = 3.0;
+inline constexpr int kMaxIsolines = 30;
+
+// Limits of the controls of the constrained ribbons.
+inline constexpr double kMinAlpha = 0.1, kMaxAlpha = 3.0;        // constant scaling of all sides
+inline constexpr double kMinBeta = -0.5, kMaxBeta = 0.5;         // constant shearing of all sides
+inline constexpr double kMinNg1Tolerance = 0.001, kMaxNg1Tolerance = 5.0;  // degrees
+inline constexpr int kMaxNg1Refinements = 6;
+
+inline const af::Vec3 kDomainBackground{0.13, 0.14, 0.17};
+inline const af::Vec3 kDomainColor{1.0, 1.0, 1.0};
+inline const af::Vec3 kNeutralColor{0.85, 0.85, 0.85};  // sides of a patch whose colours mean something else
+inline const af::Vec3 kSideColor{1.0, 0.45, 0.7};       // the selected side, in the domain
+// The parametric medial axis under the template: dark, on the light surface
+// and on the white domain.
+inline const af::Vec3 kSurfaceAxisColor{0.2, 0.2, 0.2};
+inline const af::Vec3 kDomainAxisColor{0.2, 0.2, 0.2};
+inline const af::Vec3 kPickColor{1.0, 0.0, 0.0};        // the point picked to examine
+
+inline constexpr const char* kHelp =
+    "The sidebar: four tabs - Patch (type, resolution, blending), Ribbons "
+    "(constrained ribbons, for patches over the curved domain), Inspect "
+    "(iso-lines, Pick & Examine) and View (what is drawn, shading, sizes and "
+    "colours). The selected control point or control vector is shown under "
+    "them, whatever tab is open.\n\n"
+    "Views: drag rotates, right-drag pans, the wheel zooms - in the main view "
+    "and in the Domain window alike.\n\n"
+    "Editing: Shift-click a control point, then Shift-drag one of the arrows "
+    "to move it along an axis, or Ctrl-drag (Cmd-drag on macOS) to move it in "
+    "the screen plane. Shift-click empty space to deselect. On touch screens "
+    "turn on \"Tap selects\" (View tab).\n\n"
+    "Inspecting: tick what to see as iso-lines, on the surface and in the "
+    "Domain window: the distance parameter h and the side parameter s of the "
+    "selected side, of its neighbours (-1, +1) or of all sides, the blend "
+    "functions and the deficiency of their sum. Lines of the selected side "
+    "are drawn in the full colour, those of other sides lighter. The levels "
+    "are evenly spaced, or the values you list.\n\n"
+    "Template GBS and Hybrid GBS: patches over the curved domain with interior "
+    "control points, which belong to the medial-axis template of the domain "
+    "(\"Template depth\" in the Patch tab). The Template patch has its own "
+    "control net and approximates the ribbons; the Hybrid patch keeps the "
+    "ribbons and interpolates them. The interior control points are computed "
+    "(Interior) until you drag one: it then stays where you put it, shown in "
+    "white, and the others follow. \"Reset interior points\" forgets that.\n\n"
+    "Constrained ribbons (patches over the curved domain, ribbons with two "
+    "rows): a ribbon only fixes the tangent plane along its side. Within that "
+    "plane the cross-derivative can be scaled (alpha) and sheared (beta) along "
+    "the side, which changes the patch but not its G1 connection to the "
+    "neighbouring surface. Switch on \"Control vectors\": each arrow is the "
+    "cross-derivative at one place of a side, from the boundary to the second "
+    "control row, on a translucent piece of the tangent plane it is confined "
+    "to. Shift-click its tip and drag it like a control point; it "
+    "stays in that plane. \"Initial placement\" sets alpha and beta of "
+    "all sides from the h-isolines of the domain; the two sliders set them "
+    "constant; \"+d\" and \"+k\" in the list of sides give a side more control "
+    "vectors (a higher degree, more knots). "
+    "Exact (G1) ribbons have a raised degree, Approximate (NG1) ones keep "
+    "degree and knots and deviate from the tangent plane by the angle shown.\n\n"
+    "Pick & Examine: with it switched on, click a point of the patch - on the "
+    "surface or in the Domain window - to read the values there: s and h of "
+    "every side, the sum of the blend functions of each side without and with "
+    "the weights mu, the latter also normalized (divided by the sum over all "
+    "sides), the weight deficiency and the blend of the selected control "
+    "point. Dragging still moves the view.\n\n"
+    "Colours: every side has its own colour for its control points, control "
+    "net, ribbon and boundary curve. In a Generalized Bezier net and in the "
+    "medial template, where the sides share points, the colour tells the "
+    "role: corner blocks red, the outer two rows green, the interior yellow, "
+    "the middle row blue. Sizes and colours can be changed in the View tab.\n\n"
+    "Files: curve loops (.lop), Generalized Bezier nets (.gbp), ribbon files "
+    "(.mgbs .gbs .ngbs .cgb .mlp); meshes (.obj .ply .stl .off) and Bezier surfaces "
+    "(.bzr) are shown as in a plain viewer. Drop a file onto the page or use "
+    "File > Open.";
+
+// What the applet is made of and on what terms; the notices themselves are in
+// licenses.txt, which the build writes from LICENSES/ and publishes beside
+// the page.
+inline constexpr const char* kAbout =
+    "applet-multisided - view, edit and inspect a multi-sided surface patch.\n"
+    "https://github.com/VaitkusM/applet-multisided\n\n"
+    "NOT FREE FOR COMMERCIAL USE. The domains of the patches are meshed by "
+    "Triangle (J. R. Shewchuk), which is free for private, research and "
+    "institutional use and may be part of a commercial system only by "
+    "arrangement with its author.\n\n"
+    "The applet's own code is under the MIT licence. It is built from: "
+    "applet-framework (MIT) with Dear ImGui (MIT), nlohmann/json (MIT), stb "
+    "(MIT / public domain), GLFW (zlib; in the browser emscripten-glfw, "
+    "Apache-2.0, and the Emscripten run-time library, MIT / NCSA); "
+    "transfinite and libgeom by Peter Salvi (MIT); libcdgbs by Marton Vaitkus "
+    "(MIT according to its README); OpenMesh (BSD 3-Clause); Eigen (MPL 2.0); "
+    "Triangle (Shewchuk's licence, see above).\n\n"
+    "The licence notices: the file licenses.txt beside this page, or the "
+    "folder LICENSES of the repository.";
+
+}  // namespace ms
