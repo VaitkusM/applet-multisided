@@ -180,8 +180,9 @@ constexpr const char* kHelp =
     "the side, which changes the patch but not its G1 connection to the "
     "neighbouring surface. Switch on \"Control vectors\": each arrow is the "
     "cross-derivative at one place of a side, from the boundary to the second "
-    "control row. Shift-click its tip and drag it like a control point; it "
-    "stays in the tangent plane. \"Initial placement\" sets alpha and beta of "
+    "control row, on a translucent piece of the tangent plane it is confined "
+    "to. Shift-click its tip and drag it like a control point; it "
+    "stays in that plane. \"Initial placement\" sets alpha and beta of "
     "all sides from the h-isolines of the domain; the two sliders set them "
     "constant; \"+ degree\" and \"+ knots\" give a side more control vectors. "
     "Exact (G1) ribbons have a raised degree, Approximate (NG1) ones keep "
@@ -238,6 +239,7 @@ private:
   std::shared_ptr<GroupedLinesObject> surfaceOverlay_, domainOverlay_;  // see templateOverlay_
   std::shared_ptr<ControlsObject> controls_;
   std::shared_ptr<RibbonsObject> ribbons_;
+  std::shared_ptr<TangentPlanesObject> planes_;  // of the control vectors
 
   // The parametric domain, in its own scene and view.
   bool showDomain_ = true;
@@ -287,6 +289,9 @@ private:
   // Constrained ribbons (see patch::PatchModel::constraints).
   bool showVectors_ = false;      // the control vectors are drawn and can be dragged
   bool freeCorners_ = false;      // ... those at the corners of the sides too
+  bool showPlanes_ = true;        // with them, the tangent planes they are confined to
+  // The control vector whose plane is emphasized, to notice when the selection changes.
+  std::optional<std::pair<int, std::size_t>> lastControlVector_;
   bool placeAlphaOnly_ = false;   // the initial placement sets alpha only
   double constantAlpha_ = 1.0, constantBeta_ = 0.0;  // of the two sliders that set all sides
   std::string placementNote_;     // what the last initial placement did
@@ -420,7 +425,8 @@ private:
     surfaceTemplate_ = scene.add<GroupedLinesObject>("medial template", classColor);
     controls_ = scene.add<ControlsObject>(model_, look_);
     surfaceMark_ = scene.add<af::PointsObject>("picked point");
-    ribbons_ = scene.add<RibbonsObject>(look_);  // translucent: last
+    planes_ = scene.add<TangentPlanesObject>(look_);  // translucent, like the ribbons: at the end
+    ribbons_ = scene.add<RibbonsObject>(look_);
 
     domainScene_.clear();
     domainMesh_ = domainScene_.add<af::MeshObject>("domain");
@@ -700,6 +706,14 @@ private:
   void showControlVectors(const std::optional<std::pair<int, std::size_t>>& selected) {
     controls_->setControlVectors(evaluation_, showVectors_, freeCorners_);
     if (selected && selectedControlVector() != selected) editor.clear();  // it is no more, or another one now
+    showTangentPlanes();
+  }
+
+  // The tangent planes of the control vectors, if both are switched on; that
+  // of the selected vector stands out.
+  void showTangentPlanes() {
+    lastControlVector_ = selectedControlVector();
+    planes_->set(showVectors_ && showPlanes_ ? evaluation_.get() : nullptr, lastControlVector_);
     requestRedraw();
   }
 
@@ -1129,6 +1143,9 @@ private:
       else refreshExamination();
     }
 
+    // The plane of the selected control vector follows the selection.
+    if (selectedControlVector() != lastControlVector_) showTangentPlanes();
+    planes_->visible = style.handles;  // with the vectors, which are part of the control structure
     // A control vector dragged with the mouse stays under the pointer.
     controls_->dragView = ImGui::IsMouseDown(ImGuiMouseButton_Left) ? &view : nullptr;
 
@@ -1340,6 +1357,10 @@ private:
       ImGui::SameLine();
       vectors |= ImGui::Checkbox("Free corners", &freeCorners_);
       ImGui::SetItemTooltip("Let the vectors at the corners of the sides be moved, too");
+      if (ImGui::Checkbox("Tangent planes", &showPlanes_)) showTangentPlanes();
+      ImGui::SetItemTooltip("Around every control vector, a piece of the plane it is confined to:\n"
+                            "the tangent plane that the ribbon gives along its side.\n"
+                            "The plane of the selected vector is drawn larger.");
     }
     if (vectors) {
       if (showVectors_) style.handles = true;  // they are drawn with the control points
@@ -2001,7 +2022,8 @@ private:
         "patch.show",
         "Switch what is drawn: any of {ribbonNets, ribbonSurfaces, ribbonLength, boundaryCurves, template3d, template2d, "
         "templateDepth, templateOverlay: none|mat|previousDepth|base, domainWindow, domainWireframe, domainIsolines, "
-        "controlVectors, freeCorners (the control vectors of constrained ribbons; those at the corners as handles)}.",
+        "controlVectors, freeCorners, tangentPlanes (the control vectors of constrained ribbons; those at the "
+        "corners as handles; the planes the vectors are confined to)}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
           const int depth = args.value("templateDepth", templateDepth_);
@@ -2014,6 +2036,7 @@ private:
           if (!(length > 0 && length <= 1)) throw af::Error("ribbonLength must be in (0, 1]");
           const bool vectors = args.value("controlVectors", showVectors_);
           const bool corners = args.value("freeCorners", freeCorners_);
+          const bool planes = args.value("tangentPlanes", showPlanes_);
           const bool nets = args.value("ribbonNets", showRibbonNets_);
           const bool netsChanged = nets != showRibbonNets_;
           showRibbonNets_ = nets;
@@ -2030,6 +2053,7 @@ private:
           const auto selectedVector = selectedControlVector();
           showVectors_ = vectors;
           freeCorners_ = corners;
+          showPlanes_ = planes;
 
           setTemplateSettings(settings_);
           if (netsChanged || settings_ != shown_) modelChanged(patch::Change::Everything);

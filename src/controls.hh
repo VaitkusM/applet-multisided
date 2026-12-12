@@ -13,10 +13,11 @@
 // places it by hand (patch::moveTemplatePoint).
 //
 // A patch over the curved domain also has the control vectors of its
-// constrained ribbons (patch::Evaluation::constraints), each drawn from the
-// boundary to the second control row in its side's colour.  Their tips are
-// the last group of handles; moving one changes the scalar functions of the
-// side (patch::moveControlVector), which keeps it in the tangent plane.
+// constrained ribbons (patch::Evaluation::constraints), each drawn as an
+// arrow from the boundary to the second control row in its side's colour.
+// Their tips are the last group of handles; moving one changes the scalar
+// functions of the side (patch::moveControlVector), which keeps it in the
+// tangent plane.  TangentPlanesObject, below, shows those planes.
 #pragma once
 
 #include "look.hh"
@@ -27,6 +28,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -92,6 +95,7 @@ public:
     const std::vector<std::pair<int, std::size_t>> before = std::move(vectors_);
     vectors_.clear();
     vectorMarkers_.clear();
+    arrows_.clear();
     vectorEvaluation_ = show ? std::move(evaluation) : nullptr;
     freeCorners_ = freeCorners;
     if (vectorEvaluation_) {
@@ -100,7 +104,7 @@ public:
         for (std::size_t i = 0; i < sides[side].vectors.size(); ++i) {
           const patch::Evaluation::ControlVector& vector = sides[side].vectors[i];
           vectorMarkers_.addSegment(sides[side].ribbon, vector.base, vector.tip);
-          vectorMarkers_.addPoint(sides[side].ribbon, vector.tip);
+          arrows_.push_back({sides[side].ribbon, vector.base, vector.tip});
           if (freeCorners || !vector.corner) vectors_.emplace_back(int(side), i);
         }
     }
@@ -206,11 +210,13 @@ public:
     templateMarkers_.draw(context, style.netWidth, style.pointSize, [&](int group) {
       return group == kPlacedGroup ? af::Vec3(1.0, 1.0, 1.0) : look_.color(patch::Grouping::Class, group, style.pointColor);
     });
-    // The control vectors, in the colours of their sides: lighter and
-    // stronger than the control nets they lie among.
-    vectorMarkers_.draw(context, 1.75f * style.netWidth, 1.15f * style.pointSize, [&](int group) {
+    // The control vectors, in the colours of their sides: arrows, lighter
+    // and stronger than the control nets they lie among.
+    const auto vectorColor = [&](int group) {
       return Look::light(look_.color(patch::Grouping::Ribbon, group, style.pointColor));
-    });
+    };
+    vectorMarkers_.draw(context, 1.75f * style.netWidth, 0.0f, vectorColor);
+    drawArrowheads(context, vectorColor);
   }
 
 private:
@@ -253,6 +259,55 @@ private:
     return ray.origin + (vector.base - ray.origin).dot(vector.normal) / across * ray.direction;
   }
 
+  // The heads of the control vectors: cones with their apex at the tips, of a
+  // size in pixels that goes with the control points (so they are built for
+  // the view at hand), but never longer than most of their vector.
+  template <class ColorOf>
+  void drawArrowheads(const af::DrawContext& context, ColorOf&& colorOf) {
+    constexpr int kSegments = 14;
+    constexpr double kLength = 3.4, kRadius = 1.15;  // in control-point sizes
+    constexpr double kPi = 3.14159265358979323846;
+    std::map<int, af::TriMesh> heads;  // by colour group
+    for (const Arrow& arrow : arrows_) {
+      const af::Vec3 along = arrow.tip - arrow.base;
+      const double extent = along.norm();
+      if (!(extent > 0)) continue;
+      const af::Vec3 axis = along / extent;
+      const double pixel = context.view.worldPerPixel(arrow.tip) * context.style.pointSize;
+      const double length = std::min(kLength * pixel, 0.6 * extent), radius = length * kRadius / kLength;
+      // Any two directions across the axis.
+      const af::Vec3 u = axis.unitOrthogonal(), v = axis.cross(u);
+      af::TriMesh& mesh = heads[arrow.group];
+      const af::Vec3 centre = arrow.tip - length * axis;
+      // The mantle and the base have vertices of their own (and the mantle
+      // an apex per face), so that neither is shaded with the other's normals.
+      const auto first = af::Index(mesh.points.size());
+      const af::Index n = kSegments;
+      for (int part = 0; part < 2; ++part)
+        for (int i = 0; i < kSegments; ++i) {
+          const double angle = 2 * kPi * i / kSegments;
+          mesh.points.push_back(centre + radius * (std::cos(angle) * u + std::sin(angle) * v));
+        }
+      for (int i = 0; i < kSegments; ++i) mesh.points.push_back(arrow.tip);
+      mesh.points.push_back(centre);
+      for (af::Index i = 0; i < n; ++i) {
+        const af::Index next = (i + 1) % n;
+        mesh.triangles.push_back({first + 2 * n + i, first + i, first + next});      // the mantle
+        mesh.triangles.push_back({first + 3 * n, first + n + next, first + n + i});  // the base
+      }
+    }
+    af::Style plain;  // solid, in the colour of the side
+    plain.surfaceOpacity = context.style.markerOpacity;
+    headBuffers_.resize(heads.size());
+    std::size_t next = 0;
+    for (const auto& [group, mesh] : heads) {
+      af::MeshBuffers& buffers = headBuffers_[next++];
+      buffers.set(mesh, af::vertexNormals(mesh));
+      plain.color = colorOf(group);
+      context.renderer.drawMesh(buffers, plain);
+    }
+  }
+
   // What names the handles of the template net: the places of its interior
   // control points (the same in another mesh of the same domain).
   std::vector<std::array<int, 3>> templatePlaces() const {
@@ -278,8 +333,102 @@ private:
   std::shared_ptr<const patch::Evaluation> vectorEvaluation_;
   std::vector<std::pair<int, std::size_t>> vectors_;
   bool freeCorners_ = false;
-  MarkerGroups vectorMarkers_;
+  MarkerGroups vectorMarkers_;  // the shafts
+  struct Arrow {
+    int group;  // the side's colour
+    af::Vec3 base, tip;
+  };
+  std::vector<Arrow> arrows_;  // all vectors, handles or not
+  std::vector<af::MeshBuffers> headBuffers_;
   std::optional<patch::Change> change_;
   bool otherMoves_ = false;  // something other than a control vector was moved since takeChange()
   MarkerGroups markers_;
+};
+
+// The tangent planes that the control vectors of constrained ribbons are
+// confined to: around every vector a narrow translucent piece of the plane of
+// its direction blend there, in the side's colour; a large, denser one for
+// the selected vector.  Translucent, so it belongs at the end of its scene.
+class TangentPlanesObject : public af::Object {
+public:
+  // `look` must outlive the object.
+  explicit TangentPlanesObject(const Look& look) : af::Object("tangent planes"), look_(look) {}
+
+  double opacity = 0.22;  // of the pieces; the selected one has twice that
+
+  // The planes of the control vectors of `evaluation` (null: none);
+  // `selected`: the vector {side, index in the side} to emphasize, if any.
+  void set(const patch::Evaluation* evaluation, const std::optional<std::pair<int, std::size_t>>& selected) {
+    pieces_.clear();
+    emphasized_ = {};
+    hasEmphasized_ = false;
+    if (evaluation) {
+      const auto& sides = evaluation->constraints;
+      for (std::size_t side = 0; side < sides.size(); ++side)
+        for (std::size_t i = 0; i < sides[side].vectors.size(); ++i) {
+          const patch::Evaluation::ControlVector& vector = sides[side].vectors[i];
+          const af::Vec3 along = vector.tip - vector.base;
+          const double extent = along.norm();
+          // (No plane where the ribbon has none, or for a vector without direction.)
+          if (!(extent > 0) || !(vector.normal.norm() > 0)) continue;
+          const bool emphasize = selected && selected->first == int(side) && selected->second == i;
+          // A rectangle around the vector: a narrow one from the boundary to
+          // a little beyond the tip; for the selected vector one with room
+          // to move in, behind the boundary as well.
+          const af::Vec3 u = along / extent, w = vector.normal.cross(u);
+          const af::Vec3 from = vector.base - (emphasize ? 0.3 : 0.0) * extent * u;
+          const af::Vec3 to = vector.tip + (emphasize ? 0.5 : 0.12) * extent * u;
+          const af::Vec3 half = (emphasize ? 0.7 : 0.16) * extent * w;
+          af::TriMesh& mesh = emphasize ? emphasized_ : pieces_[sides[side].ribbon];
+          if (emphasize) {
+            hasEmphasized_ = true;
+            emphasizedGroup_ = sides[side].ribbon;
+          }
+          const auto first = af::Index(mesh.points.size());
+          mesh.points.insert(mesh.points.end(), {from - half, to - half, to + half, from + half});
+          mesh.triangles.push_back({first, first + 1, first + 2});
+          mesh.triangles.push_back({first, first + 2, first + 3});
+        }
+    }
+    dirty_ = true;
+    touch();
+  }
+
+  af::Box3 bounds() const override {
+    af::Box3 box = emphasized_.bounds();
+    for (const auto& [group, mesh] : pieces_) box.extend(mesh.bounds());
+    return box;
+  }
+
+  void draw(const af::DrawContext& context) override {
+    if (dirty_) {
+      buffers_.clear();
+      buffers_.resize(pieces_.size() + 1);
+      std::size_t next = 0;
+      for (const auto& [group, mesh] : pieces_) buffers_[next++].set(mesh, af::vertexNormals(mesh));
+      if (hasEmphasized_) buffers_.back().set(emphasized_, af::vertexNormals(emphasized_));
+      dirty_ = false;
+    }
+    af::Style style;  // plain, in the side's colour
+    std::size_t next = 0;
+    for (const auto& [group, mesh] : pieces_) {
+      style.color = Look::light(look_.color(patch::Grouping::Ribbon, group, style.color));
+      style.surfaceOpacity = opacity * context.style.surfaceOpacity;
+      context.renderer.drawMesh(buffers_[next++], style);
+    }
+    if (hasEmphasized_) {
+      style.color = Look::light(look_.color(patch::Grouping::Ribbon, emphasizedGroup_, style.color));
+      style.surfaceOpacity = std::min(2.0 * opacity, 1.0) * context.style.surfaceOpacity;
+      context.renderer.drawMesh(buffers_.back(), style);
+    }
+  }
+
+private:
+  const Look& look_;
+  std::map<int, af::TriMesh> pieces_;  // by colour group (the side)
+  af::TriMesh emphasized_;             // the piece of the selected vector
+  bool hasEmphasized_ = false;
+  int emphasizedGroup_ = 0;
+  std::vector<af::MeshBuffers> buffers_;  // of pieces_, then of emphasized_
+  bool dirty_ = true;
 };
