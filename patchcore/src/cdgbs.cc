@@ -141,6 +141,7 @@ struct Input {
                                  : libcdgbs::ConstrainedRibbonOptions::Form::ApproxNG1;
     params.ng1_tolerance = settings.ng1Tolerance;
     params.ng1_max_refinements = std::size_t(settings.ng1Refinements);
+    params.ng1_keep_end_derivatives = settings.ng1KeepEndDerivatives;
     // SurfGBS::merge_smooth_corners() assumes what it merges to be Bezier
     // ribbons of one degree and one number of rows, without checking it all.
     const std::vector<Side>& outer = model.loops[0];
@@ -330,8 +331,14 @@ public:
     std::string problem;
     const bool all = surf.compute_initial_placement(options, &problem);
     std::vector<Placement> report;
-    std::vector<Scalars> constraints;
-    bool any = false;
+    // The constraints of the model's sides: what it has, with the scalars of
+    // the placed sides written over it (split, where sides were merged).
+    std::size_t modelSides = 0;
+    for (const auto& loop : model.loops) modelSides += loop.size();
+    std::vector<Scalars> constraints(modelSides);
+    if (model.constraintStructure == sideStructure(model))
+      for (std::size_t i = 0; i < modelSides && i < model.constraints.size(); ++i) constraints[i] = model.constraints[i];
+    bool any = false, placed = false;
     for (std::size_t loop = 0; loop < surf.ribbons.size(); ++loop)
       for (std::size_t side = 0; side < surf.ribbons[loop].size(); ++side) {
         Placement& placement = report.emplace_back();
@@ -346,19 +353,28 @@ public:
           placement.maxAlpha = found.max_alpha;
           placement.note = found.note;
         }
+        if (placement.placed) {
+          const std::vector<std::size_t>& inputs = surf.side_inputs[loop][side];
+          std::vector<libcdgbs::RibbonScalars> pieces{surf.constraints[loop][side]};
+          if (inputs.size() > 1 && !libcdgbs::splitScalars(surf.constraints[loop][side], inputs.size(), pieces)) {
+            placement.placed = false;
+            placement.note = "its scalar functions could not be split over the sides merged into it";
+          } else {
+            for (std::size_t k = 0; k < inputs.size() && k < pieces.size(); ++k)
+              constraints[std::size_t(ribbonIndex(model, int(loop), int(inputs[k])))] = fromLib(pieces[k]);
+          }
+        }
         any = any || placement.placed || !placement.note.empty();
-        const auto& table = placement.placed ? surf.constraints : before;
-        constraints.push_back(loop < table.size() && side < table[loop].size() ? fromLib(table[loop][side])
-                                                                               : Scalars{});
+        placed = placed || placement.placed;
       }
     surf.constraints = before;
     // (Nothing was looked at: the library says why for the patch as a whole.)
     if (!all && !any)
       for (Placement& placement : report) placement.note = problem;
     // (Nothing placed: the model keeps what it has, whatever sides that is for.)
-    if (std::any_of(report.begin(), report.end(), [](const Placement& p) { return p.placed; })) {
+    if (placed) {
       model.constraints = std::move(constraints);
-      model.constraintStructure = sideStructure(surf.side_inputs);
+      model.constraintStructure = sideStructure(model);
     }
     return report;
   }
@@ -459,44 +475,33 @@ private:
     };
     if (std::all_of(model.constraints.begin(), model.constraints.end(), [](const Scalars& c) { return c.empty(); }))
       return wanted;
-
-    if (model.constraintStructure == sideStructure(surf.side_inputs)) {
-      std::size_t index = 0;
-      for (auto& loop : wanted)
-        for (auto& scalars : loop) scalars = toLib(given(index++));
-    } else if (model.constraintStructure == sideStructure(model)) {
-      // The model's own sides, some of which were merged: their functions
-      // are joined, as libcdgbs's reader of .ngbs files does it.
-      std::size_t first = 0, running = 0;  // of the model's sides of the loop; of the patch's side
-      for (std::size_t loop = 0; loop < wanted.size(); first += model.loops[loop].size(), ++loop)
-        for (std::size_t side = 0; side < wanted[loop].size(); ++side, ++running) {
-          std::vector<libcdgbs::RibbonScalars> pieces;
-          std::size_t degree = 0;
-          bool identity = true;
-          for (std::size_t input : surf.side_inputs[loop][side]) {
-            pieces.push_back(toLib(given(first + input)));
-            if (identity && !pieces.back().empty()) degree = pieces.back().degree;
-            identity = identity && pieces.back().isIdentity();
-          }
-          if (identity) continue;
-          // A side without functions among them: alpha = 1, beta = 0 as
-          // Bezier functions of the degree of the others.
-          for (libcdgbs::RibbonScalars& piece : pieces) {
-            if (!piece.empty()) continue;
-            piece.degree = degree;
-            piece.knots.assign(degree + 1, 0.0);
-            piece.knots.insert(piece.knots.end(), degree + 1, 1.0);
-            piece.alpha.assign(degree + 1, 1.0);
-            piece.beta.assign(degree + 1, 0.0);
-          }
-          if (pieces.size() == 1) wanted[loop][side] = pieces.front();
-          else if (!libcdgbs::joinScalars(pieces, wanted[loop][side]))
-            notes << "Side " << running << ": the alpha/beta functions of the sides merged into it cannot be "
-                  << "joined (Bezier functions of one degree are needed); it keeps its ribbons.\n";
-        }
-    } else {
+    if (model.constraintStructure != sideStructure(model)) {
       notes << "The constraints of the ribbons belong to other sides and are not used.\n";
+      return wanted;
     }
+    // The constraints are those of the model's sides.  Where sides were
+    // merged, their functions are joined (libcdgbs::joinScalars, as its
+    // reader of .ngbs files does it).
+    std::size_t first = 0, running = 0;  // of the model's sides of the loop; of the patch's side
+    for (std::size_t loop = 0; loop < wanted.size(); first += model.loops[loop].size(), ++loop)
+      for (std::size_t side = 0; side < wanted[loop].size(); ++side, ++running) {
+        std::vector<libcdgbs::RibbonScalars> pieces;
+        std::size_t degree = 0;
+        bool any = false;
+        for (std::size_t input : surf.side_inputs[loop][side]) {
+          pieces.push_back(toLib(given(first + input)));
+          if (!any && !pieces.back().empty()) degree = pieces.back().degree;
+          any = any || !pieces.back().empty();
+        }
+        if (!any) continue;
+        // A side without functions among them: alpha = 1, beta = 0.
+        for (libcdgbs::RibbonScalars& piece : pieces)
+          if (piece.empty()) piece = identityPiece(degree);
+        if (pieces.size() == 1) wanted[loop][side] = pieces.front();
+        else if (!libcdgbs::joinScalars(pieces, wanted[loop][side]))
+          notes << "Side " << running << ": the alpha/beta functions of the sides merged into it cannot be "
+                << "joined (they need one degree); it keeps its ribbons.\n";
+      }
     return wanted;
   }
 
@@ -547,6 +552,8 @@ private:
         c.loop = int(loop);
         c.side = int(side);
         c.ribbon = ribbonIndex(model, int(loop), int(inputs.empty() ? side : inputs.front()));
+        for (std::size_t input : inputs) c.ribbons.push_back(ribbonIndex(model, int(loop), int(input)));
+        if (c.ribbons.empty()) c.ribbons.push_back(c.ribbon);
         c.degree = int(ribbon.basisU().degree());
         c.columns = int(ribbon.numControlPoints()[0]);
         c.crossDegree = int(surf.input_cross_degree(loop, side));
@@ -605,6 +612,7 @@ private:
           c.meanAngle = report.mean_angle;
           c.refinements = int(report.refinements);
           c.withinTolerance = report.within_tolerance;
+          c.endDerivativesKept = report.end_derivatives_kept;
         }
         if (!c.withinTolerance)
           notes << "Side " << running << ": the tangent plane of the approximate ribbon is off by up to "

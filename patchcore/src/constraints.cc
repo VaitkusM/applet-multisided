@@ -25,30 +25,79 @@ const Evaluation::Constraint& constraintOf(const Evaluation& evaluation, int sid
   return constraint;
 }
 
-// Whether the constraints of the model are those of the sides of the evaluation.
-bool ofThisPatch(const PatchModel& model, const Evaluation& evaluation) {
-  return model.constraintStructure == evaluation.constraintStructure &&
-         model.constraints.size() == evaluation.constraints.size();
+// The number of sides of the model, through all loops.
+std::size_t sideCount(const PatchModel& model) {
+  std::size_t count = 0;
+  for (const auto& loop : model.loops) count += loop.size();
+  return count;
+}
+
+// Whether the constraints of the model are those of its sides as they are.
+bool current(const PatchModel& model) { return model.constraintStructure == sideStructure(model); }
+
+// What the model has for one of its sides (nothing if its constraints are
+// those of other sides).
+Scalars ofModel(const PatchModel& model, int ribbon) {
+  if (!current(model) || ribbon < 0 || std::size_t(ribbon) >= model.constraints.size()) return {};
+  return model.constraints[std::size_t(ribbon)];
 }
 
 // The scalars to edit: those the model has for the side now — which may be
-// newer than the evaluation — or else those in effect in the evaluation.
-Scalars current(const PatchModel& model, const Evaluation& evaluation, int side) {
-  if (ofThisPatch(model, evaluation) && !model.constraints[std::size_t(side)].empty())
-    return model.constraints[std::size_t(side)];
-  return evaluation.constraints[std::size_t(side)].scalars;
+// newer than the evaluation — joined over the sides of the model it consists
+// of; or else those in effect in the evaluation.
+Scalars scalarsOf(const PatchModel& model, const Evaluation& evaluation, int side) {
+  const Evaluation::Constraint& constraint = evaluation.constraints[std::size_t(side)];
+  std::vector<libcdgbs::RibbonScalars> pieces;
+  std::size_t degree = 0;
+  bool any = false;
+  for (int ribbon : constraint.ribbons) {
+    pieces.push_back(toLib(ofModel(model, ribbon)));
+    if (!any && !pieces.back().empty()) degree = pieces.back().degree;
+    any = any || !pieces.back().empty();
+  }
+  if (!any) return constraint.scalars;
+  if (pieces.size() == 1) return fromLib(pieces.front());
+  for (libcdgbs::RibbonScalars& piece : pieces)
+    if (piece.empty()) piece = identityPiece(degree);
+  libcdgbs::RibbonScalars joined;
+  return libcdgbs::joinScalars(pieces, joined) ? fromLib(joined) : constraint.scalars;
 }
 
-// Makes `scalars` the constraint of the side; the other sides keep what
-// they have in the evaluation.
-Change commit(PatchModel& model, const Evaluation& evaluation, int side, Scalars scalars) {
-  if (!ofThisPatch(model, evaluation)) {
-    model.constraints.clear();
-    for (const Evaluation::Constraint& c : evaluation.constraints)
-      model.constraints.push_back(c.given ? c.scalars : Scalars{});
-    model.constraintStructure = evaluation.constraintStructure;
+// Writes `scalars`, those of a side of the evaluated patch, to the sides of
+// the model that side consists of.  Throws af::Error if they cannot be split.
+void assign(std::vector<Scalars>& constraints, const Evaluation::Constraint& constraint, const Scalars& scalars) {
+  const std::vector<int>& ribbons = constraint.ribbons;
+  if (ribbons.size() == 1 || scalars.empty()) {
+    for (int ribbon : ribbons) constraints[std::size_t(ribbon)] = scalars;
+    return;
   }
-  model.constraints[std::size_t(side)] = std::move(scalars);
+  std::vector<libcdgbs::RibbonScalars> pieces;
+  if (!libcdgbs::splitScalars(toLib(scalars), ribbons.size(), pieces) || pieces.size() != ribbons.size())
+    throw af::Error("the scalar functions of a side merged at smooth corners could not be split");
+  for (std::size_t k = 0; k < ribbons.size(); ++k) constraints[std::size_t(ribbons[k])] = fromLib(pieces[k]);
+}
+
+// The constraints of the model, of its sides as they are: what it has, or —
+// if that was made for other sides — what the evaluation has in effect.
+std::vector<Scalars> constraintsOf(const PatchModel& model, const Evaluation& evaluation) {
+  std::vector<Scalars> constraints(sideCount(model));
+  if (current(model)) {
+    for (std::size_t i = 0; i < constraints.size() && i < model.constraints.size(); ++i)
+      constraints[i] = model.constraints[i];
+  } else {
+    for (const Evaluation::Constraint& c : evaluation.constraints)
+      if (c.given) assign(constraints, c, c.scalars);
+  }
+  return constraints;
+}
+
+// Makes `scalars` the constraint of the side; the other sides keep theirs.
+// All or nothing.
+Change commit(PatchModel& model, const Evaluation& evaluation, int side, const Scalars& scalars) {
+  std::vector<Scalars> constraints = constraintsOf(model, evaluation);
+  assign(constraints, evaluation.constraints[std::size_t(side)], scalars);
+  model.constraints = std::move(constraints);
+  model.constraintStructure = sideStructure(model);
   return Change::Interior;
 }
 
@@ -63,7 +112,7 @@ Change moveControlVector(PatchModel& model, const Evaluation& evaluation, int si
   // The cross-derivative that puts the second control row at `tip`.
   const af::Vec3 derivative = (tip - at.base) * double(constraint.crossDegree);
   return commit(model, evaluation, side,
-                evaluation.source->withControlVector(std::size_t(side), current(model, evaluation, side), at.s,
+                evaluation.source->withControlVector(std::size_t(side), scalarsOf(model, evaluation, side), at.s,
                                                      derivative, pinCorners));
 }
 
@@ -73,7 +122,7 @@ Change setControlValues(PatchModel& model, const Evaluation& evaluation, int sid
   if (!(s >= 0 && s <= 1)) throw af::Error("the parameter of a control vector must be in [0, 1]");
   if (!(alpha > 0) || !std::isfinite(alpha) || !std::isfinite(beta))
     throw af::Error("alpha must be positive, and both alpha and beta finite");
-  libcdgbs::RibbonScalars scalars = toLib(current(model, evaluation, side));
+  libcdgbs::RibbonScalars scalars = toLib(scalarsOf(model, evaluation, side));
   libcdgbs::ScalarValue value;
   value.s = s;
   value.alpha = alpha;
@@ -88,22 +137,23 @@ Change setConstantScalars(PatchModel& model, const Evaluation& evaluation, doubl
     throw af::Error("this patch type has no constrained ribbons");
   if (!(alpha > 0) || !std::isfinite(alpha) || !std::isfinite(beta))
     throw af::Error("alpha must be positive, and both alpha and beta finite");
-  std::vector<Scalars> constraints;
+  std::vector<Scalars> constraints(sideCount(model));
   bool any = false;
   for (std::size_t side = 0; side < evaluation.constraints.size(); ++side) {
-    const bool available = evaluation.constraints[side].unavailable.empty();
-    constraints.push_back(available ? evaluation.source->constantScalars(side, alpha, beta) : Scalars{});
-    any = any || available;
+    const Evaluation::Constraint& constraint = evaluation.constraints[side];
+    if (!constraint.unavailable.empty()) continue;
+    assign(constraints, constraint, evaluation.source->constantScalars(side, alpha, beta));
+    any = true;
   }
   if (!any) throw af::Error("no side of the patch can be constrained: the ribbons need exactly two rows");
   model.constraints = std::move(constraints);
-  model.constraintStructure = evaluation.constraintStructure;
+  model.constraintStructure = sideStructure(model);
   return Change::Interior;
 }
 
 Change elevateScalars(PatchModel& model, const Evaluation& evaluation, int side) {
   constraintOf(evaluation, side);
-  libcdgbs::RibbonScalars scalars = toLib(current(model, evaluation, side));
+  libcdgbs::RibbonScalars scalars = toLib(scalarsOf(model, evaluation, side));
   if (int(scalars.degree) >= kMaxScalarDegree)
     throw af::Error("the scalar functions of the side have the highest degree offered already");
   if (!libcdgbs::elevateScalarDegree(scalars)) throw af::Error("the degree of the scalar functions could not be raised");
@@ -114,7 +164,7 @@ Change elevateScalars(PatchModel& model, const Evaluation& evaluation, int side)
 
 Change refineScalars(PatchModel& model, const Evaluation& evaluation, int side) {
   constraintOf(evaluation, side);
-  libcdgbs::RibbonScalars scalars = toLib(current(model, evaluation, side));
+  libcdgbs::RibbonScalars scalars = toLib(scalarsOf(model, evaluation, side));
   if (!libcdgbs::refineScalars(scalars)) throw af::Error("the knots of the scalar functions could not be refined");
   if (scalars.size() > kMaxCoefficients)
     throw af::Error("the scalar functions of the side have as many coefficients as are offered already");

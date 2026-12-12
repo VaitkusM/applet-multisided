@@ -354,6 +354,11 @@ void Multisided::ribbonsTab() {
                                 ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetItemTooltip("How often the knot spans of a ribbon may be halved to meet the tolerance;\n"
                           "0 keeps the knots of the given ribbon");
+    changed |= ImGui::Checkbox("Keep end derivatives", &settings_.ng1KeepEndDerivatives);
+    ImGui::SetItemTooltip("The second row also keeps the end derivatives of the exact one: the twists\n"
+                          "at the corners of the patch. This leaves the fit less freedom near the ends,\n"
+                          "so allow some refinements with it. Where the tolerance is still missed and\n"
+                          "the fit without them is better, that fit is used (see the list of sides).");
   }
   if (changed) evaluate(patch::Change::Everything);
 
@@ -434,6 +439,8 @@ void Multisided::ribbonsTab() {
                         c.maxAngle, c.meanAngle, c.refinements, c.refinements == 1 ? "" : "s",
                         c.withinTolerance ? "" : "\nThe tolerance is not met.");
           details += angle;
+          if (shown_.ng1KeepEndDerivatives)
+            details += c.endDerivativesKept ? "\nend derivatives kept" : "\nend derivatives not kept (the fit without them is better, or too few control points)";
           if (c.maxAngle >= worstAngle) {
             worstAngle = c.maxAngle;
             worstSide = int(side);

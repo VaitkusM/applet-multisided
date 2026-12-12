@@ -59,6 +59,8 @@ af::Json Multisided::constraintsJson() const {
                   {"meanAngle", c.meanAngle},
                   {"refinements", c.refinements},
                   {"withinTolerance", c.withinTolerance},
+                  {"endDerivativesKept", c.endDerivativesKept},
+                  {"ribbons", c.ribbons},
                   {"ribbonDegree", c.degree},
                   {"ribbonColumns", c.columns}};
     side["vectors"] = af::Json::array();
@@ -173,7 +175,7 @@ void Multisided::addCommands() {
       "types with a template also {depth: 4 ... 10, templateType: auto|bezier|bspline, interior: smoothing|"
       "elevation|gbsGuide|biharmonicGuide, resetInterior: true (forget the interior control points placed by "
       "hand)}; for constrained ribbons {constraintForm: exact|approximate, ng1Tolerance: degrees, "
-      "ng1Refinements: 0 ... 6}.",
+      "ng1Refinements: 0 ... 6, ng1KeepEndDerivatives: bool}.",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         // Read everything first: a bad request must change nothing.
@@ -206,6 +208,7 @@ void Multisided::addCommands() {
               parse<patch::Settings::ConstraintForm>(args["constraintForm"], kFormNames, "form of constrained ribbons");
         next.ng1Tolerance = args.value("ng1Tolerance", next.ng1Tolerance);
         next.ng1Refinements = args.value("ng1Refinements", next.ng1Refinements);
+        next.ng1KeepEndDerivatives = args.value("ng1KeepEndDerivatives", next.ng1KeepEndDerivatives);
         // (All or nothing: the placed points come back if the rest fails.)
         const auto placed = model_.templatePoints;
         if (args.value("resetInterior", false)) model_.templatePoints.clear();
@@ -404,7 +407,8 @@ void Multisided::addCommands() {
       "Get the constrained ribbons: {form, sides: [{loop, side, ribbon, unavailable (why the side cannot be "
       "constrained, or \"\"), given, constrained, alpha: [min, max], beta: [min, max], degree, knots, "
       "alphaCoefficients, betaCoefficients, periodic (the scalar functions), crossDegree, built, exact, maxAngle, "
-      "meanAngle, refinements, withinTolerance, ribbonDegree, ribbonColumns, vectors: [{s, base, tip, alpha, beta, "
+      "meanAngle, refinements, withinTolerance, endDerivativesKept, ribbons (the sides of the model the side "
+        "consists of), ribbonDegree, ribbonColumns, vectors: [{s, base, tip, alpha, beta, "
       "corner}]}], firstHandle, handles: [[side, vector], ...]}: handles[k] is handle firstHandle + k of object "
       "\"control points\" (shown with patch.show {controlVectors: true}; object.moveHandle moves its tip).",
       [this](const af::Json&, const af::Arrays&) {

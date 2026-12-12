@@ -74,16 +74,36 @@ Reference reference(const std::string& path, int resolution, SurfGBS::InputParam
   return result;
 }
 
-// Gives the library the constraints of `model`, which are those of the sides
-// of the evaluated patch.
+// Gives the library the constraints of `model`: those of the model's sides,
+// joined (libcdgbs::joinScalars) where the library has merged sides.  A side
+// without scalars among sides that have some counts as alpha = 1, beta = 0.
 std::function<void(SurfGBS&)> constraintsOf(const PatchModel& model) {
   return [&model](SurfGBS& surf) {
-    std::size_t index = 0;
-    for (std::size_t loop = 0; loop < surf.ribbons.size(); ++loop)
-      for (std::size_t side = 0; side < surf.ribbons[loop].size(); ++side, ++index) {
-        const Scalars scalars = index < model.constraints.size() ? model.constraints[index] : Scalars{};
+    REQUIRE((model.constraints.empty() || model.constraintStructure == sideStructure(model)));
+    std::size_t first = 0;
+    for (std::size_t loop = 0; loop < surf.ribbons.size(); first += model.loops[loop].size(), ++loop)
+      for (std::size_t side = 0; side < surf.ribbons[loop].size(); ++side) {
+        std::vector<libcdgbs::RibbonScalars> pieces;
+        std::size_t degree = 3;
+        for (std::size_t input : surf.side_inputs[loop][side]) {
+          const std::size_t index = first + input;
+          pieces.push_back(toLib(index < model.constraints.size() ? model.constraints[index] : Scalars{}));
+          if (!pieces.back().empty()) degree = pieces.back().degree;
+        }
+        libcdgbs::RibbonScalars scalars = pieces.front();
+        if (pieces.size() > 1 && std::any_of(pieces.begin(), pieces.end(), [](const auto& p) { return !p.empty(); })) {
+          for (libcdgbs::RibbonScalars& piece : pieces)
+            if (piece.empty()) {
+              piece.degree = degree;
+              piece.knots.assign(degree + 1, 0.0);
+              piece.knots.insert(piece.knots.end(), degree + 1, 1.0);
+              piece.alpha.assign(degree + 1, 1.0);
+              piece.beta.assign(degree + 1, 0.0);
+            }
+          REQUIRE(libcdgbs::joinScalars(pieces, scalars));
+        }
         std::string problem;
-        const bool ok = surf.set_constraint(loop, side, toLib(scalars), &problem);
+        const bool ok = surf.set_constraint(loop, side, scalars, &problem);
         REQUIRE_MESSAGE(ok, problem);
       }
   };
@@ -135,6 +155,12 @@ void checkVectors(const PatchModel& model, const Evaluation& e, double size) {
 }
 
 double sizeOf(const Evaluation& e) { return e.surface.bounds().diagonal(); }
+
+std::size_t sideCount(const PatchModel& model) {
+  std::size_t count = 0;
+  for (const auto& loop : model.loops) count += loop.size();
+  return count;
+}
 
 // An interior (not corner) control vector of the side.
 std::size_t innerVector(const Evaluation::Constraint& c) {
@@ -626,6 +652,51 @@ TEST_CASE("constraints: the approximate form keeps the degree of the ribbons") {
   }
 }
 
+TEST_CASE("constraints: the approximate form can keep the end derivatives of the second row") {
+  for (const char* file : {"patch-1.mgbs", "VShape.ngbs", "DoubleVB.gbs"}) {
+    INFO(std::string(file));
+    PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.constraintForm = Settings::ConstraintForm::ApproxNG1;
+    settings.ng1Refinements = 3;
+    Evaluator evaluator;
+    auto e = evaluator.evaluate(model, settings);
+    const double size = sizeOf(*e);
+    for (int side = 0; side < int(e->constraints.size()); ++side) {
+      const auto& c = e->constraints[std::size_t(side)];
+      const std::size_t index = innerVector(c);
+      moveControlVector(model, *e, side, index, scaled(c.vectors[index], 1.4));
+    }
+    const auto without = evaluator.evaluate(model, settings, Change::Interior);
+    for (const auto& c : without->constraints) CHECK_FALSE(c.endDerivativesKept);
+
+    settings.ng1KeepEndDerivatives = true;
+    const auto with = evaluator.evaluate(model, settings);
+    SurfGBS::InputParams params;
+    params.constraint_form = libcdgbs::ConstrainedRibbonOptions::Form::ApproxNG1;
+    params.ng1_max_refinements = 3;
+    params.ng1_keep_end_derivatives = true;
+    const Reference expected = reference(samples::path(file), settings.resolution, params, constraintsOf(model));
+    CHECK(samples::distance(with->surface.points, expected.points) < 1e-9 * size);
+    std::size_t index = 0, kept = 0;
+    for (const auto& loop : expected.reports)
+      for (const libcdgbs::ConstrainedRibbonReport& report : loop) {
+        const Evaluation::Constraint& c = with->constraints[index++];
+        CHECK(c.endDerivativesKept == report.end_derivatives_kept);
+        CHECK(c.maxAngle == report.max_angle);
+        kept += c.endDerivativesKept;
+      }
+    CHECK(kept > 0);
+    // Another approximation of the same ribbons: a slightly different patch.
+    const double apart = samples::distance(with->surface.points, without->surface.points);
+    CHECK(apart > 0.0);
+    CHECK(apart < 2e-2 * size);
+    // The exact form has nothing to keep.
+    settings.constraintForm = Settings::ConstraintForm::ExactG1;
+    for (const auto& c : evaluator.evaluate(model, settings)->constraints) CHECK_FALSE(c.endDerivativesKept);
+  }
+}
+
 TEST_CASE("constraints: more freedom keeps the functions") {
   for (const char* file : {"patch-1.mgbs", "VShape_hole.mgbs"}) {
     INFO(std::string(file));
@@ -734,7 +805,8 @@ TEST_CASE("constraints: constant scalars on every side") {
       const double size = sizeOf(*e);
       const std::vector<af::Vec3> plain = e->surface.points;
       CHECK(setConstantScalars(model, *e, 1.3, 0.0) == Change::Interior);
-      CHECK(model.constraints.size() == e->constraints.size());
+      CHECK(model.constraints.size() == sideCount(model));  // one per side of the model
+      CHECK(model.constraintStructure == sideStructure(model));
       e = evaluator.evaluate(model, settings, Change::Interior);
       CHECK(e->warning.empty());
       for (const auto& c : e->constraints) {
@@ -779,9 +851,7 @@ TEST_CASE("constraints: constant scalars on every side") {
         CHECK((strips[ribbon].points[i] - plain[ribbon].points[i]).norm() < 1e-9 * size);
         CHECK((strips[ribbon].points[5 + i] - plain[ribbon].points[5 + i]).norm() > 1e-4 * size);
       }
-    const Reference expected = reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, [&](SurfGBS& surf) {
-      for (std::size_t side = 0; side < 6; ++side) surf.set_constraint(0, side, toLib(model.constraints[side]));
-    });
+    const Reference expected = reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, constraintsOf(model));
     CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
   }
 }
@@ -831,19 +901,46 @@ TEST_CASE("constraints: sides merged at smooth corners") {
     for (std::size_t ribbon : {0u, 4u, 5u, 6u, 7u})
       CHECK(samples::distance(strips[ribbon].points, plain[ribbon].points) == 0);
 
-    SUBCASE("with other sides, the constraints are left out with a note") {
+    SUBCASE("the constraints are those of the model's sides: they stay when the sides are not merged") {
+      // Kept per side of the model: the edit of the merged side is in its middle one.
+      REQUIRE(model.constraints.size() == 8);
+      CHECK(model.constraintStructure == sideStructure(model));
+      for (std::size_t ribbon = 0; ribbon < 8; ++ribbon) CHECK(model.constraints[ribbon].empty() == (ribbon < 1 || ribbon > 3));
+      CHECK(toLib(model.constraints[1]).isIdentity());
+      CHECK(toLib(model.constraints[3]).isIdentity());
+      CHECK_FALSE(toLib(model.constraints[2]).isIdentity());
+
       settings.mergeSmoothCorners = false;
       const auto unmerged = evaluator.evaluate(model, settings);
-      CHECK(unmerged->constraints.size() == 8);
-      CHECK(unmerged->warning.find("other sides") != std::string::npos);
-      for (const auto& c : unmerged->constraints) CHECK_FALSE(c.constrained);
-      CHECK(samples::distance(unmerged->surface.points, Evaluator().evaluate(original, settings)->surface.points) == 0);
-      // An edit there starts afresh, with those sides.
+      CHECK(unmerged->warning.empty());
+      REQUIRE(unmerged->constraints.size() == 8);
+      for (std::size_t side = 0; side < 8; ++side) CHECK(unmerged->constraints[side].constrained == (side == 2));
+      // The same control vector, now the second of side 2 (s = 1/3 there).
+      REQUIRE(unmerged->constraints[2].vectors.size() == 4);
+      CHECK(unmerged->constraints[2].vectors[1].s == doctest::Approx(1.0 / 3));
+      CHECK((unmerged->constraints[2].vectors[1].tip - target).norm() < 1e-9 * size);
+      CHECK(samples::distance(unmerged->surface.points, Evaluator().evaluate(original, settings)->surface.points) >
+            1e-4 * size);
+      const Reference separate = reference(samples::path("pd-pocket.mgbs"), settings.resolution, [] {
+        SurfGBS::InputParams params;
+        params.merge_smooth_corners = false;
+        return params;
+      }(), constraintsOf(model));
+      CHECK(samples::distance(unmerged->surface.points, separate.points) < 1e-9 * size);
+
+      // An edit there, and merged again: both edits are in the merged side.
       PatchModel again = model;
-      setControlValues(again, *unmerged, 2, 0.5, 1.2, 0.0);
-      CHECK(again.constraints.size() == 8);
-      CHECK(again.constraintStructure == sideStructure(again));
-      for (std::size_t side = 0; side < 8; ++side) CHECK(again.constraints[side].empty() == (side != 2));
+      setControlValues(again, *unmerged, 3, 0.5, 1.2, 0.0);
+      CHECK(again.constraints[2] == model.constraints[2]);
+      CHECK_FALSE(toLib(again.constraints[3]).isIdentity());
+      settings.mergeSmoothCorners = true;
+      const auto merged = evaluator.evaluate(again, settings);
+      CHECK(merged->warning.empty());
+      REQUIRE(merged->constraints.size() == 6);
+      const libcdgbs::RibbonScalars joined = toLib(merged->constraints[1].scalars);
+      CHECK(joined.alphaAt(1.0 / 3 + 1.0 / 9) == doctest::Approx(1.5).epsilon(1e-9));       // the first edit
+      CHECK(joined.alphaAt(2.0 / 3 + 0.5 / 3) == doctest::Approx(1.2).epsilon(1e-9));       // the second, at s = 0.5 of the third part
+      CHECK((merged->constraints[1].vectors[4].tip - target).norm() < 1e-9 * size);
     }
   }
   SUBCASE("constraints of the model's own sides are joined") {
@@ -885,23 +982,51 @@ TEST_CASE("constraints: sides merged at smooth corners") {
     }
     settings.mergeSmoothCorners = true;
 
-    SUBCASE("an edit turns them into those of the patch's sides") {
+    SUBCASE("an edit of another side leaves them as they are") {
       PatchModel edited = model;
       setControlValues(edited, *e, 0, 0.5, 1.2, 0.0);
-      CHECK(edited.constraintStructure == e->constraintStructure);
-      REQUIRE(edited.constraints.size() == 6);
-      CHECK(edited.constraints[1] == e->constraints[1].scalars);
-      CHECK(edited.constraints[3] == model.constraints[5]);
-      CHECK(edited.constraints[2].empty());
+      CHECK(edited.constraintStructure == sideStructure(edited));
+      REQUIRE(edited.constraints.size() == 8);
+      CHECK_FALSE(edited.constraints[0].empty());
+      CHECK(edited.constraints[2] == model.constraints[2]);
+      CHECK(edited.constraints[5] == model.constraints[5]);
       const auto after = evaluator.evaluate(edited, settings, Change::Interior);
       CHECK(after->warning.empty());
       CHECK(after->constraints[0].constrained);
       CHECK(after->constraints[1].scalars == e->constraints[1].scalars);
     }
-    SUBCASE("functions that cannot be joined leave the side as it is, with a note") {
-      model.constraints[2].knots = {0, 0, 0, 0, 0.5, 1, 1, 1, 1};  // not Bezier
+    SUBCASE("an edit of the merged side is split over its sides, and joins to the same again") {
+      PatchModel edited = model;
+      const Evaluation::ControlVector& v = e->constraints[1].vectors[7];  // in the third part
+      moveControlVector(edited, *e, 1, 7, scaled(v, 1.4));
+      REQUIRE(edited.constraints.size() == 8);
+      CHECK(edited.constraints[1].empty() == false);           // the three parts are written, each as its own functions
+      CHECK(toLib(edited.constraints[1]).isIdentity());
+      CHECK_FALSE(toLib(edited.constraints[3]).isIdentity());
+      CHECK(edited.constraints[5] == model.constraints[5]);
+      const auto after = evaluator.evaluate(edited, settings, Change::Interior);
+      CHECK(after->warning.empty());
+      CHECK((after->constraints[1].vectors[7].tip - scaled(v, 1.4)).norm() < 1e-9 * size);
+      const libcdgbs::RibbonScalars was = toLib(e->constraints[1].scalars), is = toLib(after->constraints[1].scalars);
+      for (int i = 0; i <= 20; ++i) CHECK(is.alphaAt(i / 60.0 + 1.0 / 3) == doctest::Approx(was.alphaAt(i / 60.0 + 1.0 / 3)));  // the middle part
+      const Reference expected2 = reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, constraintsOf(edited));
+      CHECK(samples::distance(after->surface.points, expected2.points) < 1e-9 * size);
+    }
+    SUBCASE("functions with interior knots are joined as well") {
+      model.constraints[2].knots = {0, 0, 0, 0, 0.5, 1, 1, 1, 1};
       model.constraints[2].alpha = {1.0, 1.3, 1.3, 1.3, 1.0};
       model.constraints[2].beta.assign(5, 0.0);
+      const auto knotted = evaluator.evaluate(model, settings);
+      CHECK(knotted->warning.empty());
+      CHECK(knotted->constraints[1].constrained);
+      CHECK(toLib(knotted->constraints[1].scalars).alphaAt(0.5) == doctest::Approx(toLib(model.constraints[2]).alphaAt(0.5)));
+    }
+    SUBCASE("functions of different degrees cannot be joined: the side stays as it is, with a note") {
+      model.constraints[1] = bezier({1.0, 1.1, 1.1, 1.0});
+      model.constraints[2].degree = 2;
+      model.constraints[2].knots = {0, 0, 0, 1, 1, 1};
+      model.constraints[2].alpha = {1.0, 1.3, 1.0};
+      model.constraints[2].beta.assign(3, 0.0);
       const auto refused = evaluator.evaluate(model, settings);
       CHECK(refused->warning.find("cannot be joined") != std::string::npos);
       CHECK_FALSE(refused->constraints[1].constrained);
@@ -967,8 +1092,8 @@ TEST_CASE("constraints: the initial placement is libcdgbs's") {
       const double size = sizeOf(*plain);
       const std::vector<Placement> placed = evaluator.placeRibbons(model, settings, alphaOnly);
       REQUIRE(placed.size() == plain->constraints.size());
-      CHECK(model.constraints.size() == placed.size());
-      CHECK(model.constraintStructure == plain->constraintStructure);
+      CHECK(model.constraints.size() == sideCount(model));
+      CHECK(model.constraintStructure == sideStructure(model));
       const auto e = evaluator.evaluate(model, settings, Change::Interior);
 
       // The library, asked to place the ribbons while it computes the parameters.
@@ -982,7 +1107,14 @@ TEST_CASE("constraints: the initial placement is libcdgbs's") {
         for (const libcdgbs::RibbonScalars& scalars : loop) {
           const Placement& p = placed[index];
           const Evaluation::Constraint& c = e->constraints[index];
-          CHECK(same(scalars, model.constraints[index]));
+          // (The model has them per side of its own; the evaluation, joined
+          // again where sides are merged, has the library's functions.)
+          if (!scalars.empty())
+            for (int i = 0; i <= 32; ++i) {
+              const libcdgbs::RibbonScalars ours = toLib(c.scalars);
+              CHECK(ours.alphaAt(i / 32.0) == doctest::Approx(scalars.alphaAt(i / 32.0)).epsilon(1e-9));
+              CHECK(std::abs(ours.betaAt(i / 32.0) - scalars.betaAt(i / 32.0)) < 1e-9);
+            }
           CHECK(p.placed == !scalars.empty());
           if (p.placed) {
             ++sides;
@@ -1010,7 +1142,7 @@ TEST_CASE("constraints: the initial placement is libcdgbs's") {
         return counts;
       };
       for (std::size_t i = 0; i < placed.size(); ++i)
-        if (placed[i].placed) CHECK(model.constraints[i].knots == plain->constraints[i].scalars.knots);
+        if (placed[i].placed) CHECK(e->constraints[i].scalars.knots.size() == plain->constraints[i].scalars.knots.size());
       PatchModel again = model;
       for (int repeat = 0; repeat < 3; ++repeat) evaluator.placeRibbons(again, settings, alphaOnly);
       CHECK(sizes(again) == sizes(model));

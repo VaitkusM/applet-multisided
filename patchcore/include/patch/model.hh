@@ -136,21 +136,21 @@ struct PatchModel {
   /// alpha scaling and beta shearing it within that plane; alpha = 1,
   /// beta = 0 is the ribbon as given, and alpha should stay positive.
   ///
-  /// One entry per side, in running order through the loops (empty Scalars:
+  /// One entry per side of the MODEL, in ribbonIndex() order (empty Scalars:
   /// alpha = 1, beta = 0; fewer entries than sides: the rest likewise), or
-  /// empty: no side is constrained.  `constraintStructure` tells which
-  /// sides are meant:
-  ///  - sideStructure(model): the model's own sides (what load() gives for a
-  ///    file with scalar functions, and what editing gives while no sides
-  ///    are merged).  Where an evaluation merges sides at smooth corners,
-  ///    their functions are joined (Bezier functions of one degree are
-  ///    needed for that; an empty entry counts as such);
-  ///  - Evaluation::constraintStructure of an evaluation of the model: the
-  ///    sides of the evaluated patch (what the editing functions of
-  ///    evaluator.hh give).
-  /// Constraints of any other structure are left out of an evaluation, with
-  /// a note.  The control points of the model stay those of the direction
-  /// blends; see Evaluation::constraints for what the sides are blended with.
+  /// empty: no side is constrained.  Where an evaluation merges sides at
+  /// smooth corners, their functions are joined into those of the merged
+  /// side (they need one degree for that; an empty entry fits any), and the
+  /// editing functions of evaluator.hh split what they change back into the
+  /// functions of the model's sides — so the constraints stay whichever way
+  /// the sides are merged.
+  ///
+  /// `constraintStructure` says which sides the entries were made for: it
+  /// must be sideStructure(model) (load() and the editing functions set
+  /// it).  Constraints of another structure — of a model whose sides have
+  /// changed since — are left out of an evaluation, with a note.  The
+  /// control points of the model stay those of the direction blends; see
+  /// Evaluation::constraints for what the sides are blended with.
   std::vector<Scalars> constraints;
   std::uint64_t constraintStructure = 0;
 };

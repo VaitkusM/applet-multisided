@@ -86,7 +86,9 @@ selected control point or control vector with its coordinates.
     degree and knots and fits the second row; the measured angle between
     the tangent planes is listed, and a side that exceeds *Tolerance* is
     reported. With *Refinements* above 0 the knots of such a ribbon are
-    refined, that many times at most, to meet the tolerance.
+    refined, that many times at most, to meet the tolerance. *Keep end
+    derivatives* makes the fitted row keep the end derivatives of the exact
+    one too (the twists at the corners of the patch).
   - *Sides* lists the range of `alpha` and `beta` per side; `+d` raises the
     degree of a side's functions and `+k` halves their knot spans, which
     gives the side more control vectors without changing the functions.
@@ -179,11 +181,11 @@ Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
   placed points.
 
 - Constrained ribbons need ribbons with exactly two rows (a Generalized
-  Bezier net of degree 5 has three). The constraints belong to the sides of
-  the patch as it is evaluated: switching *Merge smooth corners* off leaves
-  those of merged sides out, with a note, until it is switched back.
-  (Switching it on joins the functions of the sides that are merged, as for
-  an `.ngbs` file, if they are Bezier functions of one degree.) In the exact
+  Bezier net of degree 5 has three). The constraints are kept per side of
+  the model: where *Merge smooth corners* merges sides, their functions are
+  joined, and an edit of the merged side is split over them again, so they
+  stay whichever way the switch is. (Functions of different degrees cannot
+  be joined; such a side keeps its ribbons, with a note.) In the exact
   form a side's ribbon changes its degree the moment it is constrained, and
   the patch with it, slightly, even where `alpha` and `beta` are still 1 and
   0: the weights that share control points between two sides at a corner

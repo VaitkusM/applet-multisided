@@ -138,6 +138,14 @@ struct Settings {
   enum class ConstraintForm { ExactG1, ApproxNG1 };
   ConstraintForm constraintForm = ConstraintForm::ExactG1;
   double ng1Tolerance = 0.1;  ///< degrees, in (0, 90]
+  /// ApproxNG1: the second row keeps the end derivatives of the exact one as
+  /// well as its end points — the twists at the corners of the patch.  This
+  /// takes freedom from the fit (the tangent plane may deviate more near
+  /// the ends), so the knots should be allowed to refine (ng1Refinements);
+  /// where the tolerance is still missed and the fit without the end
+  /// derivatives is better, that fit is used
+  /// (Evaluation::Constraint::endDerivativesKept).
+  bool ng1KeepEndDerivatives = false;
   int ng1Refinements = 0;     ///< 0 to 6; 0, the library's default, keeps the knots of the given ribbon
 
   bool operator==(const Settings&) const = default;
@@ -323,8 +331,10 @@ struct Evaluation {
   struct Constraint {
     int loop = 0, side = 0;
     /// patch::ribbonIndex() of the first side of the model that the side
-    /// consists of (several where smooth corners were merged).
+    /// consists of, and of all of them in order (several where smooth
+    /// corners were merged).
     int ribbon = 0;
+    std::vector<int> ribbons;
     /// Why the side cannot be constrained (its ribbon needs exactly two
     /// rows); empty if it can.  The rest is then as for an unconstrained side.
     std::string unavailable;
@@ -353,6 +363,10 @@ struct Evaluation {
     double maxAngle = 0, meanAngle = 0;
     int refinements = 0;
     bool withinTolerance = true;
+    /// ApproxNG1 with Settings::ng1KeepEndDerivatives: the ribbon has the end
+    /// derivatives of the exact second row (not if the fit without them was
+    /// the better one, or the ribbon has too few control points).
+    bool endDerivativesKept = false;
     int degree = 0, columns = 0;  ///< of the ribbon along the side
     /// The control net of that ribbon if it is another one than the given
     /// (the side is `constrained`, and `built`): its two rows, `columns`
@@ -364,7 +378,9 @@ struct Evaluation {
   };
   /// One per side, in the order of `outline`; empty for the other types.
   std::vector<Constraint> constraints;
-  /// What stands for the sides of this patch in PatchModel::constraintStructure.
+  /// A number that stands for the sides of this patch as they consist of
+  /// the model's: equal to sideStructure(model) exactly if no sides were
+  /// merged.
   std::uint64_t constraintStructure = 0;
 
   std::string warning;  ///< non-fatal notes of the libraries, for the user; usually empty
@@ -422,8 +438,9 @@ Change moveTemplatePoint(PatchModel& model, const Evaluation& evaluation, std::s
 // --- Constrained ribbons -------------------------------------------------------
 // Editing of PatchModel::constraints.  `evaluation` is an evaluation of
 // `model`, `side` counts its sides in the order of Evaluation::outline.  Each
-// function leaves the model's constraints as those of the sides of that
-// evaluation (PatchModel::constraintStructure), returns what changed —
+// function writes the scalars of the side it changed to the sides of the
+// model that the side consists of (split, where they were merged), leaves the
+// other sides as they are, and returns what changed —
 // Change::Interior, after which an evaluation gives exactly what a full one
 // does: the domain of the patch does not depend on the constraints — and
 // throws af::Error, changing nothing, if the side does not exist or cannot be
