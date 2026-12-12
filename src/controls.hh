@@ -206,7 +206,11 @@ public:
       positions_[index] = position;
       touch();
     } else if (index < handles_.size()) {
-      change = patch::move(model_, handles_[index], position);
+      try {
+        change = patch::move(model_, handles_[index], position);
+      } catch (const af::Error&) {
+        return;  // not a position (non-finite): the point stays
+      }
       readModel();
     } else {
       return;

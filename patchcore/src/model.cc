@@ -19,6 +19,10 @@ std::string defect(const PatchModel& model) {
   for (std::size_t l = 0; l < model.loops.size(); ++l) {
     const auto& loop = model.loops[l];
     if (loop.empty()) return "loop " + std::to_string(l) + " has no sides";
+    // A loop is one closed side, or sides that follow each other around it:
+    // a single open side bounds nothing (and libcdgbs does not survive it).
+    if (loop.size() == 1 && !loop[0].closed)
+      return "loop " + std::to_string(l) + " has a single side that is not closed: a loop needs at least two";
     for (std::size_t i = 0; i < loop.size(); ++i) {
       const Side& side = loop[i];
       const auto bad = [&](const char* what) {
@@ -137,7 +141,9 @@ const af::Vec3* find(const PatchModel& model, const Ref& r) {
   const auto& loop = model.loops[std::size_t(r.loop)];
   if (r.side < 0 || r.side >= int(loop.size())) return nullptr;
   const Side& side = loop[std::size_t(r.side)];
-  if (r.row < 0 || r.row >= int(side.rows.size()) || r.column < 0 || r.column >= side.columns())
+  // (By the row itself: the rows of a malformed model may differ in length.)
+  if (r.row < 0 || r.row >= int(side.rows.size()) || r.column < 0 ||
+      r.column >= int(side.rows[std::size_t(r.row)].size()))
     return nullptr;
   return &side.rows[std::size_t(r.row)][std::size_t(r.column)];
 }
@@ -257,6 +263,7 @@ af::Vec3 position(const PatchModel& model, const Handle& handle) {
 }
 
 Change move(PatchModel& model, const Handle& handle, const af::Vec3& to) {
+  if (!to.allFinite()) throw af::Error("a control point must be at a finite position");
   if (handle.kind == Handle::Midpoint) {
     model.midpoint = to;
     return Change::Interior;

@@ -248,8 +248,8 @@ enum class Change {
 };
 
 /// Moves a handle, together with the control points coincident with it, to
-/// `to` and returns what that changed.  Throws af::Error if the model has no
-/// such point.
+/// `to` and returns what that changed.  Throws af::Error, changing nothing,
+/// if the model has no such point or `to` is not a finite position.
 Change move(PatchModel& model, const Handle& handle, const af::Vec3& to);
 
 /// The control structure of `model` when shown as `type`, as line segments

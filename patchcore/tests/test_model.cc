@@ -242,3 +242,44 @@ TEST_CASE("controlNetRows: the higher row of every segment") {
   CHECK(all[0] - outside[0] == holeColumns);
   CHECK(all[1] - outside[1] == 2 * holeColumns);
 }
+
+TEST_CASE("a loop with a single open side is not a patch") {
+  // patch-1.mgbs with its four sides declared as one: loads as far as the
+  // numbers go, but is refused as a model (the library would not survive it).
+  std::string text = samples::read("patch-1.mgbs");
+  const std::size_t sides = text.find("\n4\n");
+  REQUIRE(sides != std::string::npos);
+  text.replace(sides, 3, "\n1\n");
+  CHECK_THROWS_AS(load(text, "mgbs"), af::Error);
+
+  PatchModel model = samples::load("patch-1.mgbs");
+  model.loops[0].resize(1);
+  CHECK(availableTypes(model).empty());
+  CHECK_THROWS_AS(Evaluator().evaluate(model, samples::settingsFor(PatchType::CurvedDomainGBS)), af::Error);
+  // An evaluator that has evaluated before must refuse it as well.
+  Evaluator evaluator;
+  evaluator.evaluate(samples::load("patch-1.mgbs"), samples::settingsFor(PatchType::CurvedDomainGBS));
+  CHECK_THROWS_AS(evaluator.evaluate(model, samples::settingsFor(PatchType::CurvedDomainGBS)), af::Error);
+  // The closed side of a hole is a loop by itself.
+  CHECK_FALSE(availableTypes(samples::load("VShape_hole.mgbs")).empty());
+}
+
+TEST_CASE("move: a position that is not finite is refused, and nothing moves") {
+  PatchModel model = samples::load("patch-1.mgbs");
+  const PatchModel before = model;
+  const Handle handle{Handle::Control, 0, 1, 1, 1};
+  for (const double bad : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+    CHECK_THROWS_AS(move(model, handle, af::Vec3(0.0, bad, 0.0)), af::Error);
+    CHECK_THROWS_AS(move(model, {Handle::Midpoint}, af::Vec3(bad, 0.0, 0.0)), af::Error);
+  }
+  CHECK(position(model, handle) == position(before, handle));
+  CHECK_FALSE(model.midpoint.has_value());
+}
+
+TEST_CASE("control points of a model with ragged rows are not read out of bounds") {
+  PatchModel model = samples::load("patch-1.mgbs");
+  model.loops[0][1].rows[1].pop_back();  // malformed: the rows differ in length
+  const int last = model.loops[0][1].columns() - 1;
+  CHECK_THROWS_AS(position(model, {Handle::Control, 0, 1, 1, last}), af::Error);
+  CHECK_NOTHROW(position(model, {Handle::Control, 0, 1, 0, last}));
+}
