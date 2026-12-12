@@ -120,7 +120,7 @@ void Multisided::syncLevelText() {
 
 void Multisided::addCommands() {
   af::commands().add("patch.sample", "Load a bundled sample: {name}.", [this](const af::Json& args, const af::Arrays&) {
-    load(sample(args.at("name").get<std::string>()));
+    load(sample(args.at("name").get<std::string>()), true);
     requestRedraw();
     return af::Reply{};
   });
@@ -385,6 +385,28 @@ void Multisided::addCommands() {
         refineAfterDrag_ = false;
         requestRedraw();
         return af::Reply{};
+      });
+
+  af::commands().add(
+      "patch.recent",
+      "The recent files (File > Recent), most recent first: returns {files: [{name, sample, bytes}]}. {open: index} "
+      "opens one of them again, {clear: true} empties the list.",
+      [this](const af::Json& args, const af::Arrays&) {
+        if (args.contains("open")) {
+          const std::int64_t index = args["open"].get<std::int64_t>();
+          if (index < 0 || std::size_t(index) >= recent_.entries().size()) throw af::Error("there is no such recent file");
+          const RecentFiles::Entry entry = recent_.entries()[std::size_t(index)];  // (opening reorders the list)
+          if (entry.sample) load(sample(entry.name), true);
+          else load(af::File{entry.name, entry.data});
+        } else if (args.value("clear", false)) {
+          recent_.clear();
+        }
+        af::Reply reply;
+        reply.result["files"] = af::Json::array();
+        for (const RecentFiles::Entry& entry : recent_.entries())
+          reply.result["files"].push_back({{"name", entry.name}, {"sample", entry.sample}, {"bytes", entry.data.size()}});
+        requestRedraw();
+        return reply;
       });
 
   af::commands().add(

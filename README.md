@@ -29,7 +29,11 @@ selected control point or control vector with its coordinates.
   ribbon files (`.mgbs`, `.gbs`, `.ngbs`, `.cgb`, `.mlp`), as the two libraries define
   them; also meshes (`.obj`, `.ply`, `.stl`, `.off`) and Bezier surfaces
   (`.bzr`), which are simply displayed. Open a file, drop it onto the page, or
-  pick one of the bundled samples.
+  pick one of the bundled samples. *File > Recent* lists the last eight
+  files, also those of earlier sessions: the list is kept on your computer,
+  with the files' contents (a page cannot be given a path to reopen), in the
+  browser's storage for this page — files above 512 kB for the session
+  only — and *Clear this list* empties it.
 - **Shows the same data as different patches.** *Type* switches between
   side-based, generalized Coons, midpoint, Generalized Bezier, curved-domain
   GBS, Template GBS and Hybrid GBS patches, as far as the data allows; a curve
@@ -167,7 +171,7 @@ Julia like every applet of the framework
 [scripting](https://github.com/VaitkusM/applet-framework/blob/main/docs/scripting.md)).
 Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
 `patch.inspect`, `patch.examine`, `patch.net`, `patch.constraints`,
-`patch.constrain`, `patch.move`, `patch.messages` and `patch.field`; `af.call('help')` describes them.
+`patch.constrain`, `patch.move`, `patch.recent`, `patch.messages` and `patch.field`; `af.call('help')` describes them.
 
 ## Limits of this version
 
@@ -233,7 +237,7 @@ python3 -m http.server -d build/web/dist/applet-multisided 8000
 | `patchcore/` | The patch model, file formats, editing and evaluation: a library without graphics. Start with `include/patch/model.hh` and `evaluator.hh`. |
 | `patchcore/cli/` | `patchcli`: evaluate a file from the command line, time it, write OBJ. |
 | `patchcore/tests/` | Unit tests (doctest), also run in WebAssembly under node. |
-| `src/` | The applet, class `ms::Multisided`: `multisided.hh` (state, loading, evaluating, editing), `display.cc` (the two scenes), `interface.cc` (menu, sidebar tabs, windows), `commands.cc` (script commands); `names.hh`, `messages.hh`, `controls.hh` (control points, template net and control vectors as draggable scene objects), `look.hh`, `inspect.hh`, `examine.hh`. `main.cc` lists them. |
+| `src/` | The applet, class `ms::Multisided`: `multisided.hh` (state, loading, evaluating, editing), `display.cc` (the two scenes), `interface.cc` (menu, sidebar tabs, windows), `commands.cc` (script commands); `names.hh`, `messages.hh`, `recent.hh` (the recent files), `controls.hh` (control points, template net and control vectors as draggable scene objects), `look.hh`, `inspect.hh`, `examine.hh`. `main.cc` lists them. |
 | `data/` | Sample patches bundled with the applet. |
 | `cmake/ThirdParty.cmake` | How the libraries in `extern/` are built. |
 | `extern/` | Git submodules: applet-framework, transfinite, libgeom, libcdgbs, OpenMesh, triangle. |

@@ -191,7 +191,8 @@ inline constexpr const char* kHelp =
     "Files: curve loops (.lop), Generalized Bezier nets (.gbp), ribbon files "
     "(.mgbs .gbs .ngbs .cgb .mlp); meshes (.obj .ply .stl .off) and Bezier surfaces "
     "(.bzr) are shown as in a plain viewer. Drop a file onto the page or use "
-    "File > Open.";
+    "File > Open. File > Recent lists the files opened lately, also in earlier "
+    "sessions; they are kept on this computer only.";
 
 // What the applet is made of and on what terms; the notices themselves are in
 // licenses.txt, which the build writes from LICENSES/ and publishes beside

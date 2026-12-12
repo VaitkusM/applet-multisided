@@ -125,6 +125,22 @@ void Multisided::menuBar() {
         if (ImGui::MenuItem(sample)) openSample(sample);
       ImGui::EndMenu();
     }
+    // The files opened lately, here and in earlier sessions (see recent.hh).
+    if (ImGui::BeginMenu("Recent", !recent_.entries().empty())) {
+      std::optional<RecentFiles::Entry> chosen;  // opened after the loop: opening reorders the list
+      for (std::size_t i = 0; i < recent_.entries().size(); ++i) {
+        const RecentFiles::Entry& entry = recent_.entries()[i];
+        ImGui::PushID(int(i));
+        if (ImGui::MenuItem(entry.name.c_str(), entry.sample ? "sample" : nullptr)) chosen = entry;
+        ImGui::PopID();
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem("Clear this list")) recent_.clear();
+      ImGui::SetItemTooltip("The list, with the files in it, is kept on this computer between sessions:\n"
+                            "in the browser's storage for this page, or in a configuration folder on the desktop.");
+      ImGui::EndMenu();
+      if (chosen) openRecent(*chosen);
+    }
     ImGui::Separator();
     // The picture is taken when this frame is complete.
     if (ImGui::MenuItem("Save picture")) capture([](std::string png) { af::platform::saveFile("patch.png", png); });

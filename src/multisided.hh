@@ -25,6 +25,7 @@
 #include "inspect.hh"
 #include "messages.hh"
 #include "names.hh"
+#include "recent.hh"
 
 #include <algorithm>
 #include <array>
@@ -143,6 +144,7 @@ private:
   bool showAbout_ = false;
 
   MessageLog messages_;  // behind the "Messages" window
+  RecentFiles recent_;   // behind File > Recent
 
   // Tell the user something: for a few seconds in the main view, and for
   // good in the list of messages.
@@ -177,7 +179,9 @@ private:
   // --- Loading ---------------------------------------------------------------------------
 
   // Show a file.  Throws af::Error, changing nothing, if it cannot be shown.
-  void load(const af::File& file) {
+  // `sample`: it is the bundled sample of that name; `remember`: it goes to
+  // the top of the recent files.
+  void load(const af::File& file, bool sample = false, bool remember = true) {
     const std::string format = af::formatOf(file.name);
     try {
       if (patch::isPatchFormat(format)) {
@@ -192,6 +196,7 @@ private:
     } catch (const std::exception& e) {
       throw af::Error("Could not open " + file.name + ": " + e.what());
     }
+    if (remember) recent_.add(file, sample);
   }
 
   // load() for the interface: a failure is shown instead of thrown.
@@ -211,12 +216,18 @@ private:
   }
 
   // A bundled sample, for the interface: a failure (also to find it) is shown.
-  void openSample(const std::string& name) {
+  void openSample(const std::string& name, bool remember = true) {
     try {
-      load(sample(name));
+      load(sample(name), true, remember);
     } catch (const af::Error& e) {
       say(e.what());
     }
+  }
+
+  // One of the recent files, again.
+  void openRecent(const RecentFiles::Entry& entry) {
+    if (entry.sample) openSample(entry.name);
+    else open(af::File{entry.name, entry.data});
   }
 
   // Show something that is not a patch, with the standard display options only.
@@ -501,7 +512,9 @@ private:
     domainView_.camera.orthographic = true;
     domainView_.camera.lookAlong({0, 0, -1}, {0, 1, 0});
     addCommands();
-    if (af::platform::startupFiles().empty()) openSample(kSamples[0]);
+    recent_.restore();
+    // (The sample everybody starts with is not news for the recent files.)
+    if (af::platform::startupFiles().empty()) openSample(kSamples[0], false);
   }
 
   // Throws if the file cannot be shown; the framework reports the message.
