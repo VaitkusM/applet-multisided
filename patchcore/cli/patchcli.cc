@@ -27,6 +27,8 @@ const char* const kUsage =
     "  --res <n>            resolution (default 30)\n"
     "  --template <depth>   cdgbs: also build the medial template\n"
     "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
+    "  --deform <v>         the patches over the curved domain: deform the local parameters,\n"
+    "                       0 ... 1 (0.5 changes nothing; default: not deformed)\n"
     "  --alpha <a>, --beta <b>  constrained ribbons: constant scaling and shearing of\n"
     "                       the cross-derivatives of all sides (default 1, 0)\n"
     "  --place alphabeta|alpha  constrained ribbons: initial placement of the ribbons,\n"
@@ -85,7 +87,7 @@ void writeFile(const std::string& path, const std::string& data) {
 }
 
 int run(int argc, char** argv) {
-  std::string file, out, domainOut, field, type, hWidths = "auto", place, form = "g1";
+  std::string file, out, domainOut, field, type, hWidths = "auto", place, form = "g1", deform;
   int resolution = 30, repeat = 1, templateDepth = 0, patchDepth = 0;
   double alpha = 1.0, beta = 0.0;
   int pins = 0;  // of the placement: Evaluator::placeRibbons
@@ -101,6 +103,7 @@ int run(int argc, char** argv) {
     else if (arg == "--template") templateDepth = std::atoi(value().c_str());
     else if (arg == "--depth") patchDepth = std::atoi(value().c_str());
     else if (arg == "--hwidths") hWidths = value();
+    else if (arg == "--deform") deform = value();
     else if (arg == "--alpha" || arg == "--beta") {
       (arg == "--alpha" ? alpha : beta) = std::atof(value().c_str());
       constant = true;
@@ -143,6 +146,13 @@ int run(int argc, char** argv) {
   else if (settings.type == patch::PatchType::HybridGBS) settings.patchDepth = patch::hybridDepth(model);
   if (hWidths != "off" && hWidths != "auto") throw af::Error("unknown h-widths '" + hWidths + "'");
   settings.hWidths = hWidths == "off" ? patch::HWidths::Off : patch::HWidths::Automatic;
+  if (!deform.empty()) {
+    char* end = nullptr;
+    settings.deformValue = std::strtod(deform.c_str(), &end);
+    if (end == deform.c_str() || *end != 0 || !(settings.deformValue >= 0 && settings.deformValue <= 1))
+      throw af::Error("--deform takes a number from 0 to 1");
+    settings.deformParameters = true;
+  }
   if (form != "g1" && form != "ng1") throw af::Error("unknown form '" + form + "'");
   settings.constraintForm = form == "g1" ? patch::Settings::ConstraintForm::ExactG1
                                          : patch::Settings::ConstraintForm::ApproxNG1;

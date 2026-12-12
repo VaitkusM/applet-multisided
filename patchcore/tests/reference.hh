@@ -64,7 +64,15 @@ inline double targetLength(const std::string& path, int resolution) {
 /// Triangle places some vertices elsewhere, on this as on any other change in
 /// the last bits.  `params.target_length` is set here; the caller goes on
 /// with the blend functions and the evaluation.
-inline void prepare(SurfGBS& surf, const std::string& path, int resolution, SurfGBS::InputParams params) {
+///
+/// And one default of patchcore's that is not the library's: the local
+/// parameters are not deformed (patch::Settings::deformParameters; the
+/// library is given the identity, deform_value 1/2, where its own default 0
+/// deforms) — unless `libraryDeformation`, which leaves `params.deform_value`
+/// as it comes.
+inline void prepare(SurfGBS& surf, const std::string& path, int resolution, SurfGBS::InputParams params,
+                    bool libraryDeformation = false) {
+  if (!libraryDeformation) params.deform_value = 0.5;
   params.target_length = targetLength(path, resolution);
   REQUIRE(read(surf, path, params));
   surf.compute_domain_boundary();

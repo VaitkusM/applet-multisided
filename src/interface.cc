@@ -307,6 +307,15 @@ void Multisided::patchTab() {
       changed |= ImGui::Checkbox("Displacement eval.", &settings_.displacement);
     }
     changed |= ImGui::Checkbox("Merge smooth corners", &settings_.mergeSmoothCorners);
+    changed |= ImGui::Checkbox("Deform parameters", &settings_.deformParameters);
+    ImGui::SetItemTooltip("libcdgbs's deformation of the distance parameter h: on the sides whose ribbons have more\n"
+                          "control points than their degree plus one, h leaves the boundary slower or faster in the\n"
+                          "middle of the side, and as before at its ends. Off: the harmonic parameters as they are.");
+    if (settings_.deformParameters) {
+      changed |= slider("Deformation", settings_.deformValue, kMinDeformValue, kMaxDeformValue);
+      ImGui::SetItemTooltip("0: h leaves the middle of a side at half the speed (libcdgbs's default)\n"
+                            "0.5: no change\n1: at one and a half times the speed");
+    }
     if (changed) evaluate(patch::Change::Everything);
     hWidthControls();
   }

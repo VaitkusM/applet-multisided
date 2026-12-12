@@ -220,6 +220,7 @@ inline constexpr int kRibbonAlong = 48, kRibbonAcross = 6;
 inline constexpr double kMinHWidth = 0.05, kMaxHWidth = 1.0;
 inline constexpr double kMinHWidthAngle = 15.0, kMaxHWidthAngle = 90.0;
 inline constexpr double kMinHWidthRatio = 0.25, kMaxHWidthRatio = 3.0;
+inline constexpr double kMinDeformValue = 0.0, kMaxDeformValue = 1.0;
 inline constexpr int kMaxIsolines = 30;
 
 // Limits of the controls of the constrained ribbons.

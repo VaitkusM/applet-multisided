@@ -161,6 +161,8 @@ void Multisided::addCommands() {
         r["triangles"] = evaluation_->surface.triangles.size();
         r["handles"] = controls_->patchHandles().size();
         r["hWidths"] = evaluation_->hWidths;
+        r["deformParameters"] = settings_.deformParameters;
+        r["deformValue"] = settings_.deformValue;
         // A patch evaluated from a net made of the model's: the size of that net.
         if (const auto& net = evaluation_->derivedNet) r["spatchNet"] = {{"depth", net->depth}, {"points", net->points.size()}};
         // A patch with a template: its settings and the size of its control net.
@@ -187,6 +189,7 @@ void Multisided::addCommands() {
   af::commands().add(
       "patch.set",
       "Set any of {type, domain, parameterization, resolution, baseRefinedMu, displacement, mergeSmoothCorners, "
+      "deformParameters, deformValue (0 ... 1; the deformation of the local parameters, off by default), "
       "hWidths: off|automatic|manual, hWidthAngle, hWidthRatio, hWidthValues: [[previous, next], ...]}; for the "
       "types with a template also {depth: 4 ... 10, templateType: auto|bezier|bspline, interior: smoothing|"
       "elevation|gbsGuide|biharmonicGuide, resetInterior: true (forget the interior control points placed by "
@@ -204,6 +207,8 @@ void Multisided::addCommands() {
         next.baseRefinedMu = args.value("baseRefinedMu", next.baseRefinedMu);
         next.displacement = args.value("displacement", next.displacement);
         next.mergeSmoothCorners = args.value("mergeSmoothCorners", next.mergeSmoothCorners);
+        next.deformParameters = args.value("deformParameters", next.deformParameters);
+        next.deformValue = std::clamp(args.value("deformValue", next.deformValue), kMinDeformValue, kMaxDeformValue);
         if (args.contains("hWidths")) next.hWidths = parse<patch::HWidths>(args["hWidths"], kHWidthNames, "h-width mode");
         next.hWidthAngle = std::clamp(args.value("hWidthAngle", next.hWidthAngle), kMinHWidthAngle, kMaxHWidthAngle);
         next.hWidthRatio = std::clamp(args.value("hWidthRatio", next.hWidthRatio), kMinHWidthRatio, kMaxHWidthRatio);

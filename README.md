@@ -205,6 +205,13 @@ selected control point or control vector with its coordinates.
   its neighbours) can be switched off, computed automatically from a turning
   angle and a length ratio, or set by hand per side, towards the previous and
   the next side.
+- **Deformation of the parameters** (*Deform parameters*, off by default):
+  libcdgbs can make a side's `h` leave the boundary slower or faster in the
+  middle of the side — on sides whose ribbons have more control points than
+  their degree plus one — which at its own default, 0, halves the
+  cross-derivative there. A GBS patch absorbs that in its blends; the
+  biharmonic surface, which is shaped by the cross-derivatives alone, is
+  visibly flatter along such sides with it.
 - **Analyses the surface** with the framework's display modes: mean and
   Gauss curvature, isophotes, slicing, environment map, wireframe.
 - **Colours the control structure the customary way.** Control points are

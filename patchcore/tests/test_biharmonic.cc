@@ -249,3 +249,95 @@ TEST_CASE("biharmonic: the settings of the blends leave it alone") {
   const auto third = evaluator.evaluate(model, samples::settingsFor(PatchType::CurvedDomainGBS, 10));
   CHECK(samples::distance(third->surface.points, first->surface.points) == 0);
 }
+
+TEST_CASE("the deformation of the parameters is a setting, off by default") {
+  using libcdgbs::SurfGBS;
+  const Settings defaults;
+  CHECK_FALSE(defaults.deformParameters);
+  CHECK(defaults.deformValue == 0.0);  // what it starts from when it is switched on: the library's default
+  CHECK(SurfGBS::InputParams().deform_value == 0.0);
+
+  // DoubleVB has B-spline sides with more control points than their degree
+  // plus one, which the library deforms; patch-1 has Bezier sides, which it
+  // leaves alone.
+  for (const PatchType type : {kBiharmonic, PatchType::CurvedDomainGBS}) {
+    CAPTURE(int(type));
+    const PatchModel model = samples::load("DoubleVB.gbs");
+    Settings off = samples::settingsFor(type, 10), on = off, identity = off, faster = off;
+    on.deformParameters = true;
+    identity.deformParameters = faster.deformParameters = true;
+    identity.deformValue = 0.5;
+    faster.deformValue = 1.0;
+    const auto plain = Evaluator().evaluate(model, off), deformed = Evaluator().evaluate(model, on);
+    const double size = plain->surface.bounds().diagonal();
+    REQUIRE(plain->surface.triangles == deformed->surface.triangles);  // the domain is not touched
+    CHECK(samples::distance(plain->surface.points, deformed->surface.points) > 1e-3 * size);
+    // 1/2 is the identity, and what "off" gives the library.
+    CHECK(samples::distance(plain->surface.points, Evaluator().evaluate(model, identity)->surface.points) == 0);
+    CHECK(samples::distance(plain->surface.points, Evaluator().evaluate(model, faster)->surface.points) > 1e-3 * size);
+    // Out of range is clamped, and the value does not count while the setting is off.
+    Settings beyond = on, unused = off;
+    beyond.deformValue = -3;
+    unused.deformValue = 0.8;
+    CHECK(samples::distance(deformed->surface.points, Evaluator().evaluate(model, beyond)->surface.points) == 0);
+    CHECK(samples::distance(plain->surface.points, Evaluator().evaluate(model, unused)->surface.points) == 0);
+    Settings invalid = on;
+    invalid.deformValue = std::nan("");
+    CHECK_THROWS_AS(Evaluator().evaluate(model, invalid), af::Error);
+    // A change of the setting is a new evaluation, also in an evaluator that has one.
+    Evaluator evaluator;
+    evaluator.evaluate(model, off);
+    CHECK(samples::distance(evaluator.evaluate(model, on, Change::Interior)->surface.points, deformed->surface.points) == 0);
+    CHECK(samples::distance(evaluator.evaluate(model, off, Change::Interior)->surface.points, plain->surface.points) == 0);
+
+    const PatchModel bezier = samples::load("patch-1.mgbs");
+    CHECK(samples::distance(Evaluator().evaluate(bezier, off)->surface.points,
+                            Evaluator().evaluate(bezier, on)->surface.points) == 0);
+  }
+
+  // Switched on at 0, the biharmonic patch is the library's with its own defaults ...
+  const PatchModel model = samples::load("DoubleVB.gbs");
+  Settings on = samples::settingsFor(kBiharmonic, 10);
+  on.deformParameters = true;
+  const auto deformed = Evaluator().evaluate(model, on);
+  const double size = deformed->surface.bounds().diagonal();
+  SurfGBS surf;
+  direct::prepare(surf, samples::path("DoubleVB.gbs"), 10, {}, true);
+  libcdgbs::Mesh mesh;
+  REQUIRE(surf.evaluate_mesh_biharmonic(mesh, true));
+  std::vector<af::Vec3> library;
+  for (const auto v : mesh.vertices()) library.emplace_back(mesh.point(v)[0], mesh.point(v)[1], mesh.point(v)[2]);
+  CHECK(samples::distance(deformed->surface.points, library) < 1e-9 * size);
+
+  // ... whose cross-derivatives are halved at the middle of a deformed side:
+  // next to the middle of the longest side, the deformed surface has moved
+  // half as far from the boundary as the plain one.
+  const auto plain = Evaluator().evaluate(model, samples::settingsFor(kBiharmonic, 40));
+  Settings on40 = samples::settingsFor(kBiharmonic, 40);
+  on40.deformParameters = true;
+  const auto slow = Evaluator().evaluate(model, on40);
+  REQUIRE(plain->surface.triangles == slow->surface.triangles);
+  const std::vector<double> s = plain->field({FieldId::S, 0, 1}), h = plain->field({FieldId::H, 0, 1});
+  std::vector<char> onSide(s.size(), 0);
+  for (std::size_t v = 0; v < s.size(); ++v) onSide[v] = h[v] < 1e-12 && s[v] > 0.45 && s[v] < 0.55;
+  double ratio = 0;
+  std::size_t count = 0;
+  for (const auto& t : plain->surface.triangles)
+    for (int corner = 0; corner < 3; ++corner) {
+      const auto a = std::size_t(t[std::size_t(corner)]), b = std::size_t(t[std::size_t((corner + 1) % 3)]),
+                 c = std::size_t(t[std::size_t((corner + 2) % 3)]);
+      if (!onSide[a] || !onSide[b] || h[c] < 1e-12) continue;
+      // How far the third vertex is from the boundary edge, across it.
+      const auto across = [&](const std::vector<af::Vec3>& p) {
+        const af::Vec3 edge = (p[b] - p[a]).normalized(), to = p[c] - p[a];
+        return (to - to.dot(edge) * edge).norm();
+      };
+      ratio += across(slow->surface.points) / across(plain->surface.points);
+      ++count;
+    }
+  REQUIRE(count > 3);
+  // (1 - 2 s (1 - s) is 1/2 there on the boundary itself; a mesh edge inside, a little more.)
+  CAPTURE(ratio / double(count));
+  CHECK(ratio / double(count) > 0.45);
+  CHECK(ratio / double(count) < 0.65);
+}

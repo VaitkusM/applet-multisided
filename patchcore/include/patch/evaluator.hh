@@ -80,6 +80,20 @@ struct Settings {
   /// the last side are ignored.  A closed side has no neighbours: its entry
   /// has no effect.
   std::vector<std::array<double, 2>> hWidthValues;
+  /// Deform the local parameters of the sides (libcdgbs's free-form
+  /// deformation, InputParams::deform_value): on every side of an outer or
+  /// hole loop with corners whose ribbon has more control points along it
+  /// than its degree plus one, h becomes
+  ///     h + 4 (deformValue - 1/2) s (1 - s) h (1 - h),
+  /// so that it leaves the boundary slower (deformValue < 1/2) or faster
+  /// (> 1/2) in the middle of the side and as before at its ends; 1/2
+  /// changes nothing.  At 0, libcdgbs's own default, the cross-derivative
+  /// of such a side is halved at its middle — which the blends of a GBS
+  /// patch absorb, and which shapes a biharmonic surface directly.  Off:
+  /// the parameters are the harmonic ones (the library is given 1/2).
+  /// deformValue is clamped to [0, 1]; not-a-number is an error.
+  bool deformParameters = false;
+  double deformValue = 0.0;
   // (The fields of libcdgbs::SurfGBS::InputParams of the same names.)
   bool baseRefinedMu = true;       ///< corner weights refined from the base patch (false: on the ribbon's own columns)
   bool displacement = false;       ///< Displacement GBS: base patch plus the displacements of the ribbons

@@ -203,6 +203,7 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
   if (cdgbs && (isNaN({settings.hWidthAngle, settings.hWidthRatio}) ||
                 std::any_of(settings.hWidthValues.begin(), settings.hWidthValues.end(), isNaN)))
     throw af::Error("an h-width setting is not a number");
+  if (cdgbs && std::isnan(settings.deformValue)) throw af::Error("the deformation of the parameters is not a number");
   if (cdgbs && !(settings.ng1Tolerance > 0 && settings.ng1Tolerance <= 90))
     throw af::Error("the tolerance of the approximate constrained ribbons must be in (0, 90] degrees");
   if (cdgbs && (settings.ng1Refinements < 0 || settings.ng1Refinements > 6))

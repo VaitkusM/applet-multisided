@@ -131,6 +131,8 @@ struct Input {
     // libcdgbs takes the edge length of the domain mesh in model units.
     params.target_length = length / double(count) / settings.resolution;
     params.use_h_widths = settings.hWidths != HWidths::Off;
+    // (1/2 is the identity; the library's own default, 0, deforms.)
+    params.deform_value = settings.deformParameters ? std::clamp(settings.deformValue, 0.0, 1.0) : 0.5;
     params.base_refined_mu = settings.baseRefinedMu;
     params.displacement = settings.displacement;
     // The exterior of a Hybrid GBS patch is the GBS patch whose cross-degree
