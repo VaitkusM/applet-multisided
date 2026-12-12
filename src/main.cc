@@ -306,6 +306,57 @@ private:
 
   bool showHelp_ = false;
 
+  // The "Messages" window: what the libraries and the applet had to say —
+  // notes on the patch (a tolerance that is not met, constraints left out,
+  // ...), errors, and what was loaded.
+  struct Message {
+    double time;       // seconds since the applet started
+    std::string text;
+    int count;         // how often in a row
+  };
+  static constexpr std::size_t kMaxMessages = 300;
+  std::vector<Message> messages_;
+  bool showMessages_ = false;
+  bool scrollMessages_ = false;  // a message was added: show the end of the list
+  std::string loggedNotes_;      // the notes of the patch as last written to the list
+
+  // Add a message to the list, line by line.
+  void log(const std::string& text) {
+    std::size_t from = 0;
+    while (from <= text.size()) {
+      const std::size_t end = std::min(text.find('\n', from), text.size());
+      const std::string line = text.substr(from, end - from);
+      from = end + 1;
+      if (line.empty()) continue;
+      if (!messages_.empty() && messages_.back().text == line) {
+        ++messages_.back().count;
+        messages_.back().time = ImGui::GetTime();
+      } else {
+        messages_.push_back({ImGui::GetTime(), line, 1});
+      }
+    }
+    if (messages_.size() > kMaxMessages)
+      messages_.erase(messages_.begin(), messages_.end() - std::ptrdiff_t(kMaxMessages));
+    scrollMessages_ = true;
+  }
+
+  // Tell the user something: for a few seconds in the main view, and for
+  // good in the list of messages.
+  void say(const std::string& message) {
+    status(message);
+    log(message);
+  }
+
+  // The notes of the evaluation on screen go to the list when they change
+  // (not with every step of a drag that leaves them as they are).
+  void logNotes() {
+    const std::string& notes = evaluation_->warning;
+    if (notes == loggedNotes_) return;
+    if (!notes.empty()) log(notes);
+    else log("The patch has no notes any more.");
+    loggedNotes_ = notes;
+  }
+
   bool isTransfinite() const {
     return settings_.type == patch::PatchType::SideBased || settings_.type == patch::PatchType::GeneralizedCoons ||
            settings_.type == patch::PatchType::Midpoint;
@@ -354,7 +405,7 @@ private:
     try {
       load(file);
     } catch (const af::Error& e) {
-      status(e.what());
+      say(e.what());
     }
   }
 
@@ -377,7 +428,7 @@ private:
     editor.clear();
     scene.objects.push_back(std::move(object));
     fitView();
-    status("Loaded " + name);
+    say("Loaded " + name);
   }
 
   // The settings a freshly loaded model starts with: the library's defaults,
@@ -453,7 +504,9 @@ private:
     showEvaluation();
     fitView();
     fitDomain_ = true;
-    status("Loaded " + name);
+    say("Loaded " + name);
+    loggedNotes_.clear();
+    logNotes();
   }
 
   // --- Evaluation --------------------------------------------------------------------------
@@ -468,13 +521,14 @@ private:
       evaluation_ = evaluator_.evaluate(model_, settings, change);
     } catch (const af::Error& e) {
       error_ = e.what();
-      status(error_);
+      say(error_);
       settings_ = shown_;
       return false;
     }
     shown_ = settings_;
     rememberConstraints();
     showEvaluation();
+    logNotes();
     return true;
   }
 
@@ -503,7 +557,7 @@ private:
       edit();
     } catch (const af::Error& e) {
       error_ = e.what();
-      status(error_);
+      say(error_);
       return false;
     }
     return constraintsEdited();
@@ -520,7 +574,9 @@ private:
       placed += report[side].placed;
       if (!report[side].placed) notes += "\nSide " + std::to_string(side) + ": " + report[side].note;
     }
-    placementNote_ = "Placed " + std::to_string(placed) + " of " + std::to_string(report.size()) + " sides." + notes;
+    // In short beside the button, in full among the messages.
+    placementNote_ = "Placed " + std::to_string(placed) + " of " + std::to_string(report.size()) + " sides.";
+    log("Initial placement: " + placementNote_ + notes);
     return report;
   }
 
@@ -580,7 +636,7 @@ private:
           patch::generateRibbons(model_);
         } catch (const af::Error& e) {
           error_ = e.what();
-          status(error_);
+          say(error_);
           return false;
         }
         generated = true;
@@ -754,7 +810,7 @@ private:
       try {
         ribbons = evaluation_->ribbonSurfaces(ribbonLength_, kRibbonAlong, kRibbonAcross);
       } catch (const af::Error& e) {
-        status(e.what());
+        say(e.what());
       }
     }
     ribbons_->set(std::move(ribbons));
@@ -914,9 +970,9 @@ private:
     const af::Ray ray = in.ray(mouse);
     try {
       if (const auto hit = af::intersect(ray.origin, ray.direction, mesh.points, mesh.triangles)) setPick(*hit);
-      else status("No point of the patch there");
+      else say("No point of the patch there");
     } catch (const af::Error& e) {
-      status(e.what());
+      say(e.what());
     }
   }
 
@@ -1150,6 +1206,7 @@ private:
       appearanceSection();
       endSidebar();
     }
+    if (showMessages_) messagesWindow();
     domainHovered_ = false;
     if (hasPatch_ && showDomain_) domainWindow();
     examineInput();  // after the windows: it needs to know what the pointer is over
@@ -1239,10 +1296,44 @@ private:
       }
       ImGui::MenuItem("Orthographic", nullptr, &view.camera.orthographic);
       ImGui::MenuItem("Domain window", nullptr, &showDomain_, hasPatch_);
+      ImGui::MenuItem("Messages", nullptr, &showMessages_);
       ImGui::EndMenu();
     }
     if (ImGui::MenuItem("Help")) showHelp_ = !showHelp_;
     ImGui::EndMainMenuBar();
+  }
+
+  // The list of messages, the notes of the patch on screen above it.
+  void messagesWindow() {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::clamp(0.45f * viewport->WorkSize.x, 320.0f, 640.0f), height = 300.0f;
+    ImGui::SetNextWindowSize({width, height}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos({view.rect.x + 12.0f, viewport->WorkPos.y + viewport->WorkSize.y - height - 40.0f},
+                            ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Messages", &showMessages_)) {
+      if (ImGui::Button("Clear")) messages_.clear();
+      ImGui::SameLine();
+      const bool notes = hasPatch_ && evaluation_ && !evaluation_->warning.empty();
+      ImGui::TextDisabled(notes ? "Notes on the patch as it is now:" : "No notes on the patch as it is now.");
+      if (notes) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.78f, 0.3f, 1.0f));
+        ImGui::TextWrapped("%s", evaluation_->warning.c_str());
+        ImGui::PopStyleColor();
+      }
+      ImGui::Separator();
+      if (ImGui::BeginChild("list")) {
+        for (const Message& message : messages_) {
+          const int seconds = int(message.time);
+          ImGui::TextDisabled("%02d:%02d", seconds / 60, seconds % 60);
+          ImGui::SameLine();
+          if (message.count > 1) ImGui::TextWrapped("%s  (x%d)", message.text.c_str(), message.count);
+          else ImGui::TextWrapped("%s", message.text.c_str());
+        }
+        if (std::exchange(scrollMessages_, false)) ImGui::SetScrollHereY(1.0f);
+      }
+      ImGui::EndChild();
+    }
+    ImGui::End();
   }
 
   // A combo box over the entries of `choices`, labelled from `names`.
@@ -1297,7 +1388,15 @@ private:
     ImGui::TextUnformatted(fileName_.c_str());
     const patch::Evaluation& e = *evaluation_;
     ImGui::TextDisabled("%d sides, %zu triangles, %.0f ms", e.sides(), e.surface.triangles.size(), 1e3 * e.seconds);
-    if (!e.warning.empty()) ImGui::TextWrapped("%s", e.warning.c_str());
+    // Notes on the patch are among the messages; here only that there are some.
+    if (!e.warning.empty()) {
+      const auto notes = 1 + std::count(e.warning.begin(), e.warning.end(), '\n');
+      const std::string label = std::to_string(notes) + (notes == 1 ? " note" : " notes") + " - see Messages";
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.78f, 0.3f, 1.0f));
+      if (ImGui::Selectable(label.c_str(), false)) showMessages_ = true;
+      ImGui::PopStyleColor();
+      ImGui::SetItemTooltip("%s", e.warning.c_str());
+    }
 
     // Every type the model can be shown as; a curve loop can also become a
     // curved-domain patch, with ribbons generated from its curves.
@@ -1580,7 +1679,7 @@ private:
           settings_.hWidthValues = patch::Evaluator().evaluate(model_, automatic)->hWidths;
           changed = true;
         } catch (const af::Error& e) {
-          status(e.what());
+          say(e.what());
         }
       }
     }
@@ -2067,7 +2166,7 @@ private:
         "templateDepth, templateOverlay: none|mat|previousDepth|base, domainWindow, domainWireframe, domainIsolines, "
         "controlVectors, freeCorners, tangentPlanes, constrainedNets (the control vectors of constrained ribbons; "
         "those at the corners as handles; the planes the vectors are confined to; the control nets of the "
-        "constrained ribbons)}.",
+        "constrained ribbons), messages (the Messages window)}.",
         [this](const af::Json& args, const af::Arrays&) {
           requirePatch();
           const int depth = args.value("templateDepth", templateDepth_);
@@ -2082,6 +2181,7 @@ private:
           const bool corners = args.value("freeCorners", freeCorners_);
           const bool planes = args.value("tangentPlanes", showPlanes_);
           const bool constrainedNets = args.value("constrainedNets", showConstrainedNets_);
+          const bool messages = args.value("messages", showMessages_);
           const bool nets = args.value("ribbonNets", showRibbonNets_);
           const bool netsChanged = nets != showRibbonNets_;
           showRibbonNets_ = nets;
@@ -2100,6 +2200,7 @@ private:
           freeCorners_ = corners;
           showPlanes_ = planes;
           showConstrainedNets_ = constrainedNets;
+          showMessages_ = messages;
 
           setTemplateSettings(settings_);
           if (netsChanged || settings_ != shown_) modelChanged(patch::Change::Everything);
@@ -2171,6 +2272,21 @@ private:
           reply.result["vertices"] = af::Json::array();
           for (std::size_t k = 0; controls_->templateVertex(controls_->firstTemplateHandle() + k); ++k)
             reply.result["vertices"].push_back(*controls_->templateVertex(controls_->firstTemplateHandle() + k));
+          return reply;
+        });
+
+    af::commands().add(
+        "patch.messages",
+        "Get the list of the Messages window: {messages: [{time (seconds since start), text, count (times in a row)}], "
+        "notes (those on the patch as it is now, as in patch.info's warning)}; {clear: true} empties the list.",
+        [this](const af::Json& args, const af::Arrays&) {
+          if (args.value("clear", false)) messages_.clear();
+          af::Reply reply;
+          reply.result["messages"] = af::Json::array();
+          for (const Message& message : messages_)
+            reply.result["messages"].push_back({{"time", message.time}, {"text", message.text}, {"count", message.count}});
+          reply.result["notes"] = hasPatch_ && evaluation_ ? evaluation_->warning : std::string();
+          requestRedraw();
           return reply;
         });
 

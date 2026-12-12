@@ -121,6 +121,11 @@ C++ runs in the browser (WebAssembly) and on the desktop.
   parametric medial axis (MAT) as traced, the template of the previous
   depth, or the base template of depth 2. The Domain window has its own switches for its wireframe and its
   iso-lines.
+- **Keeps a list of messages** (*View > Messages*): the notes of the
+  libraries on the patch — a tolerance that is not met, constraints that
+  were left out, a side that could not be placed —, errors, and what was
+  loaded. The sidebar only says that the patch on screen has notes; a click
+  there opens the list.
 - **h-widths** of curved-domain patches (how far a side's `h` reaches along
   its neighbours) can be switched off, computed automatically from a turning
   angle and a length ratio, or set by hand per side, towards the previous and
@@ -150,7 +155,7 @@ Julia like every applet of the framework
 [scripting](https://github.com/VaitkusM/applet-framework/blob/main/docs/scripting.md)).
 Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
 `patch.inspect`, `patch.examine`, `patch.net`, `patch.constraints`,
-`patch.constrain` and `patch.field`; `af.call('help')` describes them.
+`patch.constrain`, `patch.messages` and `patch.field`; `af.call('help')` describes them.
 
 ## Limits of this version
 
