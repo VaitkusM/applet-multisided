@@ -31,7 +31,7 @@ enum class ParamType {
   ConstrainedBarycentric,  ///< Wachspress s; d constrained to the s of the neighbouring sides
 };
 
-/// CurvedDomainGBS: how far the local parameters (s, h) of a side are
+/// The types overCurvedDomain(): how far the local parameters (s, h) of a side are
 /// prescribed along its two neighbouring sides (libcdgbs's SurfGBS::h_widths).
 /// Each side has a window on either neighbour that begins at the common
 /// corner; its width is a fraction in (0, 1] of the neighbour's parameter
@@ -53,7 +53,7 @@ struct Settings {
   DomainType domain = DomainType::Regular;            ///< transfinite types and GB
   ParamType parameterization = ParamType::Barycentric;  ///< transfinite types and GB
   /// Mesh density.  Transfinite types and GB: subdivisions per side.
-  /// CurvedDomainGBS: the domain mesh has the target edge length
+  /// The types overCurvedDomain(): the domain mesh has the target edge length
   /// (mean arc length of the sides) / resolution, whatever the scale of the model.
   int resolution = 30;
 
@@ -144,7 +144,7 @@ struct Settings {
 };
 
 /// The domain types valid for a patch type, the library's default first; empty
-/// for CurvedDomainGBS, whose domain is computed from the ribbons.
+/// for the types overCurvedDomain(), whose domain is computed from the ribbons.
 std::vector<DomainType> domains(PatchType type);
 
 /// The smallest depth at which the Hybrid GBS patch of `model` gives its
@@ -155,7 +155,7 @@ std::vector<DomainType> domains(PatchType type);
 int hybridDepth(const PatchModel& model);
 
 /// The parameterizations valid for a patch type, the library's default first;
-/// empty for CurvedDomainGBS.
+/// empty for the types overCurvedDomain().
 std::vector<ParamType> parameterizations(PatchType type);
 
 /// Settings to start with for a freshly loaded model: GeneralizedBezier if it
@@ -177,18 +177,25 @@ struct FieldId {
     H,
     /// Weight of the side in the patch.  SideBased: of its ribbon;
     /// GeneralizedCoons, Midpoint: of the corner interpolant of sides `side`
-    /// and `side + 1`; GeneralizedBezier, CurvedDomainGBS: sum of ControlBlend
-    /// over the side's control points.
+    /// and `side + 1`; GeneralizedBezier, CurvedDomainGBS, HybridGBS: sum of
+    /// ControlBlend over the side's control points; TemplateGBS: sum of the
+    /// blending functions of the exterior control points the template has
+    /// along the side.
     SideBlend,
     /// Blend function of one control point.  GeneralizedBezier: of net point
     /// (side, column, row = layer), including what it gets as a point of the
-    /// neighbouring side.  CurvedDomainGBS: of control point `row`, `column`
-    /// of the MODEL's side `side` — the blend libcdgbs computes, before the
-    /// patch divides by the sum of all blends.
+    /// neighbouring side.  CurvedDomainGBS, HybridGBS: of control point `row`,
+    /// `column` of the MODEL's side `side` — the blend libcdgbs computes,
+    /// before the CurvedDomainGBS patch divides by the sum of all blends.
+    /// Not available with Settings::displacement, nor for TemplateGBS (which
+    /// does not blend the model's control points); for a side with a
+    /// constrained ribbon (Evaluation::constraints) field() throws: the patch
+    /// is blended from that ribbon, not from the model's points.
     ControlBlend,
     /// 1 - the sum of all blends: the weight of the central control point
-    /// (Midpoint, GeneralizedBezier), or what the normalization of the patch
-    /// makes up for (CurvedDomainGBS).
+    /// (Midpoint, GeneralizedBezier), what the normalization of the patch
+    /// makes up for (CurvedDomainGBS), or the weight that the interior
+    /// control points of the template have together (TemplateGBS, HybridGBS).
     Deficiency,
   } kind = S;
   int loop = 0, side = 0, row = 0, column = 0;
@@ -200,8 +207,8 @@ struct FieldId {
 struct SideValues {
   double s = 0, h = 0;
   double blend = 0;
-  /// GeneralizedBezier and CurvedDomainGBS, whose `blend` is a sum of control
-  /// point blends that carry the weights mu (which share the control points
+  /// GeneralizedBezier and the types overCurvedDomain(), whose `blend` is a
+  /// sum of control point blends that carry the weights mu (which share the control points
   /// near a corner between the two sides meeting there): the same sum without
   /// those weights, i.e. of the plain products of the basis functions in s
   /// and h over the side's control points,
@@ -280,7 +287,7 @@ struct Evaluation {
   ///    template.  Segments only, all of class NetClass::Middle (the middle
   ///    row of a template follows the axis); no vertices.
   std::optional<Template> templateOverlay;
-  /// CurvedDomainGBS: the h-widths in effect (see HWidths), {towards the
+  /// The types overCurvedDomain(): the h-widths in effect (see HWidths), {towards the
   /// previous side, towards the next side} per evaluated side in the order of
   /// `outline` ({1, 1} everywhere when they are off); empty for the other
   /// types.  On a neighbour that Settings::mergeSmoothCorners merged from n
@@ -380,7 +387,7 @@ struct Evaluation {
   /// The ribbon of every side as a small mesh for display, one per side of
   /// the MODEL in patch::ribbonIndex() order (only loop 0 for the transfinite
   /// types): a strip from the boundary curve into the patch.
-  ///  - CurvedDomainGBS: the B-spline surface of the side's rows (the ribbon
+  ///  - The types overCurvedDomain(): the B-spline surface of the side's rows (the ribbon
   ///    as libcdgbs is given it) for the cross parameter v in [0, length];
   ///    v = 1 reaches the last control row.  A side with a constrained
   ///    ribbon (Evaluation::constraints) shows that ribbon instead, the one
@@ -483,11 +490,13 @@ public:
   ///    are recomputed as far as they depend on the model.
   ///  - Interior: they are kept and only the surface points are recomputed.
   ///    The result equals a full evaluation for the transfinite types and GB.
-  ///    For CurvedDomainGBS it is the patch over the PREVIOUS domain: libcdgbs
-  ///    develops the domain from the ribbons' normals, so after moving rows[1]
-  ///    a full evaluation gives a slightly different domain and mesh (not
-  ///    after moving rows[2] and beyond).  Use Interior while dragging and
-  ///    evaluate fully when the drag ends.
+  ///    For the types overCurvedDomain() it is the patch over the PREVIOUS
+  ///    domain: libcdgbs develops the domain from the ribbons' normals, so
+  ///    after moving rows[1] a full evaluation gives a slightly different
+  ///    domain and mesh (not after moving rows[2] and beyond).  Use Interior
+  ///    while dragging and evaluate fully when the drag ends.  (Changes of
+  ///    templatePoints and of the constraints do not touch the domain: for
+  ///    them an Interior evaluation is the full one.)
   ///
   /// Throws af::Error if the type is not available for the model, the
   /// settings are not valid for the type, or a library fails (invalid domain,

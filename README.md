@@ -11,8 +11,9 @@ C++ runs in the browser (WebAssembly) and on the desktop.
 
 **Open it:** <https://vaitkusm.github.io/applet-multisided/>
 
-> Not for commercial use: the domain mesher, Triangle, does not allow it.
-> See [LICENSES/](LICENSES/README.md).
+> Not free for commercial use: the domain mesher, Triangle, may be part of
+> a commercial system only by arrangement with its author. See
+> [LICENSES/](LICENSES/README.md).
 
 ## What it does
 
@@ -78,7 +79,7 @@ selected control point or control vector with its coordinates.
     has its `h = 1 / cross-degree` isoline — or `alpha` only, the rule of the
     paper. *alpha (all)* and *beta (all)* set constant functions on all
     sides; *Reset* returns to the ribbons as given.
-  - *Ribbon form*: *Exact (G1)* represents the scaled and sheared ribbon
+  - *Form*: *Exact (G1)* represents the scaled and sheared ribbon
     exactly, with a raised degree (6 for cubics); *Approximate (NG1)* keeps
     degree and knots and fits the second row; the measured angle between
     the tangent planes is listed, and a side that exceeds *Tolerance* is
@@ -88,8 +89,8 @@ selected control point or control vector with its coordinates.
     degree of a side's functions and `+k` halves their knot spans, which
     gives the side more control vectors without changing the functions.
 
-  *Ribbon surfaces* shows the constrained ribbons, the ones the patch is
-  blended from, and *Constrained nets* (offered while a side is scaled or
+  *Ribbon surfaces* (in the *View* tab) shows the constrained ribbons, the
+  ones the patch is blended from, and *Constrained nets* (offered while a side is scaled or
   sheared) their control nets, fainter than the nets of the ribbons as
   given, which stay where they are: they define the tangent planes. `.ngbs` files store `alpha` and `beta` with every ribbon;
   they are applied when the file is loaded. Sides merged at smooth corners
@@ -241,9 +242,10 @@ python3 -m http.server -d build/web/dist/applet-multisided 8000
   `cdgbs.cc`).
 - The libraries are not modified.  Their quirks are handled in
   `cmake/ThirdParty.cmake` and noted where they matter.
-- Everything is built without floating-point contraction, and the domain
-  boundary is rounded before meshing, so that both builds give the same
-  vertices; `tests/test_reference.cc` holds the fingerprints.
+- The geometry libraries and `patchcore` are built without floating-point
+  contraction, and the domain boundary is rounded before meshing, so that
+  both builds give the same vertices; `patchcore/tests/digests.inc` and
+  `digests_constrained.inc` hold the fingerprints.
 - Constrained ribbons are applied after the domain and the local parameters
   have been computed from the ribbons as given (`CdgbsBackend::constrain` in
   `cdgbs.cc`), so that editing them never rebuilds the domain;

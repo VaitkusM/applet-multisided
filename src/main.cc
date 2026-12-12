@@ -12,6 +12,7 @@
 //   look.hh      colours and sizes; drawing of points and lines in colour groups
 //   controls.hh  the control points as draggable scene object
 //   inspect.hh   which fields are shown as iso-lines, and at which levels
+//   examine.hh   the values of the fields at one point of the patch
 #include <af/af.hh>
 
 #include <patch/evaluator.hh>
@@ -179,7 +180,7 @@ constexpr const char* kHelp =
     "are evenly spaced, or the values you list.\n\n"
     "Template GBS and Hybrid GBS: patches over the curved domain with interior "
     "control points, which belong to the medial-axis template of the domain "
-    "(its depth is chosen with the type). The Template patch has its own "
+    "(\"Template depth\" in the Patch tab). The Template patch has its own "
     "control net and approximates the ribbons; the Hybrid patch keeps the "
     "ribbons and interpolates them. The interior control points are computed "
     "(Interior) until you drag one: it then stays where you put it, shown in "
@@ -194,7 +195,8 @@ constexpr const char* kHelp =
     "to. Shift-click its tip and drag it like a control point; it "
     "stays in that plane. \"Initial placement\" sets alpha and beta of "
     "all sides from the h-isolines of the domain; the two sliders set them "
-    "constant; \"+ degree\" and \"+ knots\" give a side more control vectors. "
+    "constant; \"+d\" and \"+k\" in the list of sides give a side more control "
+    "vectors (a higher degree, more knots). "
     "Exact (G1) ribbons have a raised degree, Approximate (NG1) ones keep "
     "degree and knots and deviate from the tangent plane by the angle shown.\n\n"
     "Pick & Examine: with it switched on, click a point of the patch - on the "

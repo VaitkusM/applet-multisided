@@ -6,8 +6,9 @@
 namespace patch {
 
 /// What an Evaluation keeps of the library state to compute its fields and
-/// ribbon surfaces from.  The fields of an implementation must not be affected
-/// by later evaluations; its ribbon surfaces may be (transfinite's are).
+/// ribbon surfaces from.  It reads the state of the backend that made the
+/// evaluation, which a later evaluation changes: fields and ribbon surfaces
+/// are those of the evaluation only until then (see Evaluation).
 class Source {
 public:
   virtual ~Source() = default;
@@ -47,7 +48,7 @@ public:
 };
 
 std::unique_ptr<Backend> makeTransfiniteBackend();  ///< the transfinite types and GB
-std::unique_ptr<Backend> makeCdgbsBackend();        ///< CurvedDomainGBS
+std::unique_ptr<Backend> makeCdgbsBackend();        ///< the types overCurvedDomain()
 
 /// Makes all triangles counter-clockwise in the domain (they are uniformly
 /// oriented when they arrive).

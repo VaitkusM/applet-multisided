@@ -56,11 +56,14 @@ struct Side {
   std::vector<double> knots;
   std::vector<std::vector<af::Vec3>> rows;
   /// The side is a whole loop without corners, periodic along the side.  Only
-  /// as the single side of a hole loop, and only for PatchType::CurvedDomainGBS.
+  /// as the single side of a hole loop, and so only for the types
+  /// overCurvedDomain().
   bool closed = false;
-  /// CurvedDomainGBS: Bezier degree d of the blend across the ribbon, so that
-  /// the cross-derivative on the boundary is d * (rows[1] - rows[0]);
-  /// 0 = the library default, 2 * rows.size() - 1.
+  /// The types overCurvedDomain(): Bezier degree d of the blend across the
+  /// ribbon, so that the cross-derivative on the boundary is
+  /// d * (rows[1] - rows[0]); 0 = the library default, 2 * rows.size() - 1.
+  /// (HybridGBS blends with the depth of its template as cross-degree, for
+  /// which the library rescales the rows so that this derivative stays.)
   int crossDegree = 0;
   /// Transfinite types: length factor of the automatic cross-tangent.
   double multiplier = 1.0;
@@ -201,7 +204,7 @@ std::vector<PatchType> availableTypes(const PatchModel& model);
 /// where T are the control points, in the side's own B-spline basis, of the
 /// interpolant at the Greville abscissae of transfinite's cross-derivative
 /// function (which honours `multiplier` and `handler`), and d is the side's
-/// cross-degree (crossDegree, or 3 if that is 0).  The CurvedDomainGBS patch
+/// cross-degree (crossDegree, or 3 if that is 0).  A patch over the curved domain
 /// then has the cross-derivative T along the side with respect to its distance
 /// parameter h.  Throws af::Error if the model is not a single loop of 3 or
 /// more clamped sides.
@@ -244,7 +247,9 @@ enum class Change {
   Everything,  ///< anything, including the structure of the model
   Boundary,    ///< control points only, among them some of a boundary curve
   Interior,    ///< control points only, none of a boundary curve (rows >= 1,
-               ///< centre, midpoint), or a side's multiplier / handler
+               ///< centre, midpoint), a side's multiplier / handler, the
+               ///< interior control points of a template (templatePoints) or
+               ///< the constraints of the ribbons
 };
 
 /// Moves a handle, together with the control points coincident with it, to

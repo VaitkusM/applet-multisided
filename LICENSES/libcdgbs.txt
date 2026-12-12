@@ -5,7 +5,7 @@ The README of libcdgbs says, under "License":
 
     MIT License. See [LICENSE](LICENSE) for full details.
 
-At the commit used here (e1364ed) the repository contains NO LICENSE file, so
+At the commit used here the repository contains NO LICENSE file, so
 there is no licence text to reproduce and none is given here.  Until the file
 is added upstream, the README's statement is the only licence notice of
 libcdgbs.

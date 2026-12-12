@@ -1,5 +1,6 @@
 // libcdgbs: the Generalized B-spline patch over a curved, possibly
-// multiply connected domain.
+// multiply connected domain, and the template and Hybrid GBS patches over
+// the same domain.
 //
 // Its pipeline is  ribbons -> domain boundary (the loops developed into the
 // plane) -> domain mesh (Triangle) -> local parameters s, h of every side
@@ -431,7 +432,9 @@ private:
     throw af::Error("the patch has no such side");
   }
 
-  std::shared_ptr<const SurfGBS> surf_;  // for its blend functions, which interior changes leave alone
+  // The state of the backend, shared with it: the blend functions and the
+  // ribbons are those of its LATEST evaluation (see Evaluation).
+  std::shared_ptr<const SurfGBS> surf_;
   std::shared_ptr<const Frame> frame_;
   // The ribbons of the model's sides.  (Those of surf_ are what the library
   // made of them — merged, elevated, constrained — and change with every update.)
