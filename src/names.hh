@@ -247,6 +247,8 @@ inline constexpr const char* kHelp =
     "them, whatever tab is open.\n\n"
     "Views: drag rotates, right-drag pans, the wheel zooms - in the main view "
     "and in the Domain window alike.\n\n"
+    "Sliders: double-click one to type its value (Enter applies it, Escape "
+    "drops it).\n\n"
     "Editing: Shift-click a control point, then Shift-drag one of the arrows "
     "to move it along an axis, or Ctrl-drag (Cmd-drag on macOS) to move it in "
     "the screen plane. Shift-click empty space to deselect. On touch screens "

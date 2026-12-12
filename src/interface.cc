@@ -678,7 +678,7 @@ void Multisided::showSection() {
 
 bool Multisided::levelControls(const char* label, Levels& levels, std::array<char, 128>& text) {
   ImGui::PushID(label);
-  bool changed = ImGui::SliderInt(label, &levels.count, 0, kMaxIsolines);
+  bool changed = ImGui::SliderInt(label, &levels.count, 0, kMaxIsolines, "%d", ImGuiSliderFlags_AlwaysClamp);
   if (ImGui::InputTextWithHint("##list", "or values, e.g. 0.1 0.25 0.5", text.data(), text.size())) {
     levels.list = text.data();
     changed = true;
@@ -706,7 +706,7 @@ void Multisided::inspectTab() {
   ImGui::SetItemTooltip("In the Domain window (also switched there)");
 
   const int sides = sideCount(e);
-  changed |= ImGui::SliderInt("Side", &inspector_.side, 0, std::max(sides - 1, 0));
+  changed |= ImGui::SliderInt("Side", &inspector_.side, 0, std::max(sides - 1, 0), "%d", ImGuiSliderFlags_AlwaysClamp);
 
   // Per-side fields: which sides, relative to the selected one.
   if (ImGui::BeginTable("scopes", 5, ImGuiTableFlags_SizingFixedFit)) {
