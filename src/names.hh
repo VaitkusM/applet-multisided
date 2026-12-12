@@ -29,6 +29,7 @@ inline constexpr std::array kTypeNames{
     Name{"Elastic", "elastic"},
     Name{"Harmonic", "harmonic"},
     Name{"Generalized Bezier", "generalizedBezier"},
+    Name{"Hybrid GB", "hybridGB"},
     Name{"Curved-domain GBS", "curvedDomainGBS"},
     Name{"Template GBS", "templateGBS"},
     Name{"Hybrid GBS", "hybridGBS"},
@@ -63,6 +64,11 @@ inline constexpr std::array<const char*, kTypeNames.size()> kTypeNotes{
     // GeneralizedBezier
     "Generalized Bezier patch (transfinite): a control net of Bezier ribbons that share\n"
     "their points near the corners, with a central control point.",
+    // HybridGB
+    "Hybrid GB patch (transfinite): the weights of a Generalized Bezier net, with the first\n"
+    "two rows of every side replaced by the transfinite ribbon along its boundary curve.\n"
+    "Of the net it uses the boundary curves, the control points from the third row on that\n"
+    "have a weight, and the central point.",
     // CurvedDomainGBS
     "Generalized B-spline patch over a curved domain (libcdgbs): B-spline ribbons blended\n"
     "over a domain developed from the boundary, with holes.",

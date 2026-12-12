@@ -286,7 +286,7 @@ void forEachReproducible(Visit visit) {
 const PatchType SB = PatchType::SideBased, GC = PatchType::GeneralizedCoons, MP = PatchType::Midpoint,
                 GB = PatchType::GeneralizedBezier, CD = PatchType::CurvedDomainGBS, TG = PatchType::TemplateGBS,
                 HG = PatchType::HybridGBS, BH = PatchType::CurvedDomainBiharmonic, CR = PatchType::CompositeRibbon,
-                C0 = PatchType::C0Coons, EL = PatchType::Elastic, HA = PatchType::Harmonic;
+                C0 = PatchType::C0Coons, EL = PatchType::Elastic, HA = PatchType::Harmonic, HB = PatchType::HybridGB;
 const std::vector<Digest> kDigests{
 #include "digests.inc"
 };
@@ -304,6 +304,7 @@ TEST_CASE("print the digests" * doctest::skip()) {
       case PatchType::Elastic: return "EL";
       case PatchType::Harmonic: return "HA";
       case PatchType::GeneralizedBezier: return "GB";
+      case PatchType::HybridGB: return "HB";
       case PatchType::CurvedDomainGBS: return "CD";
       case PatchType::TemplateGBS: return "TG";
       case PatchType::HybridGBS: return "HG";

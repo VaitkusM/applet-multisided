@@ -38,6 +38,13 @@ enum class PatchType {
   /// with the boundary curves as its boundary.  No cross-derivatives.
   Harmonic,
   GeneralizedBezier,  ///< control-point based: Generalized Bezier (GB) patch
+  /// transfinite's hybrid of the two: the weights of a GB net, with the first
+  /// two rows of every side — its ribbon — replaced by the side interpolant
+  /// of the transfinite ribbon along that side's boundary curve.  Of the net
+  /// it uses the boundary curves (row 0), the control points from the third
+  /// row on that have a weight (those between the diagonals of a side), and
+  /// the central point; the others have no effect and are no handles.
+  HybridGB,
   CurvedDomainGBS,    ///< Generalized B-spline patch over a curved domain (libcdgbs)
   /// The same ribbons and curved domain, with an interior control structure
   /// from the medial-axis template of the domain (libcdgbs):
@@ -70,7 +77,7 @@ constexpr bool fromBoundaryCurves(PatchType type) {
 /// Side::handler.
 constexpr bool hasCrossTangents(PatchType type) {
   return type == PatchType::SideBased || type == PatchType::GeneralizedCoons || type == PatchType::Midpoint ||
-         type == PatchType::CompositeRibbon || type == PatchType::Elastic;
+         type == PatchType::CompositeRibbon || type == PatchType::Elastic || type == PatchType::HybridGB;
 }
 /// The types whose sides have ribbons that can be shown as surfaces
 /// (Evaluation::ribbonSurfaces).
@@ -229,7 +236,7 @@ PatchModel load(std::string_view data, std::string_view format);
 /// The types `model` can be shown as, in the order of PatchType:
 ///  - the types fromBoundaryCurves(): a single loop of 3 or more clamped
 ///    sides (only rows[0] is used; the ribbons are computed from the loop);
-///  - GeneralizedBezier: a model with a `net` of consistent structure;
+///  - GeneralizedBezier, HybridGB: a model with a `net` of consistent structure;
 ///  - CurvedDomainGBS, TemplateGBS, HybridGBS, CurvedDomainBiharmonic: every side has at least two
 ///    rows.  A curve loop does not qualify until generateRibbons() has been
 ///    called on it — there is no implicit ribbon generation.  (Whether the
@@ -269,9 +276,10 @@ struct Handle {
 };
 
 /// The handles of `model` when shown as `type`:
-///  - transfinite types: the boundary control points (row 0) of loop 0, and for
-///    Midpoint the midpoint if PatchModel::midpoint is set;
+///  - the types fromBoundaryCurves(): the boundary control points (row 0) of
+///    loop 0, and for Midpoint the midpoint if PatchModel::midpoint is set;
 ///  - GeneralizedBezier: all control points of loop 0 and the centre;
+///  - HybridGB: of those, the ones the patch uses (see PatchType::HybridGB);
 ///  - the types overCurvedDomain(): all control points of all
 ///    loops (the ribbons; the interior control points of a template are not
 ///    part of the model until they are moved, see Evaluation::templateNet).
@@ -326,7 +334,7 @@ enum class Grouping {
   Class,   ///< by NetClass: the sides share control points (GeneralizedBezier)
 };
 constexpr Grouping grouping(PatchType type) {
-  return type == PatchType::GeneralizedBezier ? Grouping::Class : Grouping::Ribbon;
+  return type == PatchType::GeneralizedBezier || type == PatchType::HybridGB ? Grouping::Class : Grouping::Ribbon;
 }
 
 /// The running number of a side over all loops: the sides of loop 0 are

@@ -22,7 +22,7 @@ std::vector<std::size_t> someVertices(std::size_t count) {
 }
 
 bool hasWeights(PatchType type) {
-  return type == PatchType::GeneralizedBezier ||
+  return type == PatchType::GeneralizedBezier || type == PatchType::HybridGB ||
          (overCurvedDomain(type) && type != PatchType::CurvedDomainBiharmonic);
 }
 

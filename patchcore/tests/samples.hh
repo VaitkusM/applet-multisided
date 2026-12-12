@@ -40,8 +40,8 @@ inline const std::initializer_list<PatchType> kCurved{PatchType::CurvedDomainGBS
 inline const std::vector<Sample> kSamples{
     {"cagd86.lop", 1, 5, kTransfinite},
     {"pocket6sided.lop", 1, 6, kTransfinite},
-    {"cagd86.gbp", 1, 5, with(with(kTransfinite, {PatchType::GeneralizedBezier}), kCurved)},
-    {"Pocket6.gbp", 1, 6, with(with(kTransfinite, {PatchType::GeneralizedBezier}), kCurved)},
+    {"cagd86.gbp", 1, 5, with(with(kTransfinite, {PatchType::GeneralizedBezier, PatchType::HybridGB}), kCurved)},
+    {"Pocket6.gbp", 1, 6, with(with(kTransfinite, {PatchType::GeneralizedBezier, PatchType::HybridGB}), kCurved)},
     {"patch-1.mgbs", 1, 4, with(kTransfinite, kCurved)},
     {"pd-pocket.mgbs", 1, 8, with(kTransfinite, kCurved)},  // two smooth corners
     {"DoubleVB.gbs", 1, 8, with(kTransfinite, kCurved)},

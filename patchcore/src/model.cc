@@ -112,7 +112,7 @@ std::vector<PatchType> availableTypes(const PatchModel& model) {
   if (isSingleLoop(model))
     types = {PatchType::SideBased,       PatchType::GeneralizedCoons, PatchType::Midpoint, PatchType::CompositeRibbon,
              PatchType::C0Coons,         PatchType::Elastic,          PatchType::Harmonic};
-  if (hasBezierNet(model)) types.push_back(PatchType::GeneralizedBezier);
+  if (hasBezierNet(model)) types.insert(types.end(), {PatchType::GeneralizedBezier, PatchType::HybridGB});
   const auto isRibbon = [](const Side& side) { return side.rows.size() >= 2; };
   if (std::all_of(model.loops.begin(), model.loops.end(),
                   [&](const auto& loop) { return std::all_of(loop.begin(), loop.end(), isRibbon); }))
@@ -196,6 +196,19 @@ std::vector<Ref> coincident(const PatchModel& model, const Ref& ref, double tole
 struct NetPoint {
   std::size_t row, column;
 };
+
+// Whether the Hybrid GB patch uses the control point `r` of a GB net: as a
+// point of a boundary curve, or with a weight of its own.  The point may be
+// stored in two sides (see BezierNet); one of its places has to be in row 0,
+// or in a row from the third on between the diagonals of its side (where
+// SurfaceGeneralizedBezier::weight is not zero).
+bool usedByHybrid(const PatchModel& model, const Ref& r, double tolerance) {
+  const int degree = model.net ? model.net->degree : 0;
+  const auto group = coincident(model, r, tolerance);
+  return std::any_of(group.begin(), group.end(), [&](const Ref& g) {
+    return g.row == 0 || (g.row >= 2 && g.column >= g.row && g.column <= degree - g.row);
+  });
+}
 template <class Visit>
 void forEachNetSegment(const PatchModel& model, PatchType type, Visit&& visit) {
   const std::size_t loops = overCurvedDomain(type) ? model.loops.size()
@@ -206,12 +219,20 @@ void forEachNetSegment(const PatchModel& model, PatchType type, Visit&& visit) {
       const std::size_t rows = isTransfinite(type) ? std::min<std::size_t>(side.rows.size(), 1)
                                                    : side.rows.size();
       const std::size_t columns = std::size_t(side.columns());
+      // (The Hybrid GB patch: only between the points it uses.)
+      const double tolerance = type == PatchType::HybridGB ? coincidenceTolerance(model) : 0.0;
+      const auto shown = [&](std::size_t r, std::size_t c) {
+        return type != PatchType::HybridGB || usedByHybrid(model, {int(l), int(s), int(r), int(c)}, tolerance);
+      };
+      const auto edge = [&](const NetPoint& a, const NetPoint& b) {
+        if (shown(a.row, a.column) && shown(b.row, b.column)) visit(l, s, a, b);
+      };
       for (std::size_t r = 0; r < rows; ++r) {
         // Along the side; a closed side also joins its last point to the first.
         for (std::size_t c = 0; c + 1 < columns + (side.closed ? 1 : 0); ++c)
-          visit(l, s, NetPoint{r, c}, NetPoint{r, (c + 1) % columns});
+          edge(NetPoint{r, c}, NetPoint{r, (c + 1) % columns});
         if (r + 1 < rows)  // across the ribbon
-          for (std::size_t c = 0; c < columns; ++c) visit(l, s, NetPoint{r, c}, NetPoint{r + 1, c});
+          for (std::size_t c = 0; c < columns; ++c) edge(NetPoint{r, c}, NetPoint{r + 1, c});
       }
     }
 }
@@ -234,13 +255,14 @@ std::vector<Handle> handles(const PatchModel& model, PatchType type) {
         for (r.column = 0; r.column < side.columns(); ++r.column) {
           // One handle per group of coincident points: its first shown member.
           const auto group = coincident(model, r, tolerance);
+          if (type == PatchType::HybridGB && !usedByHybrid(model, r, tolerance)) continue;
           if (std::none_of(group.begin(), group.end(),
                            [&](const Ref& g) { return shown(g) && g.key() < r.key(); }))
             result.push_back({Handle::Control, r.loop, r.side, r.row, r.column});
         }
     }
   }
-  if (type == PatchType::GeneralizedBezier) result.push_back({Handle::Center});
+  if (type == PatchType::GeneralizedBezier || type == PatchType::HybridGB) result.push_back({Handle::Center});
   if (type == PatchType::Midpoint && model.midpoint) result.push_back({Handle::Midpoint});
   return result;
 }

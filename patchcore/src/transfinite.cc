@@ -18,6 +18,7 @@
 #include <transfinite/surface-generalized-bezier.hh>
 #include <transfinite/surface-generalized-coons.hh>
 #include <transfinite/surface-harmonic.hh>
+#include <transfinite/surface-hybrid.hh>
 #include <transfinite/surface-midpoint.hh>
 #include <transfinite/surface-side-based.hh>
 #include <transfinite/utilities.hh>
@@ -150,6 +151,17 @@ DoubleVector Patch<SurfaceGeneralizedBezier>::sideBlends(const Point2D& uv) cons
   return blends;
 }
 
+// SurfaceHybrid::eval: the weights of the net, as those of the GB patch (for
+// the first two rows of a side they are what its side interpolant gets).
+template <>
+DoubleVector Patch<SurfaceHybrid>::sideBlends(const Point2D& uv) const {
+  DoubleVector blends(n_, 0.0);
+  for (std::size_t i = 0; i < n_; ++i)
+    for (std::size_t k = 0; k < layers_; ++k)
+      for (std::size_t j = 0; j <= degree_; ++j) blends[i] += weight(i, j, k, uv);
+  return blends;
+}
+
 std::shared_ptr<Domain> makeDomain(DomainType type) {
   switch (type) {
     case DomainType::Regular: return std::make_shared<FreezableDomain<DomainRegular>>();
@@ -182,6 +194,7 @@ std::shared_ptr<Surface> makeSurface(const Settings& settings, const std::shared
     case PatchType::C0Coons: return std::make_shared<Patch<SurfaceC0Coons>>(domain, param);
     case PatchType::Elastic: return std::make_shared<Patch<SurfaceElastic>>(domain, param);
     case PatchType::Harmonic: return std::make_shared<Patch<SurfaceHarmonic>>(domain, param);
+    case PatchType::HybridGB: return std::make_shared<Patch<SurfaceHybrid>>(domain, param);
     default: break;
   }
   return std::make_shared<Patch<SurfaceGeneralizedBezier>>(domain, param);
@@ -248,6 +261,7 @@ public:
       : surface_(std::move(surface)), uvs_(std::move(uvs)), ribbons_(ribbons),
         blends_(dynamic_cast<const Blends&>(*surface_)),
         bezier_(dynamic_cast<const SurfaceGeneralizedBezier*>(surface_.get())),
+        hybrid_(dynamic_cast<const SurfaceHybrid*>(surface_.get()) != nullptr),
         deficient_(bezier_ || dynamic_cast<const SurfaceMidpoint*>(surface_.get())) {}
 
   int loops() const override { return 1; }
@@ -286,13 +300,23 @@ public:
         const auto j = std::size_t(id.column), k = std::size_t(id.row);
         if (id.side < 0 || side >= n || id.column < 0 || j > d || id.row < 0 || k >= layers)
           throw af::Error("the control net has no such point");
+        // The Hybrid patch gives a point a weight of its own only where it
+        // stands in a row from the third on (SurfaceHybrid::eval); the first
+        // two rows of a side are its ribbon.
+        const auto own = [&](std::size_t row, std::size_t column) {
+          return !hybrid_ || (row >= 2 && column >= row && column <= d - row);
+        };
+        const bool here = own(k, j), before = j < layers && own(j, d - k), after = j >= layers && d - j < layers && own(d - j, k);
+        if (!here && !before && !after)
+          throw af::Error("this control point has no weight of its own: the first two rows of a side are blended "
+                          "as its ribbon");
         value = [=, this](const Point2D& uv) {
           // A point within `layers` columns of a corner is also a point of the
           // neighbouring side (SurfaceGeneralizedBezier::setControlPoint), and
           // has a weight there as well.
-          double w = bezier_->weight(side, j, k, uv);
-          if (j < layers) w += bezier_->weight((side + n - 1) % n, d - k, j, uv);
-          else if (d - j < layers) w += bezier_->weight((side + 1) % n, k, d - j, uv);
+          double w = here ? bezier_->weight(side, j, k, uv) : 0.0;
+          if (before) w += bezier_->weight((side + n - 1) % n, d - k, j, uv);
+          else if (after) w += bezier_->weight((side + 1) % n, k, d - j, uv);
           return w;
         };
         break;
@@ -352,7 +376,8 @@ private:
   Point2DVector uvs_;  // domain position of every vertex
   bool ribbons_;       // the surface has ribbons with cross-tangents
   const Blends& blends_;
-  const SurfaceGeneralizedBezier* bezier_;  // the surface, if it is a GB patch
+  const SurfaceGeneralizedBezier* bezier_;  // the surface, if it is a GB patch (or the Hybrid one, which is one)
+  bool hybrid_;                             // ... the Hybrid one
   bool deficient_;                          // its blends do not sum to 1
 };
 
@@ -387,6 +412,11 @@ public:
             bezier->setIndividualControlPoint(i, j, k, toGeom(sides[i].rows[k][j]));
       bezier->setCentralControlPoint(toGeom(model.net->center));
       if (!interior) bezier->setupLoop();  // boundary curves -> domain
+      if (settings.type == PatchType::HybridGB) {
+        // ... and the ribbons along those curves, which the patch blends.
+        setBoundary(*surface_, sides, true);
+        if (!interior) rememberNormals(*surface_, sides.size());
+      }
     } else {
       setBoundary(*surface_, sides, interior);
       if (!interior && hasCrossTangents(settings.type)) rememberNormals(*surface_, sides.size());

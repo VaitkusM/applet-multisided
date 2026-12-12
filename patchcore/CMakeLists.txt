@@ -44,6 +44,7 @@ patchcore_program(patchcore_tests
   tests/test_constraints.cc
   tests/test_formats.cc
   tests/test_groups.cc
+  tests/test_hybrid_gb.cc
   tests/test_model.cc
   tests/test_more_transfinite.cc
   tests/test_evaluation.cc

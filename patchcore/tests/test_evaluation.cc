@@ -219,7 +219,7 @@ TEST_CASE("every offered combination evaluates, interpolates the boundary and ha
         CHECK(evaluation->has(FieldId::SideBlend) ==
               (type != PatchType::CurvedDomainBiharmonic && type != PatchType::Elastic && type != PatchType::Harmonic));
         CHECK(evaluation->has(FieldId::Deficiency) ==
-              (type == PatchType::Midpoint || type == PatchType::GeneralizedBezier ||
+              (type == PatchType::Midpoint || type == PatchType::GeneralizedBezier || type == PatchType::HybridGB ||
                (overCurvedDomain(type) && type != PatchType::CurvedDomainBiharmonic)));
         CHECK(evaluation->midpoint.has_value() == (type == PatchType::Midpoint));
       }

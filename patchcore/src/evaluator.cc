@@ -18,7 +18,8 @@ std::vector<DomainType> domains(PatchType type) {
     case PatchType::C0Coons:
     case PatchType::Elastic:
     case PatchType::Harmonic:
-    case PatchType::GeneralizedBezier: return {Regular, Circular, Angular};
+    case PatchType::GeneralizedBezier:
+    case PatchType::HybridGB: return {Regular, Circular, Angular};
     default: break;  // the curved domain is computed from the ribbons
   }
   return {};
@@ -57,7 +58,8 @@ std::vector<ParamType> parameterizations(PatchType type) {
     // only, where all kinds agree: the parameterization makes no difference.
     case PatchType::Harmonic: return {Barycentric};
     case PatchType::Midpoint:
-    case PatchType::GeneralizedBezier: return {Barycentric, MeanValue, ConstrainedBarycentric};
+    case PatchType::GeneralizedBezier:
+    case PatchType::HybridGB: return {Barycentric, MeanValue, ConstrainedBarycentric};
     default: break;
   }
   return {};
