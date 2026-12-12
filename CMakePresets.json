@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 5,
   "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
   "configurePresets": [
     {
@@ -24,7 +24,7 @@
     {
       "name": "web",
       "displayName": "Browser (WebAssembly, optimised)",
-      "description": "Needs the Emscripten SDK: run `source tools/env.sh` first.",
+      "description": "Needs the Emscripten SDK: run `source extern/applet-framework/tools/env.sh` first.",
       "inherits": "base",
       "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }

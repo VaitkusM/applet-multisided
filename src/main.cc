@@ -606,10 +606,14 @@ private:
   // The model was changed other than by dragging a handle, or what counts as
   // a handle changed.
   bool modelChanged(patch::Change change) {
-    const bool ok = evaluate(change);
+    // The handles first: showing the evaluation reads their positions, and
+    // those of the model as it was may be gone (the central point of a
+    // Midpoint patch that is automatic again).
+    editor.clear();  // they may be different ones now
     controls_->innerRows = showRibbonNets_;
     controls_->refresh(settings_.type);
-    editor.clear();  // the handles may be different ones now
+    const bool ok = evaluate(change);
+    if (!ok) controls_->refresh(settings_.type);  // the settings are back to those of the patch on screen
     return ok;
   }
 
@@ -1534,8 +1538,12 @@ private:
         // then becomes a control point that can be dragged.
         bool custom = model_.midpoint.has_value();
         if (ImGui::Checkbox("Edit the central point", &custom)) {
+          const std::optional<af::Vec3> before = model_.midpoint;
           model_.midpoint = custom ? evaluation_->midpoint : std::nullopt;
-          modelChanged(patch::Change::Everything);
+          if (!modelChanged(patch::Change::Everything)) {  // as it was, then
+            model_.midpoint = before;
+            controls_->refresh(settings_.type);
+          }
         }
       }
     }
