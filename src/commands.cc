@@ -33,6 +33,17 @@ af::Json Multisided::examinationJson() const {
   return r;
 }
 
+namespace {
+
+// The number of pinned ends a script gives: 0, 1 or 2 (see patch::moveControlVector).
+int pinnedEndsOf(const af::Json& value) {
+  if (!value.is_number_integer() || value.get<std::int64_t>() < 0 || value.get<std::int64_t>() > 2)
+    throw af::Error("pinnedEnds must be 0, 1 or 2");
+  return int(value.get<std::int64_t>());
+}
+
+}  // namespace
+
 af::Json Multisided::constraintsJson() const {
   const auto vec = [](const af::Vec3& p) { return af::Json{p.x(), p.y(), p.z()}; };
   af::Json r;
@@ -66,7 +77,8 @@ af::Json Multisided::constraintsJson() const {
     side["vectors"] = af::Json::array();
     for (const patch::Evaluation::ControlVector& v : c.vectors)
       side["vectors"].push_back({{"s", v.s},         {"base", vec(v.base)}, {"tip", vec(v.tip)},
-                                 {"alpha", v.alpha}, {"beta", v.beta},      {"corner", v.corner}});
+                                 {"alpha", v.alpha}, {"beta", v.beta},      {"corner", v.fromEnd == 0},
+                                 {"fromEnd", v.fromEnd}});
     r["sides"].push_back(std::move(side));
   }
   r["firstHandle"] = controls_->firstVectorHandle();
@@ -226,9 +238,10 @@ void Multisided::addCommands() {
       "Switch what is drawn: any of {ribbonNets, ribbonSurfaces, ribbonLength, boundaryCurves, template3d, template2d, "
       "templateDepth, templateOverlay: none|mat|previousDepth|base, domainWindow, domainWireframe, domainIsolines, "
       "surfaceIsolines, "
-      "controlVectors, freeCorners, tangentPlanes, constrainedNets (the control vectors of constrained ribbons; "
-      "those at the corners as handles; the planes the vectors are confined to; the control nets of the "
-      "constrained ribbons), messages (the Messages window), tab: patch|ribbons|inspect|view (of the sidebar)}.",
+      "controlVectors, pinnedEnds: 0|1|2, tangentPlanes, inputRibbons (the control vectors of constrained "
+      "ribbons; how many of them stay put at each end of a side; the planes the vectors are confined to; the "
+      "ribbons as given of the sides that are blended from a constrained ribbon, with their control points as "
+      "handles), messages (the Messages window), tab: patch|ribbons|inspect|view (of the sidebar)}.",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         const int depth = args.value("templateDepth", templateDepth_);
@@ -240,9 +253,12 @@ void Multisided::addCommands() {
                                  : templateOverlay_;
         if (!(length > 0 && length <= 1)) throw af::Error("ribbonLength must be in (0, 1]");
         const bool vectors = args.value("controlVectors", showVectors_);
-        const bool corners = args.value("freeCorners", freeCorners_);
+        // (freeCorners is the former name of pinnedEnds 0, as against 1.)
+        const int pinned = args.contains("pinnedEnds") ? pinnedEndsOf(args["pinnedEnds"])
+                           : args.contains("freeCorners") ? (args["freeCorners"].get<bool>() ? 0 : 1)
+                           : pinnedEnds_;
         const bool planes = args.value("tangentPlanes", showPlanes_);
-        const bool constrainedNets = args.value("constrainedNets", showConstrainedNets_);
+        const bool inputRibbons = args.value("inputRibbons", showInputRibbons_);
         const bool messages = args.value("messages", messages_.shown);
         const std::optional<Tab> tabWanted =
             args.contains("tab") ? std::optional<Tab>(parse<Tab>(args["tab"], kTabNames, "tab")) : std::nullopt;
@@ -261,17 +277,17 @@ void Multisided::addCommands() {
         const auto all = [this] {
           return std::tie(showRibbonNets_, showRibbonSurfaces_, ribbonLength_, showCurves_, showSurfaceTemplate_,
                           showDomainTemplate_, templateDepth_, templateOverlay_, showDomain_, showDomainMesh_,
-                          showDomainIso_, showSurfaceIso_, showVectors_, freeCorners_, showPlanes_,
-                          showConstrainedNets_, messages_.shown);
+                          showDomainIso_, showSurfaceIso_, showVectors_, pinnedEnds_, showPlanes_,
+                          showInputRibbons_, messages_.shown);
         };
         const auto before = std::make_tuple(showRibbonNets_, showRibbonSurfaces_, ribbonLength_, showCurves_,
                                             showSurfaceTemplate_, showDomainTemplate_, templateDepth_,
                                             templateOverlay_, showDomain_, showDomainMesh_, showDomainIso_,
-                                            showSurfaceIso_, showVectors_, freeCorners_, showPlanes_,
-                                            showConstrainedNets_, messages_.shown);
+                                            showSurfaceIso_, showVectors_, pinnedEnds_, showPlanes_,
+                                            showInputRibbons_, messages_.shown);
         const auto selectedVector = selectedControlVector();
         all() = std::make_tuple(nets, surfaces, length, curves, template3d, template2d, depth, overlay, domain,
-                                domainMesh, domainIso, surfaceIso, vectors, corners, planes, constrainedNets, messages);
+                                domainMesh, domainIso, surfaceIso, vectors, pinned, planes, inputRibbons, messages);
 
         setTemplateSettings(settings_);
         const bool netsChanged = nets != std::get<0>(before);
@@ -287,6 +303,7 @@ void Multisided::addCommands() {
           showRibbons();
         }
         if (tabWanted) wantedTab_ = tabWanted;
+        showInputRibbons();
         showControlVectors(selectedVector);
         requestRedraw();
         return af::Reply{};
@@ -445,8 +462,9 @@ void Multisided::addCommands() {
       "Edit the constrained ribbons with one of: {vector: [side, index], tip: [x, y, z]} (move a control vector; "
       "it stays in the tangent plane), {side, s, alpha, beta} (the values of the scalars at s), {constant: [alpha, "
       "beta]} (on all sides), {place: alphaBeta|alpha} (initial placement), {elevate: side}, {refine: side} (more "
-      "freedom, the same functions), {reset: true}. freeCorners: also move the ends of the sides (default: as "
-      "shown). Returns what patch.constraints returns, and for place also placement: [{placed, samples, extended, "
+      "freedom, the same functions), {reset: true}. pinnedEnds: 0, 1 or 2 - what an edit or the placement leaves "
+      "alone at the ends of a side: nothing, the vectors at the corners, those and the twists (default: as set in "
+      "the Ribbons tab). Returns what patch.constraints returns, and for place also placement: [{placed, samples, extended, "
       "fitError, meanAlpha, minAlpha, maxAlpha, note}].",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
@@ -458,7 +476,10 @@ void Multisided::addCommands() {
           throw af::Error("give one of vector (with tip), side (with s, alpha, beta), constant, place, elevate, "
                           "refine or reset");
         // Read everything first: a bad request must change nothing.
-        const bool pin = !args.value("freeCorners", freeCorners_);
+        const bool placing = args.contains("place");
+        const int pinned = args.contains("pinnedEnds") ? pinnedEndsOf(args["pinnedEnds"])
+                           : args.contains("freeCorners") ? (args["freeCorners"].get<bool>() ? 0 : 1)
+                           : placing ? placePinnedEnds_ : pinnedEnds_;
         const auto numbers = [&](const char* key, std::size_t count) {
           const std::vector<double> values = args.at(key).get<std::vector<double>>();
           if (values.size() != count)
@@ -479,13 +500,13 @@ void Multisided::addCommands() {
           const std::vector<double> tip = numbers("tip", 3);
           ok = constrain([&] {
             patch::moveControlVector(model_, *evaluation_, int(std::min<std::int64_t>(vector[0], 1 << 20)),
-                                     std::size_t(vector[1]), {tip[0], tip[1], tip[2]}, pin);
+                                     std::size_t(vector[1]), {tip[0], tip[1], tip[2]}, pinned);
           });
         } else if (args.contains("side")) {
           const int side = sideOf("side");
           const double at = args.at("s").get<double>(), alpha = args.at("alpha").get<double>(),
                        beta = args.at("beta").get<double>();
-          ok = constrain([&] { patch::setControlValues(model_, *evaluation_, side, at, alpha, beta, pin); });
+          ok = constrain([&] { patch::setControlValues(model_, *evaluation_, side, at, alpha, beta, pinned); });
         } else if (args.contains("constant")) {
           const std::vector<double> values = numbers("constant", 2);
           ok = constrain([&] { patch::setConstantScalars(model_, *evaluation_, values[0], values[1]); });
@@ -496,7 +517,7 @@ void Multisided::addCommands() {
           }
         } else if (args.contains("place")) {
           const bool alphaOnly = parse<int>(args["place"], kPlacementNames, "placement") == 1;
-          const auto report = placeRibbons(alphaOnly);
+          const auto report = placeRibbons(alphaOnly, pinned);
           ok = report.has_value();
           placement = af::Json::array();
           for (const patch::Placement& p : report.value_or(std::vector<patch::Placement>()))

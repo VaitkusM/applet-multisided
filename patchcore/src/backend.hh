@@ -29,7 +29,7 @@ public:
   /// `scalars` with the control vector at `s` made `vector` (see
   /// moveControlVector()); throws af::Error if that is not possible.
   virtual Scalars withControlVector(std::size_t side, const Scalars& scalars, double s, const af::Vec3& vector,
-                                    bool pinCorners) const;
+                                    int pinnedEnds) const;
   /// The constant functions in the default basis of the side.
   virtual Scalars constantScalars(std::size_t side, double alpha, double beta) const;
 };
@@ -44,7 +44,7 @@ public:
   virtual Evaluation evaluate(const PatchModel& model, const Settings& settings, Change change) = 0;
   /// See Evaluator::placeRibbons(); the previous call of evaluate() succeeded
   /// for `model`.  The state of the backend stays that of this evaluation.
-  virtual std::vector<Placement> place(PatchModel& model, bool alphaOnly);
+  virtual std::vector<Placement> place(PatchModel& model, bool alphaOnly, int pinnedEnds);
 };
 
 std::unique_ptr<Backend> makeTransfiniteBackend();  ///< the transfinite types and GB

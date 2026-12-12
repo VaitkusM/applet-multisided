@@ -77,13 +77,20 @@ selected control point or control vector with its coordinates.
     plane: the red one scales it (`alpha`), the green one, along the
     boundary, shears it (`beta`). Shift-click a tip and drag it like a
     control point: it stays in the tangent plane, under the pointer, and
-    the patch follows without being meshed again. The vectors at the corners
-    of a side move only with *Free corners*. A selected vector also has its
-    tip, `alpha` and `beta` as numbers at the bottom of the sidebar.
+    the patch follows without being meshed again. *Pinned ends* says what
+    such edits leave alone at the ends of a side: nothing; the vectors at
+    the corners (the default: the cross-derivatives at the corners of the
+    patch stay); or those and their neighbours, which keeps the twists at
+    the corners as well. Pinned vectors are drawn but cannot be dragged; a
+    side with four vectors (cubic functions without knots) has none left
+    with the twists pinned, until `+d` or `+k` gives it more. A selected
+    vector also has its tip, `alpha` and `beta` as numbers at the bottom of
+    the sidebar.
   - *Initial placement* sets `alpha` and `beta` of every side from the
     domain, so that the second control row of a ribbon lies where the patch
     has its `h = 1 / cross-degree` isoline — or `alpha` only, the rule of the
-    paper. *alpha (all)* and *beta (all)* set constant functions on all
+    paper. *Placement keeps* can pin the ends for it in the same way (by
+    default it keeps nothing); a side left without freedom is not placed. *alpha (all)* and *beta (all)* set constant functions on all
     sides; *Reset* returns to the ribbons as given.
   - *Form*: *Exact (G1)* represents the scaled and sheared ribbon
     exactly, with a raised degree (6 for cubics); *Approximate (NG1)* keeps
@@ -97,10 +104,18 @@ selected control point or control vector with its coordinates.
     degree of a side's functions and `+k` halves their knot spans, which
     gives the side more control vectors without changing the functions.
 
-  *Ribbon surfaces* (in the *View* tab) shows the constrained ribbons, the
-  ones the patch is blended from, and *Constrained nets* (offered while a side is scaled or
-  sheared) their control nets, fainter than the nets of the ribbons as
-  given, which stay where they are: they define the tangent planes. `.ngbs` files store `alpha` and `beta` with every ribbon;
+  What is drawn are always the ribbons the patch is blended from: the
+  control net of a scaled or sheared side is that of its constrained ribbon
+  (in the exact form with more points, its degree being higher), with
+  smaller points, which cannot be dragged — the control vectors are what
+  moves them — and *Ribbon surfaces* (in the *View* tab) shows the same
+  ribbons. The ribbon such a side was given stays in the model and defines
+  the tangent planes; *Input ribbons* (offered while a side is scaled or
+  sheared) shows these too, fainter, and only then can their control points
+  be dragged — those that the side has to itself, that is: a point it
+  shares with a neighbour (a corner, and next to it the points that are the
+  neighbour's second row) is part of the neighbour's net and stays a handle. The sides that are not scaled or sheared are blended from
+  their given ribbons, which are drawn and edited as ever. `.ngbs` files store `alpha` and `beta` with every ribbon;
   they are applied when the file is loaded. Sides merged at smooth corners
   and closed sides (holes) are constrained like the others.
 - **Inspects the construction.** The *Domain* window shows the parametric
@@ -171,7 +186,12 @@ Julia like every applet of the framework
 [scripting](https://github.com/VaitkusM/applet-framework/blob/main/docs/scripting.md)).
 Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
 `patch.inspect`, `patch.examine`, `patch.net`, `patch.constraints`,
-`patch.constrain`, `patch.move`, `patch.recent`, `patch.messages` and `patch.field`; `af.call('help')` describes them.
+`patch.constrain`, `patch.move`, `patch.recent`, `patch.messages` and `patch.field`; `af.call('help')` describes them. The handles of the object
+"control points" are the ones on screen, numbered in that order: control
+points, then the template net, then the control vectors. A side that gets
+scaled or sheared takes the control points it has to itself out of them (unless
+`patch.show {inputRibbons: true}`), so ask `patch.constraints` for
+`firstHandle` again after constraining a side.
 
 ## Limits of this version
 

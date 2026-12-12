@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   applet:
-    uses: VaitkusM/applet-framework/.github/workflows/build-applet.yml@v0.5.3
+    uses: VaitkusM/applet-framework/.github/workflows/build-applet.yml@v0.5.4
     with:
       applet: applet-multisided
     permissions:

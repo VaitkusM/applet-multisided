@@ -322,9 +322,12 @@ struct Evaluation {
     /// curve — along it, beta only.  (Zero where the respective vector is.)
     af::Vec3 direction = af::Vec3::Zero(), tangent = af::Vec3::Zero();
     double alpha = 1, beta = 0;  ///< the scalars at s
-    /// At an end of an open side, where the cross-derivative is that of the
-    /// corner: moved only if asked to (see moveControlVector()).
-    bool corner = false;
+    /// How far the vector's coefficient is from the nearer end of an open
+    /// side, counted in coefficients: 0 at a corner of the patch, where the
+    /// vector is the cross-derivative of the corner, 1 next to it (which
+    /// sets the twist there), ...; -1 on a closed side, which has no ends.
+    /// The edits leave the vectors with fromEnd < pinnedEnds alone.
+    int fromEnd = -1;
   };
   /// The types overCurvedDomain(): one side of the evaluated patch as a
   /// constrained ribbon (see PatchModel::constraints).
@@ -448,23 +451,33 @@ Change moveTemplatePoint(PatchModel& model, const Evaluation& evaluation, std::s
 // possible.  They need the evaluator of `evaluation` to be in the state in
 // which it made it (see Evaluation).
 
+/// How many coefficients of alpha and beta the edits below leave as they are
+/// at each end of an open side (`pinnedEnds`, libcdgbs's "pinned ends"):
+///   0  none;
+///   1  the end values: the cross-derivatives at the corners of the patch stay;
+///   2  the end derivatives as well: the twists at the corners stay too (the
+///      2 x 2 corner control points of the ribbon).
+/// Cubic scalars without interior knots have four coefficients: with 2 none
+/// is free, and an edit is refused until elevateScalars() or refineScalars()
+/// has added some.  Closed sides have no ends.  Anything but 0, 1, 2 is an
+/// error.
+
 /// Moves the tip of control vector `vector` of the side to `tip`: alpha and
 /// beta at its parameter become the components of the new vector in the
 /// basis (D, R_s).  What `tip` has out of the tangent plane is dropped, so
 /// the vector — and the patch — keep the tangent plane of the direction
 /// blend.  The scalars change locally: only the coefficient the vector
-/// belongs to moves.  A vector at a corner is moved only with `pinCorners`
-/// false.  alpha must stay positive: a tip on the other side of the boundary
-/// is an error.
+/// belongs to moves; a vector whose coefficient is pinned
+/// (ControlVector::fromEnd < pinnedEnds) cannot be moved.  alpha must stay
+/// positive: a tip on the other side of the boundary is an error.
 Change moveControlVector(PatchModel& model, const Evaluation& evaluation, int side, std::size_t vector,
-                         const af::Vec3& tip, bool pinCorners = true);
+                         const af::Vec3& tip, int pinnedEnds = 1);
 
 /// Makes alpha(s) and beta(s) of the side take the given values, s in [0, 1],
 /// by moving the one or two coefficients whose Greville abscissae surround s
-/// (libcdgbs::setScalarValues); with `pinCorners` never the first and last
-/// coefficient of an open side.  alpha must be positive.
+/// (libcdgbs::setScalarValues), pinned ones excepted.  alpha must be positive.
 Change setControlValues(PatchModel& model, const Evaluation& evaluation, int side, double s, double alpha,
-                        double beta, bool pinCorners = true);
+                        double beta, int pinnedEnds = 1);
 
 /// Gives every side that can be constrained the constant functions `alpha`
 /// (positive) and `beta`, in the default basis; what the sides had is lost.
@@ -540,7 +553,13 @@ public:
   /// Returns one entry per side of the evaluated patch, in the order of
   /// Evaluation::outline.  The model is to be evaluated again
   /// (Change::Interior is enough).
-  std::vector<Placement> placeRibbons(PatchModel& model, const Settings& settings, bool alphaOnly = false);
+  ///
+  /// `pinnedEnds` (0, 1 or 2; see the editing functions): what the placement
+  /// leaves as it is at the ends of the sides — with 1 the cross-derivatives
+  /// at the corners, with 2 the twists as well.  A side whose scalars then
+  /// have no free coefficient is not placed (its Placement says so).
+  std::vector<Placement> placeRibbons(PatchModel& model, const Settings& settings, bool alphaOnly = false,
+                                      int pinnedEnds = 0);
 
 private:
   struct State;

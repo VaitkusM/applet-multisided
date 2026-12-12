@@ -207,7 +207,7 @@ public:
   }
 
   Scalars withControlVector(std::size_t side, const Scalars& scalars, double s, const af::Vec3& vector,
-                            bool pinCorners) const override {
+                            int pinnedEnds) const override {
     const auto [loop, inLoop] = place(side);
     const SurfGBS::Ribbon& direction = surf_->direction_ribbon(loop, inLoop);
     const std::size_t degree = surf_->deg_h[loop][inLoop];
@@ -219,7 +219,7 @@ public:
     if (!(value.alpha > 0)) throw af::Error("a control vector must stay on its side of the boundary (alpha > 0)");
     libcdgbs::RibbonScalars edited = toLib(scalars);
     std::string problem;
-    if (!libcdgbs::setScalarValues(edited, value, pinCorners, &problem)) throw af::Error(problem);
+    if (!libcdgbs::setScalarValues(edited, value, std::size_t(pinnedEnds), &problem)) throw af::Error(problem);
     return fromLib(edited);
   }
 
@@ -321,8 +321,8 @@ public:
     return gbs_.ribbonSurfaces(length, along, across);
   }
   Scalars withControlVector(std::size_t side, const Scalars& scalars, double s, const af::Vec3& vector,
-                            bool pinCorners) const override {
-    return gbs_.withControlVector(side, scalars, s, vector, pinCorners);
+                            int pinnedEnds) const override {
+    return gbs_.withControlVector(side, scalars, s, vector, pinnedEnds);
   }
   Scalars constantScalars(std::size_t side, double alpha, double beta) const override {
     return gbs_.constantScalars(side, alpha, beta);

@@ -25,6 +25,11 @@ const Evaluation::Constraint& constraintOf(const Evaluation& evaluation, int sid
   return constraint;
 }
 
+// `pinnedEnds` is one of the counts there are.
+void checkPinned(int pinnedEnds) {
+  if (pinnedEnds < 0 || pinnedEnds > 2) throw af::Error("the number of pinned ends must be 0, 1 or 2");
+}
+
 // The number of sides of the model, through all loops.
 std::size_t sideCount(const PatchModel& model) {
   std::size_t count = 0;
@@ -104,7 +109,8 @@ Change commit(PatchModel& model, const Evaluation& evaluation, int side, const S
 }  // namespace
 
 Change moveControlVector(PatchModel& model, const Evaluation& evaluation, int side, std::size_t vector,
-                         const af::Vec3& tip, bool pinCorners) {
+                         const af::Vec3& tip, int pinnedEnds) {
+  checkPinned(pinnedEnds);
   const Evaluation::Constraint& constraint = constraintOf(evaluation, side);
   if (vector >= constraint.vectors.size()) throw af::Error("the side has no such control vector");
   if (!tip.allFinite()) throw af::Error("a control vector must end at a finite position");
@@ -113,11 +119,12 @@ Change moveControlVector(PatchModel& model, const Evaluation& evaluation, int si
   const af::Vec3 derivative = (tip - at.base) * double(constraint.crossDegree);
   return commit(model, evaluation, side,
                 evaluation.source->withControlVector(std::size_t(side), scalarsOf(model, evaluation, side), at.s,
-                                                     derivative, pinCorners));
+                                                     derivative, pinnedEnds));
 }
 
 Change setControlValues(PatchModel& model, const Evaluation& evaluation, int side, double s, double alpha,
-                        double beta, bool pinCorners) {
+                        double beta, int pinnedEnds) {
+  checkPinned(pinnedEnds);
   constraintOf(evaluation, side);
   if (!(s >= 0 && s <= 1)) throw af::Error("the parameter of a control vector must be in [0, 1]");
   if (!(alpha > 0) || !std::isfinite(alpha) || !std::isfinite(beta))
@@ -128,7 +135,7 @@ Change setControlValues(PatchModel& model, const Evaluation& evaluation, int sid
   value.alpha = alpha;
   value.beta = beta;
   std::string problem;
-  if (!libcdgbs::setScalarValues(scalars, value, pinCorners, &problem)) throw af::Error(problem);
+  if (!libcdgbs::setScalarValues(scalars, value, std::size_t(pinnedEnds), &problem)) throw af::Error(problem);
   return commit(model, evaluation, side, fromLib(scalars));
 }
 

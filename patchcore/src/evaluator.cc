@@ -127,13 +127,13 @@ std::vector<af::TriMesh> Evaluation::ribbonSurfaces(double length, int along, in
   return source ? source->ribbonSurfaces(length, along, across) : std::vector<af::TriMesh>();
 }
 
-Scalars Source::withControlVector(std::size_t, const Scalars&, double, const af::Vec3&, bool) const {
+Scalars Source::withControlVector(std::size_t, const Scalars&, double, const af::Vec3&, int) const {
   throw af::Error("this patch type has no constrained ribbons");
 }
 Scalars Source::constantScalars(std::size_t, double, double) const {
   throw af::Error("this patch type has no constrained ribbons");
 }
-std::vector<Placement> Backend::place(PatchModel&, bool) {
+std::vector<Placement> Backend::place(PatchModel&, bool, int) {
   throw af::Error("this patch type has no constrained ribbons");
 }
 
@@ -197,13 +197,15 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
   }
 }
 
-std::vector<Placement> Evaluator::placeRibbons(PatchModel& model, const Settings& settings, bool alphaOnly) {
+std::vector<Placement> Evaluator::placeRibbons(PatchModel& model, const Settings& settings, bool alphaOnly,
+                                               int pinnedEnds) {
+  if (pinnedEnds < 0 || pinnedEnds > 2) throw af::Error("the number of pinned ends must be 0, 1 or 2");
   if (!overCurvedDomain(settings.type)) throw af::Error("this patch type has no constrained ribbons");
   // In full: the placement reads the state of the library, which must be
   // that of this model whatever was evaluated before.
   evaluate(model, settings, Change::Everything);
   try {
-    return state_->backend->place(model, alphaOnly);
+    return state_->backend->place(model, alphaOnly, pinnedEnds);
   } catch (const af::Error&) {
     throw;
   } catch (const std::exception& e) {

@@ -125,11 +125,14 @@ private:
 
   // Constrained ribbons (see patch::PatchModel::constraints).
   bool showVectors_ = false;      // the control vectors are drawn and can be dragged
-  bool freeCorners_ = false;      // ... those at the corners of the sides too
+  // How many of them stay put at each end of an open side (0, 1 or 2; see
+  // patch::moveControlVector), for the edits and for the initial placement.
+  int pinnedEnds_ = 1, placePinnedEnds_ = 0;
   bool showPlanes_ = true;        // with them, the tangent planes they are confined to
-  // The control nets of the ribbons the patch is blended from, where they
-  // are other ones than the given (drawn fainter than those).
-  bool showConstrainedNets_ = true;
+  // The ribbons of the model whose side is blended from another one — a
+  // constrained ribbon, which is what is drawn for such a side — are shown
+  // too, fainter, and can be edited.
+  bool showInputRibbons_ = false;
   // The control vector whose plane is emphasized, to notice when the selection changes.
   std::optional<std::pair<int, std::size_t>> lastControlVector_;
   bool placeAlphaOnly_ = false;   // the initial placement sets alpha only
@@ -301,9 +304,10 @@ private:
 
   // The initial placement of the ribbons (patch::Evaluator::placeRibbons):
   // what it found for every side, or nothing if it failed (error_ says why).
-  std::optional<std::vector<patch::Placement>> placeRibbons(bool alphaOnly) {
+  std::optional<std::vector<patch::Placement>> placeRibbons(bool alphaOnly, int pinnedEnds) {
     std::vector<patch::Placement> report;
-    if (!constrain([&] { report = evaluator_.placeRibbons(model_, settings_, alphaOnly); })) return std::nullopt;
+    if (!constrain([&] { report = evaluator_.placeRibbons(model_, settings_, alphaOnly, pinnedEnds); }))
+      return std::nullopt;
     std::size_t placed = 0;
     std::string notes;
     for (std::size_t side = 0; side < report.size(); ++side) {
@@ -452,6 +456,10 @@ private:
   // The control nets of the constrained ribbons: of every side that is
   // blended with another ribbon than the one the model gives.
   void showConstrainedNets();
+  // Which control points of the model are shown and can be dragged: not
+  // those of a side that is blended from a constrained ribbon, unless the
+  // input ribbons are asked for.  A selection stays with its handle.
+  void showInputRibbons();
 
   // The control vectors of the constrained ribbons, if they are switched on.
   // `selected`: the one that was selected before the handles changed, if any.

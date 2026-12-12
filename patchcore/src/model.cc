@@ -310,6 +310,23 @@ int ribbonIndex(const PatchModel& model, int loop, int side) {
   return index;
 }
 
+std::vector<int> sidesOf(const PatchModel& model, const Handle& handle) {
+  std::vector<int> sides;
+  if (handle.kind != Handle::Control || handle.loop < 0 || handle.loop >= int(model.loops.size())) return sides;
+  const auto& loop = model.loops[std::size_t(handle.loop)];
+  if (handle.side < 0 || handle.side >= int(loop.size())) return sides;
+  const Side& side = loop[std::size_t(handle.side)];
+  if (handle.row < 0 || handle.row >= int(side.rows.size()) || handle.column < 0 ||
+      std::size_t(handle.column) >= side.rows[std::size_t(handle.row)].size())
+    return sides;
+  for (const Ref& r : coincident(model, {handle.loop, handle.side, handle.row, handle.column},
+                                 coincidenceTolerance(model)))
+    sides.push_back(ribbonIndex(model, r.loop, r.side));
+  std::sort(sides.begin(), sides.end());
+  sides.erase(std::unique(sides.begin(), sides.end()), sides.end());
+  return sides;
+}
+
 int group(const PatchModel& model, PatchType type, const Handle& handle) {
   if (handle.kind == Handle::Midpoint) return -1;
   if (grouping(type) == Grouping::Ribbon) return ribbonIndex(model, handle.loop, handle.side);

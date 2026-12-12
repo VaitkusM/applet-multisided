@@ -132,6 +132,35 @@ TEST_CASE("handles: coincident control points are one handle") {
   }
 }
 
+TEST_CASE("sidesOf: the sides that share a control point") {
+  const PatchModel model = samples::load("patch-1.mgbs");
+  const PatchType type = PatchType::CurvedDomainGBS;
+  const int n = int(model.loops[0].size());
+  std::size_t shared = 0;
+  for (const Handle& handle : handles(model, type)) {
+    const std::vector<int> sides = sidesOf(model, handle);
+    REQUIRE_FALSE(sides.empty());
+    CHECK(std::is_sorted(sides.begin(), sides.end()));
+    CHECK(std::find(sides.begin(), sides.end(), group(model, type, handle)) != sides.end());
+    // A point in the middle of a side belongs to that side alone.
+    const int last = model.loops[0][std::size_t(handle.side)].columns() - 1;
+    if (handle.column > 1 && handle.column < last - 1) CHECK(sides.size() == 1);
+    shared += sides.size() > 1;
+  }
+  CHECK(shared >= std::size_t(n));  // the corners at least
+  // A corner: the end of one side and the start of the next.
+  const std::vector<int> corner = sidesOf(model, {Handle::Control, 0, 1, 0, 0});
+  CHECK(corner == std::vector<int>{0, 1});
+  CHECK(sidesOf(model, {Handle::Control, 0, 0, 0, 0}) == std::vector<int>{0, n - 1});
+  // Not a control point of a side.
+  CHECK(sidesOf(model, {Handle::Center}).empty());
+  CHECK(sidesOf(model, {Handle::Midpoint}).empty());
+  for (const Handle& none : {Handle{Handle::Control, 1, 0, 0, 0}, Handle{Handle::Control, 0, n, 0, 0},
+                             Handle{Handle::Control, 0, 0, 9, 0}, Handle{Handle::Control, 0, 0, 0, 99},
+                             Handle{Handle::Control, 0, -1, 0, 0}})
+    CHECK(sidesOf(model, none).empty());
+}
+
 TEST_CASE("move: the loop stays closed, and the change is classified") {
   for (const auto& sample : samples::kSamples) {
     INFO(std::string(sample.file));

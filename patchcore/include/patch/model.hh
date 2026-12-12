@@ -300,6 +300,13 @@ int ribbonIndex(const PatchModel& model, int loop, int side);
 /// belongs to no side: -1.
 int group(const PatchModel& model, PatchType type, const Handle& handle);
 
+/// The sides a handle belongs to, as their ribbonIndex(), ascending: the side
+/// it is named after and, for a control point that sides share (a corner; a
+/// handle stands for all the coincident points, see handles()), the others.
+/// Empty for a handle that is not a control point of a side, or that the
+/// model does not have.
+std::vector<int> sidesOf(const PatchModel& model, const Handle& handle);
+
 /// The display group of every segment of controlNet(model, type), in the
 /// same order: the ribbonIndex() of its side, or the edgeClass() of its ends.
 std::vector<int> controlNetGroups(const PatchModel& model, PatchType type);

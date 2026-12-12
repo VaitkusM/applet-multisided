@@ -30,6 +30,8 @@ const char* const kUsage =
     "                       the cross-derivatives of all sides (default 1, 0)\n"
     "  --place alphabeta|alpha  constrained ribbons: initial placement of the ribbons,\n"
     "                       setting alpha and beta or alpha only (after --alpha, --beta)\n"
+    "  --pins 0|1|2         what --place leaves alone at the ends of a side: nothing, the\n"
+    "                       cross-derivatives at the corners, those and the twists (default 0)\n"
     "  --form g1|ng1        constrained ribbons: exact, with the degree raised, or\n"
     "                       approximate with the degree kept (default g1)\n"
     "  --out <mesh.obj>     write the surface mesh\n"
@@ -77,6 +79,7 @@ int run(int argc, char** argv) {
   std::string file, out, domainOut, field, type, hWidths = "auto", place, form = "g1";
   int resolution = 30, repeat = 1, templateDepth = 0, patchDepth = 0;
   double alpha = 1.0, beta = 0.0;
+  int pins = 0;  // of the placement: Evaluator::placeRibbons
   bool constant = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -93,6 +96,7 @@ int run(int argc, char** argv) {
       (arg == "--alpha" ? alpha : beta) = std::atof(value().c_str());
       constant = true;
     } else if (arg == "--place") place = value();
+    else if (arg == "--pins") pins = std::atoi(value().c_str());
     else if (arg == "--form") form = value();
     else if (arg == "--out") out = value();
     else if (arg == "--domain-out") domainOut = value();
@@ -140,7 +144,7 @@ int run(int argc, char** argv) {
   if (constant || !place.empty()) {
     patch::Evaluator evaluator;
     if (constant) patch::setConstantScalars(model, *evaluator.evaluate(model, settings), alpha, beta);
-    if (!place.empty()) placement = evaluator.placeRibbons(model, settings, place == "alpha");
+    if (!place.empty()) placement = evaluator.placeRibbons(model, settings, place == "alpha", pins);
   }
 
   // Full evaluations from scratch, then updates as after an interior edit.

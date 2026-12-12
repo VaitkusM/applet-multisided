@@ -329,28 +329,35 @@ void Multisided::ribbonsTab() {
                         "Shift-click a tip and drag it: it stays in the tangent plane of the ribbon.\n"
                         "(They are shown with the control points and nets.)");
   if (showVectors_) {
-    ImGui::SameLine();
-    vectors |= ImGui::Checkbox("Free corners", &freeCorners_);
-    ImGui::SetItemTooltip("Let the vectors at the corners of the sides be moved, too");
     if (ImGui::Checkbox("Tangent planes", &showPlanes_)) showTangentPlanes();
     ImGui::SetItemTooltip("Around every control vector, a piece of the plane it is confined to:\n"
                           "the tangent plane that the ribbon gives along its side.\n"
                           "The plane of the selected vector is drawn larger.");
   }
+  ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+  vectors |= ImGui::Combo("Pinned ends", &pinnedEnds_, "none\0corners\0corners and twists\0");
+  ImGui::SetItemTooltip("What the edits of the control vectors leave alone at the ends of a side:\n"
+                        "nothing; the vectors at the corners (the cross-derivatives of the corners);\n"
+                        "or those and their neighbours, which keeps the twists at the corners too.\n"
+                        "Pinned vectors are drawn but cannot be dragged. A side of few vectors (four,\n"
+                        "for cubic functions) has none left with the twists pinned: use +d or +k.");
   if (vectors) {
     if (showVectors_) style.handles = true;  // they are drawn with the control points
     showControlVectors(selected);
   }
-  // Alive only while a side has a ribbon of its own: alpha and beta other
-  // than 1 and 0.  (Always there, so that nothing moves when that changes.)
+  // The nets on screen are those of the ribbons the patch is blended from:
+  // of a scaled or sheared side, the constrained ribbon.  The ribbon such a
+  // side was given is an extra.  (The checkbox is alive only while there is
+  // such a side, but always there, so that nothing moves when that changes.)
   ImGui::BeginDisabled(std::none_of(e.constraints.begin(), e.constraints.end(),
                                     [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
-  ImGui::Checkbox("Constrained nets", &showConstrainedNets_);
+  if (ImGui::Checkbox("Input ribbons", &showInputRibbons_)) showInputRibbons();
   ImGui::EndDisabled();
-  ImGui::SetItemTooltip("The control nets of the scaled and sheared ribbons, which the patch is blended from,\n"
-                        "drawn fainter than the nets of the ribbons as given.\n"
-                        "(In the exact form they have a higher degree, and so more points.)\n"
-                        "Available once a side is scaled or sheared.");
+  ImGui::SetItemTooltip("The control nets drawn are those of the ribbons the patch is blended from: for a\n"
+                        "scaled or sheared side the constrained ribbon, which the control vectors edit.\n"
+                        "(In the exact form it has a higher degree, and so more points.)\n"
+                        "This also shows the ribbons such sides were given, fainter, and lets their\n"
+                        "control points be dragged. Available once a side is scaled or sheared.");
 
   ImGui::SeparatorText("Constrained ribbon");
   using Settings = patch::Settings;
@@ -379,7 +386,7 @@ void Multisided::ribbonsTab() {
   if (changed) evaluate(patch::Change::Everything);
 
   ImGui::SeparatorText("Scaling and shearing");
-  if (ImGui::Button("Initial placement")) placeRibbons(placeAlphaOnly_);
+  if (ImGui::Button("Initial placement")) placeRibbons(placeAlphaOnly_, placePinnedEnds_);
   ImGui::SetItemTooltip("Set the scaling and shearing of every side from the domain: the second control row\n"
                         "of a ribbon is put where the patch has its h = 1 / cross-degree isoline");
   ImGui::SameLine();
@@ -387,6 +394,11 @@ void Multisided::ribbonsTab() {
   ImGui::SetNextItemWidth(-FLT_MIN);
   if (ImGui::Combo("##sets", &sets, "alpha, beta\0alpha only\0")) placeAlphaOnly_ = sets == 1;
   ImGui::SetItemTooltip("What the initial placement sets: scaling and shearing,\nor the scaling only (the shearing stays as it is)");
+  ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+  ImGui::Combo("Placement keeps", &placePinnedEnds_, "nothing\0corners\0corners and twists\0");
+  ImGui::SetItemTooltip("What the initial placement leaves as it is at the ends of a side: nothing;\n"
+                        "the vectors at the corners; or those and the twists at the corners.\n"
+                        "A side that has no freedom left with that is not placed (use +d or +k).");
   if (!placementNote_.empty()) ImGui::TextWrapped("%s", placementNote_.c_str());
 
   // Constant functions on all sides; a click without a change does nothing.
@@ -548,6 +560,7 @@ void Multisided::showSection() {
   if (ImGui::Checkbox("Ribbon nets", &showRibbonNets_)) {
     controls_->innerRows = showRibbonNets_;
     controls_->refresh(settings_.type);
+    showConstrainedNets();
     editor.clear();  // the handles are different ones now
     showFields();    // ... so no control point is selected any more
   }
@@ -792,13 +805,13 @@ void Multisided::selectionPanel() {
       // (Not through the handle: a typed position goes to the nearest
       // point of the tangent plane, however the patch is looked at.)
       constrain([&] {
-        patch::moveControlVector(model_, *evaluation_, vector->first, vector->second, p, !freeCorners_);
+        patch::moveControlVector(model_, *evaluation_, vector->first, vector->second, p, pinnedEnds_);
       });
     } else {
       std::array<double, 2> values{v.alpha, v.beta};
       if (ImGui::InputScalarN("alpha, beta", ImGuiDataType_Double, values.data(), 2, nullptr, nullptr, "%.5g"))
         constrain([&] {
-          patch::setControlValues(model_, *evaluation_, vector->first, v.s, values[0], values[1], !freeCorners_);
+          patch::setControlValues(model_, *evaluation_, vector->first, v.s, values[0], values[1], pinnedEnds_);
         });
       ImGui::SetItemTooltip("The scaling and the shearing of the cross-derivative there");
     }

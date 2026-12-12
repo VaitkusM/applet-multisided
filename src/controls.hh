@@ -18,6 +18,12 @@
 // Their tips are the last group of handles; moving one changes the scalar
 // functions of the side (patch::moveControlVector), which keeps it in the
 // tangent plane.  TangentPlanesObject, below, shows those planes.
+//
+// A side with a constrained ribbon is blended from that ribbon, not from the
+// one in the model, and it is that ribbon's net the applet draws for it (the
+// object "constrained ribbon nets").  The model's ribbon of such a side —
+// the input — is drawn here only on request, fainter, and only then are its
+// control points handles (setReplaced).
 #pragma once
 
 #include "look.hh"
@@ -55,7 +61,23 @@ public:
       std::erase_if(handles_, [](const patch::Handle& h) {
         return h.kind == patch::Handle::Center || (h.kind == patch::Handle::Control && h.row > 0);
       });
+    if (!inputShown_) std::erase_if(handles_, [this](const patch::Handle& h) { return replaced(h); });
     readModel();
+  }
+
+  // The sides (display groups of patch::Grouping::Ribbon) whose ribbon in
+  // the model is not the one the patch is blended from, and whether these
+  // input ribbons are shown: fainter, with their control points as handles.
+  // Otherwise they are neither drawn nor handles.  Takes effect with the
+  // next refresh(); returns whether that refresh is due.
+  bool setReplaced(std::vector<int> ribbons, bool shown) {
+    std::sort(ribbons.begin(), ribbons.end());
+    if (ribbons == replaced_ && shown == inputShown_) return false;
+    // (With no side replaced, showing or not is the same thing.)
+    const bool due = ribbons != replaced_ || !ribbons.empty();
+    replaced_ = std::move(ribbons);
+    inputShown_ = shown;
+    return due;
   }
 
   const std::vector<patch::Handle>& patchHandles() const { return handles_; }
@@ -88,16 +110,18 @@ public:
   }
 
   // The control vectors of `evaluation`, an evaluation of the model (none:
-  // null, or `show` false).  To be called after every evaluation.  The
-  // vectors at the corners of the sides are handles only with `freeCorners`.
+  // null, or `show` false).  To be called after every evaluation.
+  // `pinnedEnds` (0, 1 or 2; see patch::moveControlVector) is how many
+  // vectors at each end of an open side stay where they are: those are drawn,
+  // but are no handles.
   // Returns whether the handles among the vectors are other ones than before.
-  bool setControlVectors(std::shared_ptr<const patch::Evaluation> evaluation, bool show, bool freeCorners) {
+  bool setControlVectors(std::shared_ptr<const patch::Evaluation> evaluation, bool show, int pinnedEnds) {
     const std::vector<std::pair<int, std::size_t>> before = std::move(vectors_);
     vectors_.clear();
     vectorMarkers_.clear();
     arrows_.clear();
     vectorEvaluation_ = show ? std::move(evaluation) : nullptr;
-    freeCorners_ = freeCorners;
+    pinnedEnds_ = pinnedEnds;
     if (vectorEvaluation_) {
       const auto& sides = vectorEvaluation_->constraints;
       for (std::size_t side = 0; side < sides.size(); ++side)
@@ -105,7 +129,7 @@ public:
           const patch::Evaluation::ControlVector& vector = sides[side].vectors[i];
           vectorMarkers_.addSegment(sides[side].ribbon, vector.base, vector.tip);
           arrows_.push_back({sides[side].ribbon, vector.base, vector.tip});
-          if (freeCorners || !vector.corner) vectors_.emplace_back(int(side), i);
+          if (vector.fromEnd < 0 || vector.fromEnd >= pinnedEnds) vectors_.emplace_back(int(side), i);
         }
     }
     readPositions();
@@ -187,7 +211,7 @@ public:
           vectorEvaluation_->constraints[std::size_t(vector->first)].vectors[vector->second];
       try {
         change = patch::moveControlVector(model_, *vectorEvaluation_, vector->first, vector->second,
-                                          seenInPlane(at, position), !freeCorners_);
+                                          seenInPlane(at, position), pinnedEnds_);
       } catch (const af::Error&) {
         return;  // not a place for the vector (the far side of the boundary, ...): it stays
       }
@@ -228,6 +252,9 @@ public:
     const patch::Grouping grouping = patch::grouping(type_);
     markers_.draw(context, style.netWidth, style.pointSize,
                   [&](int group) { return look_.color(grouping, group, style.pointColor); });
+    // The input ribbons of the sides that are blended from other ones.
+    inputMarkers_.draw(context, 0.8f * style.netWidth, style.pointSize,
+                       [&](int group) { return Look::faint(look_.color(grouping, group, style.pointColor)); });
     // The template net: by class; a point placed by hand stands out in white.
     templateMarkers_.draw(context, style.netWidth, style.pointSize, [&](int group) {
       return group == kPlacedGroup ? af::Vec3(1.0, 1.0, 1.0) : look_.color(patch::Grouping::Class, group, style.pointColor);
@@ -246,14 +273,32 @@ private:
   // display groups.
   void readModel() {
     markers_.clear();
+    inputMarkers_.clear();
     for (const patch::Handle& handle : handles_)
-      markers_.addPoint(patch::group(model_, type_, handle), patch::position(model_, handle));
+      (replaced(handle) ? inputMarkers_ : markers_)
+          .addPoint(patch::group(model_, type_, handle), patch::position(model_, handle));
     const std::vector<af::Vec3> net = patch::controlNet(model_, type_);
     const std::vector<int> groups = patch::controlNetGroups(model_, type_);
     const std::vector<int> rows = patch::controlNetRows(model_, type_);
-    for (std::size_t i = 0; i < groups.size(); ++i)
-      if (innerRows || rows[i] == 0) markers_.addSegment(groups[i], net[2 * i], net[2 * i + 1]);
+    const bool bySide = patch::grouping(type_) == patch::Grouping::Ribbon;
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+      if (!innerRows && rows[i] != 0) continue;
+      const bool input = bySide && std::binary_search(replaced_.begin(), replaced_.end(), groups[i]);
+      if (input && !inputShown_) continue;
+      (input ? inputMarkers_ : markers_).addSegment(groups[i], net[2 * i], net[2 * i + 1]);
+    }
     readPositions();
+  }
+
+  // Whether `handle` is a control point of sides whose ribbons are replaced
+  // only: a point shared with another side — a corner — belongs to the net
+  // of that one as well, which is on screen.
+  bool replaced(const patch::Handle& handle) const {
+    if (replaced_.empty() || patch::grouping(type_) != patch::Grouping::Ribbon) return false;
+    const std::vector<int> sides = patch::sidesOf(model_, handle);
+    return !sides.empty() && std::all_of(sides.begin(), sides.end(), [this](int side) {
+      return std::binary_search(replaced_.begin(), replaced_.end(), side);
+    });
   }
 
   // Where the handles are: those of the model, then the interior control
@@ -345,6 +390,9 @@ private:
   const Look& look_;
   patch::PatchType type_{};
   std::vector<patch::Handle> handles_;
+  std::vector<int> replaced_;  // sorted; see setReplaced()
+  bool inputShown_ = false;
+  MarkerGroups inputMarkers_;  // the nets and points of the replaced sides, if shown
   std::vector<af::Vec3> positions_;  // of handles_, then of templateVertices_, then of vectors_
   // The evaluation whose template net is shown (null: none), and the
   // vertices of that net that are handles.
@@ -355,7 +403,7 @@ private:
   // of them that are handles: {side, index in the side}.
   std::shared_ptr<const patch::Evaluation> vectorEvaluation_;
   std::vector<std::pair<int, std::size_t>> vectors_;
-  bool freeCorners_ = false;
+  int pinnedEnds_ = 1;
   MarkerGroups vectorMarkers_;  // the shafts
   struct Arrow {
     int group;  // the side's colour

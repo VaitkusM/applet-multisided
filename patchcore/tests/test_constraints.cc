@@ -165,7 +165,7 @@ std::size_t sideCount(const PatchModel& model) {
 // An interior (not corner) control vector of the side.
 std::size_t innerVector(const Evaluation::Constraint& c) {
   for (std::size_t i = 1; i < c.vectors.size(); ++i)
-    if (!c.vectors[i].corner) return i;
+    if (c.vectors[i].fromEnd != 0) return i;
   FAIL("the side has no inner control vector");
   return 0;
 }
@@ -238,7 +238,7 @@ TEST_CASE("constraints: a patch as loaded has none, and control vectors on its r
           const Evaluation::ControlVector& v = c.vectors[i];
           CHECK(v.alpha == doctest::Approx(1.0).epsilon(1e-12));
           CHECK(std::abs(v.beta) < 1e-12);
-          CHECK(v.corner == (!c.scalars.periodic && (i == 0 || i + 1 == c.vectors.size())));
+          CHECK(v.fromEnd == (c.scalars.periodic ? -1 : int(std::min(i, c.vectors.size() - 1 - i))));
           CHECK(v.s >= 0.0);
           CHECK(v.s <= 1.0);
         }
@@ -343,7 +343,7 @@ TEST_CASE("constraints: moving a control vector") {
     const auto& is = after->constraints[std::size_t(i)].vectors;
     REQUIRE(was.size() == is.size());
     for (std::size_t k = 0; k < was.size(); ++k)
-      if (i != side || was[k].corner) CHECK((was[k].tip - is[k].tip).norm() < 1e-12 * size);
+      if (i != side || (was[k].fromEnd == 0)) CHECK((was[k].tip - is[k].tip).norm() < 1e-12 * size);
     if (i != side) CHECK_FALSE(after->constraints[std::size_t(i)].constrained);
   }
 
@@ -1147,6 +1147,85 @@ TEST_CASE("constraints: the initial placement is libcdgbs's") {
       for (int repeat = 0; repeat < 3; ++repeat) evaluator.placeRibbons(again, settings, alphaOnly);
       CHECK(sizes(again) == sizes(model));
       CHECK(samples::distance(e->surface.points, plain->surface.points) > 1e-6 * size);
+    }
+  }
+}
+
+TEST_CASE("constraints: pinned ends, for the edits and for the initial placement") {
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+  SUBCASE("edits leave the pinned coefficients alone") {
+    PatchModel model = samples::load("patch-1.mgbs");
+    Evaluator evaluator;
+    auto e = evaluator.evaluate(model, settings);
+    const auto& vectors = e->constraints[0].vectors;  // four: cubic Bezier scalars
+    REQUIRE(vectors.size() == 4);
+    CHECK(vectors[0].fromEnd == 0);
+    CHECK(vectors[1].fromEnd == 1);
+    CHECK(vectors[2].fromEnd == 1);
+    CHECK(vectors[3].fromEnd == 0);
+    // The corner: only with nothing pinned.
+    CHECK_THROWS_AS(moveControlVector(model, *e, 0, 0, scaled(vectors[0], 1.3), 2), af::Error);
+    CHECK_THROWS_AS(moveControlVector(model, *e, 0, 0, scaled(vectors[0], 1.3), 1), af::Error);
+    // Next to it: not with the twists pinned, which leaves these scalars no freedom at all.
+    CHECK_THROWS_AS(moveControlVector(model, *e, 0, 1, scaled(vectors[1], 1.3), 2), af::Error);
+    CHECK_THROWS_AS(setControlValues(model, *e, 0, 0.5, 1.2, 0.0, 2), af::Error);
+    for (int bad : {-1, 3}) {
+      CHECK_THROWS_AS(moveControlVector(model, *e, 0, 1, scaled(vectors[1], 1.3), bad), af::Error);
+      CHECK_THROWS_AS(setControlValues(model, *e, 0, 0.5, 1.2, 0.0, bad), af::Error);
+      CHECK_THROWS_AS(evaluator.placeRibbons(model, settings, false, bad), af::Error);
+    }
+    CHECK(model.constraints.empty());
+    CHECK_NOTHROW(moveControlVector(model, *e, 0, 1, scaled(vectors[1], 1.3), 1));
+    CHECK_NOTHROW(moveControlVector(model, *e, 0, 0, scaled(vectors[0], 1.3), 0));
+    // More freedom: the middle one of five moves with the twists pinned, and they stay.
+    PatchModel freer = samples::load("patch-1.mgbs");
+    elevateScalars(freer, *e, 0);
+    e = evaluator.evaluate(freer, settings, Change::Interior);
+    REQUIRE(e->constraints[0].vectors.size() == 5);
+    CHECK(e->constraints[0].vectors[2].fromEnd == 2);
+    const Scalars before = freer.constraints[0];
+    moveControlVector(freer, *e, 0, 2, scaled(e->constraints[0].vectors[2], 1.3), 2);
+    for (std::size_t i : {0u, 1u, 3u, 4u}) CHECK(freer.constraints[0].alpha[i] == before.alpha[i]);
+    CHECK(freer.constraints[0].alpha[2] > before.alpha[2]);
+    CHECK_THROWS_AS(moveControlVector(freer, *e, 0, 1, scaled(e->constraints[0].vectors[1], 1.3), 2), af::Error);
+  }
+  SUBCASE("the placement with pinned ends is libcdgbs's") {
+    for (const char* file : {"patch-1.mgbs", "DoubleVB.gbs", "VShape_hole.mgbs"}) {
+      for (int pinned : {1, 2}) {
+        INFO(std::string(file));
+        CAPTURE(pinned);
+        PatchModel model = samples::load(file);
+        Evaluator evaluator;
+        const auto plain = evaluator.evaluate(model, settings);
+        const double size = sizeOf(*plain);
+        const std::vector<Placement> placed = evaluator.placeRibbons(model, settings, false, pinned);
+        const auto e = evaluator.evaluate(model, settings, Change::Interior);
+        SurfGBS::InputParams params;
+        params.ribbon_init_placement = true;
+        params.init_placement_pinned_ends = std::size_t(pinned);
+        const Reference expected = reference(samples::path(file), settings.resolution, params, nullptr);
+        CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+        std::size_t index = 0;
+        for (const auto& loop : expected.constraints)
+          for (const libcdgbs::RibbonScalars& scalars : loop) {
+            const Evaluation::Constraint& c = e->constraints[index];
+            CHECK(placed[index].placed == !scalars.empty());
+            if (!placed[index].placed) CHECK_FALSE(placed[index].note.empty());
+            // What is pinned is as it was: alpha = 1, beta = 0 at the ends of an open side.
+            if (placed[index].placed && !c.scalars.periodic) {
+              for (int k = 0; k < pinned; ++k) {
+                CHECK(c.scalars.alpha[std::size_t(k)] == 1.0);
+                CHECK(c.scalars.beta[std::size_t(k)] == 0.0);
+                CHECK(c.scalars.alpha[c.scalars.alpha.size() - 1 - std::size_t(k)] == 1.0);
+              }
+              CHECK(c.vectors.front().alpha == doctest::Approx(1.0));
+            }
+            ++index;
+          }
+        // Cubic Bezier scalars have no freedom left with the twists pinned: not placed.
+        if (std::string(file) == "patch-1.mgbs" && pinned == 2)
+          for (const Placement& p : placed) CHECK_FALSE(p.placed);
+      }
     }
   }
 }

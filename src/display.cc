@@ -60,7 +60,7 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   surfaceTemplate_ = scene.add<GroupedLinesObject>("medial template", classColor);
   controls_ = scene.add<ControlsObject>(model_, look_);
   constrainedNets_ = scene.add<GroupedLinesObject>("constrained ribbon nets", [this](int group) {
-    return Look::faint(look_.color(patch::Grouping::Ribbon, group, kNeutralColor));
+    return look_.color(patch::Grouping::Ribbon, group, kNeutralColor);
   });
   surfaceMark_ = scene.add<af::PointsObject>("picked point");
   planes_ = scene.add<TangentPlanesObject>(look_);  // translucent, like the ribbons: at the end
@@ -96,6 +96,7 @@ void Multisided::showEvaluation() {
   // The control net of a patch with a template; all of it where it is
   // what controls the patch.
   const auto selectedVector = selectedControlVector();  // (its handle comes after those of the net)
+  showInputRibbons();
   if (controls_->setTemplateNet(evaluation_, shown_.type == patch::PatchType::TemplateGBS) &&
       controls_->templateVertex(editor.selectedHandle()))
     editor.clear();  // the selected control point of the net is no more
@@ -164,6 +165,32 @@ void Multisided::showEvaluation() {
   showFields();
 }
 
+void Multisided::showInputRibbons() {
+  // The sides of the model whose ribbon is replaced by a constrained one.
+  std::vector<int> replaced;
+  if (evaluation_ && patch::grouping(shown_.type) == patch::Grouping::Ribbon)
+    for (const patch::Evaluation::Constraint& c : evaluation_->constraints)
+      if (!c.net[0].empty()) replaced.insert(replaced.end(), c.ribbons.begin(), c.ribbons.end());
+  if (!controls_->setReplaced(std::move(replaced), showInputRibbons_)) return;
+
+  // The handles of the model are other ones now, and those of the template
+  // net and the control vectors, which come after them, have other numbers.
+  const bool mine = editor.selectedObject() == controls_;
+  const std::size_t selected = editor.selectedHandle();
+  const std::vector<patch::Handle> before = controls_->patchHandles();
+  controls_->refresh(shown_.type);
+  requestRedraw();
+  if (!mine) return;
+  const std::vector<patch::Handle>& now = controls_->patchHandles();
+  if (selected >= before.size()) {
+    editor.renumber(selected - before.size() + now.size());
+  } else if (const auto same = std::find(now.begin(), now.end(), before[selected]); same != now.end()) {
+    editor.renumber(std::size_t(same - now.begin()));
+  } else {
+    editor.clear();  // a control point that is not shown any more
+  }
+}
+
 void Multisided::showConstrainedNets() {
   MarkerGroups& markers = constrainedNets_->markers;
   markers.clear();
@@ -174,18 +201,20 @@ void Multisided::showConstrainedNets() {
     const std::size_t count = c.net[0].size() - (closed ? std::min(c.net[0].size(), std::size_t(c.degree)) : 0);
     for (std::size_t column = 0; column < count && !c.net[0].empty(); ++column) {
       const std::size_t next = column + 1 < count ? column + 1 : 0;
-      for (const std::vector<af::Vec3>& row : c.net) {
+      // (Without the inner rows — "Ribbon nets" — only the boundary polygon.)
+      for (std::size_t r = 0; r < (showRibbonNets_ ? c.net.size() : 1); ++r) {
+        const std::vector<af::Vec3>& row = c.net[r];
         markers.addPoint(c.ribbon, row[column]);
         if (next != 0 || (closed && count > 2)) markers.addSegment(c.ribbon, row[column], row[next]);
       }
-      markers.addSegment(c.ribbon, c.net[0][column], c.net[1][column]);
+      if (showRibbonNets_) markers.addSegment(c.ribbon, c.net[0][column], c.net[1][column]);
     }
   }
   requestRedraw();
 }
 
 void Multisided::showControlVectors(const std::optional<std::pair<int, std::size_t>>& selected) {
-  controls_->setControlVectors(evaluation_, showVectors_, freeCorners_);
+  controls_->setControlVectors(evaluation_, showVectors_, pinnedEnds_);
   if (selected && selectedControlVector() != selected) editor.clear();  // it is no more, or another one now
   showTangentPlanes();
 }
@@ -374,8 +403,11 @@ void Multisided::update() {
   // The plane of the selected control vector follows the selection.
   if (selectedControlVector() != lastControlVector_) showTangentPlanes();
   planes_->visible = style.handles;  // with the vectors, which are part of the control structure
-  constrainedNets_->visible = style.handles && showConstrainedNets_;
-  constrainedNets_->width = 0.8f * style.netWidth / std::max(style.curveScale, 1e-6f);
+  // The nets of the constrained ribbons are part of the control structure
+  // like the nets of the others; their points, which cannot be dragged (the
+  // control vectors are what moves them), are smaller.
+  constrainedNets_->visible = style.handles;
+  constrainedNets_->width = style.netWidth / std::max(style.curveScale, 1e-6f);
   constrainedNets_->pointSize = 0.7f * style.pointSize;
   // A control vector dragged with the mouse stays under the pointer.
   controls_->dragView = ImGui::IsMouseDown(ImGuiMouseButton_Left) ? &view : nullptr;

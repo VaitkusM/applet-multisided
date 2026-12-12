@@ -319,7 +319,7 @@ public:
     return result;
   }
 
-  std::vector<Placement> place(PatchModel& model, bool alphaOnly) override {
+  std::vector<Placement> place(PatchModel& model, bool alphaOnly, int pinnedEnds) override {
     if (!surf_) throw af::Error("the patch has not been evaluated");
     Quiet quiet;
     SurfGBS& surf = *surf_;
@@ -328,6 +328,7 @@ public:
     const auto before = surf.constraints;
     SurfGBS::InitialPlacementOptions options;
     options.alpha_only = alphaOnly;
+    options.pinned_ends = std::size_t(pinnedEnds);
     std::string problem;
     const bool all = surf.compute_initial_placement(options, &problem);
     std::vector<Placement> report;
@@ -601,7 +602,7 @@ private:
           }
           vector.alpha = scalars.alphaAt(vector.s);
           vector.beta = scalars.betaAt(vector.s);
-          vector.corner = !closed && (i == 0 || i + 1 == count);
+          vector.fromEnd = closed ? -1 : int(std::min(i, count - 1 - i));
         }
 
         if (loop < surf.constraint_reports.size() && side < surf.constraint_reports[loop].size()) {
