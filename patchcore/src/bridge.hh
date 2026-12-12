@@ -36,6 +36,23 @@ bool isSingleLoop(const PatchModel& model);
 /// True if the sides of loop 0 are the Bezier ribbons of model.net.
 bool hasBezierNet(const PatchModel& model);
 
+/// A number that stands for a sequence of numbers (FNV-1a over their bytes):
+/// equal sequences give equal fingerprints, and different ones practically
+/// never do.  For telling structures apart, not for security.
+class Fingerprint {
+public:
+  void add(std::uint64_t value) {
+    for (int byte = 0; byte < 8; ++byte) {
+      hash_ ^= (value >> (8 * byte)) & 0xff;
+      hash_ *= 1099511628211ull;
+    }
+  }
+  std::uint64_t value() const { return hash_; }
+
+private:
+  std::uint64_t hash_ = 14695981039346656037ull;
+};
+
 /// What stands for a patch whose sides consist of these sides of the model
 /// ([loop][side]: the sides of that loop of the model, in order) in
 /// PatchModel::constraintStructure.

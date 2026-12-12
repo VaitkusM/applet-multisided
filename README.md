@@ -240,8 +240,9 @@ python3 -m http.server -d build/web/dist/applet-multisided 8000
 
 - `patchcore`'s public headers use the framework's `af_geom` types only; the
   libraries' types stay inside `patchcore/src/`.  `src/backend.hh` is the seam
-  between the `Evaluator` and the two library families (`transfinite.cc`,
-  `cdgbs.cc`).
+  between the `Evaluator` and the two library families (`transfinite.cc`;
+  `cdgbs.cc` with `cdgbs_sources.hh`, what an evaluation reads its fields
+  from).
 - The libraries are not modified.  Their quirks are handled in
   `cmake/ThirdParty.cmake` and noted where they matter.
 - The geometry libraries and `patchcore` are built without floating-point

@@ -73,22 +73,16 @@ std::string defect(const PatchModel& model) {
 }
 
 std::uint64_t sideStructure(const std::vector<std::vector<std::vector<std::size_t>>>& inputs) {
-  std::uint64_t hash = 14695981039346656037ull;  // FNV-1a
-  const auto add = [&hash](std::uint64_t value) {
-    for (int byte = 0; byte < 8; ++byte) {
-      hash ^= (value >> (8 * byte)) & 0xff;
-      hash *= 1099511628211ull;
-    }
-  };
-  add(inputs.size());
+  Fingerprint print;
+  print.add(inputs.size());
   for (const auto& loop : inputs) {
-    add(loop.size());
+    print.add(loop.size());
     for (const auto& side : loop) {
-      add(side.size());
-      for (std::size_t input : side) add(input);
+      print.add(side.size());
+      for (std::size_t input : side) print.add(input);
     }
   }
-  return hash;
+  return print.value();
 }
 
 std::uint64_t sideStructure(const PatchModel& model) {
