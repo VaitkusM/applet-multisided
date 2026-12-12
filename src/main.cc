@@ -572,7 +572,12 @@ private:
     std::string notes;
     for (std::size_t side = 0; side < report.size(); ++side) {
       placed += report[side].placed;
-      if (!report[side].placed) notes += "\nSide " + std::to_string(side) + ": " + report[side].note;
+      char line[200];
+      if (report[side].placed)
+        std::snprintf(line, sizeof line, "\nSide %zu: alpha %.3f (%.3f .. %.3f), fit error %.2g", side,
+                      report[side].meanAlpha, report[side].minAlpha, report[side].maxAlpha, report[side].fitError);
+      else std::snprintf(line, sizeof line, "\nSide %zu: not placed - %s", side, report[side].note.c_str());
+      notes += line;
     }
     // In short beside the button, in full among the messages.
     placementNote_ = "Placed " + std::to_string(placed) + " of " + std::to_string(report.size()) + " sides.";

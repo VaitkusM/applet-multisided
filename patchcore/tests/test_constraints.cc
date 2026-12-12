@@ -1048,6 +1048,18 @@ TEST_CASE("constraints: the initial placement is libcdgbs's") {
         }
       CHECK(index == placed.size());
       CHECK(sides > 0);
+      // The scalars keep their knots: those of the default basis, however
+      // often the ribbons are placed.
+      const auto sizes = [](const PatchModel& m) {
+        std::vector<std::size_t> counts;
+        for (const Scalars& scalars : m.constraints) counts.push_back(scalars.alpha.size());
+        return counts;
+      };
+      for (std::size_t i = 0; i < placed.size(); ++i)
+        if (placed[i].placed) CHECK(model.constraints[i].knots == plain->constraints[i].scalars.knots);
+      PatchModel again = model;
+      for (int repeat = 0; repeat < 3; ++repeat) evaluator.placeRibbons(again, settings, alphaOnly);
+      CHECK(sizes(again) == sizes(model));
       CHECK(samples::distance(e->surface.points, plain->surface.points) > 1e-6 * size);
     }
   }

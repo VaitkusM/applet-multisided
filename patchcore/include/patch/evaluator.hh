@@ -506,8 +506,10 @@ public:
   ///
   /// Evaluates `model` in full as `settings` say (which must be for a type
   /// overCurvedDomain(); errors as evaluate()), then sets the constraints of
-  /// the sides that could be placed — in the basis their scalars have,
-  /// refined where the fit needs it — and leaves the others as they are
+  /// the sides that could be placed — in the basis their scalars have (the
+  /// default one for a side without scalars; the knots are kept, and
+  /// Placement::fitError tells how well the functions fit, so placing again
+  /// gives the same) — and leaves the others as they are
   /// (the model is not touched if no side could be placed).
   /// Returns one entry per side of the evaluated patch, in the order of
   /// Evaluation::outline.  The model is to be evaluated again
