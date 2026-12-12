@@ -162,7 +162,7 @@ Julia like every applet of the framework
 [scripting](https://github.com/VaitkusM/applet-framework/blob/main/docs/scripting.md)).
 Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
 `patch.inspect`, `patch.examine`, `patch.net`, `patch.constraints`,
-`patch.constrain`, `patch.messages` and `patch.field`; `af.call('help')` describes them.
+`patch.constrain`, `patch.move`, `patch.messages` and `patch.field`; `af.call('help')` describes them.
 
 ## Limits of this version
 

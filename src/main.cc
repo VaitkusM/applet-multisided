@@ -28,6 +28,7 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 
 namespace {
@@ -62,6 +63,10 @@ constexpr std::array kInteriorNames{
     Name{"Biharmonic guide", "biharmonicGuide"},
 };
 constexpr int kMinPatchDepth = 4, kMaxPatchDepth = 8;  // of a template patch, in the interface
+// ... and from scripts, which may go as deep as patchcore does (slow, and crowded on screen).
+constexpr int kMaxScriptedDepth = 10;
+constexpr int kMinShownDepth = 2, kMaxShownDepth = 8;  // of the medial template shown for a patch without one
+constexpr int kMinResolution = 4, kMaxResolution = 80;  // of the interface
 constexpr std::array kDomainNames{
     Name{"Regular polygon", "regular"},
     Name{"Circular (arc lengths)", "circular"},
@@ -422,6 +427,15 @@ private:
     return std::move(*file);
   }
 
+  // A bundled sample, for the interface: a failure (also to find it) is shown.
+  void openSample(const std::string& name) {
+    try {
+      load(sample(name));
+    } catch (const af::Error& e) {
+      say(e.what());
+    }
+  }
+
   // Show something that is not a patch, with the standard display options only.
   void showObject(std::shared_ptr<af::Object> object, const std::string& name) {
     hasPatch_ = false;
@@ -551,6 +565,8 @@ private:
     if (evaluate(patch::Change::Interior)) return true;
     model_.constraints = goodConstraints_;
     model_.constraintStructure = goodStructure_;
+    // (A tip that was dragged goes back to where its vector still ends.)
+    showControlVectors(selectedControlVector());
     return false;
   }
 
@@ -667,6 +683,18 @@ private:
       controls_->refresh(settings_.type);
     }
     return false;
+  }
+
+  // Every type the model can be shown as; a curve loop can also become a
+  // patch over the curved domain, with ribbons generated from its curves
+  // (see setSettings()).
+  std::vector<patch::PatchType> offeredTypes() const {
+    std::vector<patch::PatchType> types = patch::availableTypes(model_);
+    const bool curveLoop = model_.loops.size() == 1 && !model_.net;
+    if (curveLoop && std::find(types.begin(), types.end(), patch::PatchType::CurvedDomainGBS) == types.end())
+      types.insert(types.end(), {patch::PatchType::CurvedDomainGBS, patch::PatchType::TemplateGBS,
+                                 patch::PatchType::HybridGBS});
+    return types;
   }
 
   // `settings_` with another patch type and the library's default domain and
@@ -1190,7 +1218,7 @@ private:
     domainView_.camera.orthographic = true;
     domainView_.camera.lookAlong({0, 0, -1}, {0, 1, 0});
     addCommands();
-    if (af::platform::startupFiles().empty()) open(sample(kSamples[0]));
+    if (af::platform::startupFiles().empty()) openSample(kSamples[0]);
   }
 
   // Throws if the file cannot be shown; the framework reports the message.
@@ -1289,7 +1317,7 @@ private:
       if (!dialog) ImGui::TextDisabled("(drop files onto the window)");
       if (ImGui::BeginMenu("Samples")) {
         for (const char* sample : kSamples)
-          if (ImGui::MenuItem(sample)) open(this->sample(sample));
+          if (ImGui::MenuItem(sample)) openSample(sample);
         ImGui::EndMenu();
       }
       ImGui::Separator();
@@ -1384,8 +1412,8 @@ private:
     // Interior control points dragged by the user stay where they were put.
     ImGui::BeginDisabled(model_.templatePoints.empty());
     if (ImGui::Button("Reset interior points")) {
-      model_.templatePoints.clear();
-      evaluate(patch::Change::Interior);
+      auto placed = std::exchange(model_.templatePoints, {});
+      if (!evaluate(patch::Change::Interior)) model_.templatePoints = std::move(placed);  // still those of the patch on screen
     }
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Forget where interior control points were dragged to:\nall of them are computed again");
@@ -1413,7 +1441,10 @@ private:
   template <class Contents>
   void tab(Tab which, Contents&& contents) {
     const ImGuiTabItemFlags flags = wantedTab_ == which ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    if (wantedTab_ == which) wantedTab_.reset();
+    if (wantedTab_ == which) {
+      wantedTab_.reset();
+      settleFrames_ = 2;  // Dear ImGui shows the tab with the frame after this one
+    }
     if (!ImGui::BeginTabItem(kTabNames[std::size_t(which)].label, nullptr, flags)) return;
     // A tab that has just been opened needs a frame or two more to settle
     // (tables size their columns by what the frame before contained).
@@ -1480,15 +1511,8 @@ private:
   void patchSection() {
     ImGui::PushID("patch");
 
-    // Every type the model can be shown as; a curve loop can also become a
-    // curved-domain patch, with ribbons generated from its curves.
-    std::vector<patch::PatchType> types = patch::availableTypes(model_);
-    const bool curveLoop = model_.loops.size() == 1 && !model_.net;
-    if (curveLoop && std::find(types.begin(), types.end(), patch::PatchType::CurvedDomainGBS) == types.end())
-      types.insert(types.end(), {patch::PatchType::CurvedDomainGBS, patch::PatchType::TemplateGBS,
-                                 patch::PatchType::HybridGBS});
     patch::PatchType type = settings_.type;
-    if (combo("Type", type, types, kTypeNames)) {
+    if (combo("Type", type, offeredTypes(), kTypeNames)) {
       setSettings(withType(type));
       fitDomain_ = true;
     }
@@ -1501,7 +1525,10 @@ private:
       if (combo("Parameters", settings_.parameterization, patch::parameterizations(settings_.type), kParamNames))
         evaluate(patch::Change::Everything);
     }
-    if (ImGui::SliderInt("Resolution", &settings_.resolution, 4, 80)) evaluate(patch::Change::Everything);
+    // (Clamped: a number typed into the slider must not ask for a mesh that takes minutes.)
+    if (ImGui::SliderInt("Resolution", &settings_.resolution, kMinResolution, kMaxResolution, "%d",
+                         ImGuiSliderFlags_AlwaysClamp))
+      evaluate(patch::Change::Everything);
 
     if (hasTemplateNet()) {
       ImGui::SeparatorText("Template");
@@ -1807,6 +1834,8 @@ private:
 
     // The medial template belongs to the curved domain.
     ImGui::BeginDisabled(!isCurvedDomain());
+    const auto templatesBefore =
+        std::make_tuple(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOverlay_);
     ImGui::TextUnformatted("Medial template:");
     ImGui::SameLine();
     bool templates = ImGui::Checkbox("3D", &showSurfaceTemplate_);
@@ -1816,7 +1845,9 @@ private:
     ImGui::SetItemTooltip("In the domain");
     if (wantedTemplateDepth() > 0) {
       // (A patch with a template shows its own, of the depth chosen above.)
-      if (!hasTemplateNet()) templates |= ImGui::SliderInt("Template depth", &templateDepth_, 2, 8);
+      if (!hasTemplateNet())
+        templates |= ImGui::SliderInt("Template depth", &templateDepth_, kMinShownDepth, kMaxShownDepth, "%d",
+                                      ImGuiSliderFlags_AlwaysClamp);
       int overlay = int(templateOverlay_);
       if (ImGui::BeginCombo("Overlay", kOverlayNames[std::size_t(overlay)].label)) {
         for (int i = 0; i < int(kOverlayNames.size()); ++i)
@@ -1833,7 +1864,11 @@ private:
     ImGui::EndDisabled();
     if (templates) {
       setTemplateSettings(settings_);
-      if (isCurvedDomain()) evaluate(patch::Change::Everything);
+      // A template that cannot be built: the switches go back to what is shown.
+      if (isCurvedDomain() && !evaluate(patch::Change::Everything)) {
+        std::tie(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOverlay_) = templatesBefore;
+        setTemplateSettings(settings_);
+      }
     }
 
     ImGui::Checkbox("Domain window", &showDomain_);
@@ -2188,7 +2223,7 @@ private:
           r["parameterization"] = kParamNames[std::size_t(settings_.parameterization)].key;
           r["resolution"] = settings_.resolution;
           r["types"] = af::Json::array();
-          for (patch::PatchType type : patch::availableTypes(model_)) r["types"].push_back(kTypeNames[std::size_t(type)].key);
+          for (patch::PatchType type : offeredTypes()) r["types"].push_back(kTypeNames[std::size_t(type)].key);
           r["sides"] = sideCount(*evaluation_);
           r["vertices"] = evaluation_->surface.points.size();
           r["triangles"] = evaluation_->surface.triangles.size();
@@ -2244,7 +2279,8 @@ private:
               for (double& w : widths) w = std::clamp(w, kMinHWidth, kMaxHWidth);
           }
           next.patchDepth = args.value("depth", next.patchDepth);
-          if (next.patchDepth < 4 || next.patchDepth > 10) throw af::Error("depth must be 4 ... 10");
+          if (next.patchDepth < kMinPatchDepth || next.patchDepth > kMaxScriptedDepth)
+            throw af::Error("depth must be 4 ... 10");
           if (args.contains("templateType"))
             next.templateType = parse<patch::Settings::TemplateType>(args["templateType"], kTemplateTypeNames, "template type");
           if (args.contains("interior"))
@@ -2278,7 +2314,7 @@ private:
           requirePatch();
           const int depth = args.value("templateDepth", templateDepth_);
           const double length = args.value("ribbonLength", ribbonLength_);
-          if (depth < 2 || depth > 8) throw af::Error("templateDepth must be 2 ... 8");
+          if (depth < kMinShownDepth || depth > kMaxShownDepth) throw af::Error("templateDepth must be 2 ... 8");
           const auto overlay = args.contains("templateOverlay")
                                    ? parse<patch::Settings::TemplateOverlay>(args["templateOverlay"], kOverlayNames,
                                                                              "template overlay")
@@ -2292,30 +2328,46 @@ private:
           const std::optional<Tab> tabWanted =
               args.contains("tab") ? std::optional<Tab>(parse<Tab>(args["tab"], kTabNames, "tab")) : std::nullopt;
           const bool nets = args.value("ribbonNets", showRibbonNets_);
-          const bool netsChanged = nets != showRibbonNets_;
-          showRibbonNets_ = nets;
-          showRibbonSurfaces_ = args.value("ribbonSurfaces", showRibbonSurfaces_);
-          ribbonLength_ = length;
-          showCurves_ = args.value("boundaryCurves", showCurves_);
-          showSurfaceTemplate_ = args.value("template3d", showSurfaceTemplate_);
-          showDomainTemplate_ = args.value("template2d", showDomainTemplate_);
-          templateDepth_ = depth;
-          templateOverlay_ = overlay;
-          showDomain_ = args.value("domainWindow", showDomain_);
-          showDomainMesh_ = args.value("domainWireframe", showDomainMesh_);
-          showDomainIso_ = args.value("domainIsolines", showDomainIso_);
-          showSurfaceIso_ = args.value("surfaceIsolines", showSurfaceIso_);
+          const bool surfaces = args.value("ribbonSurfaces", showRibbonSurfaces_);
+          const bool curves = args.value("boundaryCurves", showCurves_);
+          const bool template3d = args.value("template3d", showSurfaceTemplate_);
+          const bool template2d = args.value("template2d", showDomainTemplate_);
+          const bool domain = args.value("domainWindow", showDomain_);
+          const bool domainMesh = args.value("domainWireframe", showDomainMesh_);
+          const bool domainIso = args.value("domainIsolines", showDomainIso_);
+          const bool surfaceIso = args.value("surfaceIsolines", showSurfaceIso_);
+
+          // Everything has been read: nothing below fails but the evaluation
+          // that a template asked for may need, and then all of it is undone.
+          const auto all = [this] {
+            return std::tie(showRibbonNets_, showRibbonSurfaces_, ribbonLength_, showCurves_, showSurfaceTemplate_,
+                            showDomainTemplate_, templateDepth_, templateOverlay_, showDomain_, showDomainMesh_,
+                            showDomainIso_, showSurfaceIso_, showVectors_, freeCorners_, showPlanes_,
+                            showConstrainedNets_, showMessages_);
+          };
+          const auto before = std::make_tuple(showRibbonNets_, showRibbonSurfaces_, ribbonLength_, showCurves_,
+                                              showSurfaceTemplate_, showDomainTemplate_, templateDepth_,
+                                              templateOverlay_, showDomain_, showDomainMesh_, showDomainIso_,
+                                              showSurfaceIso_, showVectors_, freeCorners_, showPlanes_,
+                                              showConstrainedNets_, showMessages_);
           const auto selectedVector = selectedControlVector();
-          showVectors_ = vectors;
-          freeCorners_ = corners;
-          showPlanes_ = planes;
-          showConstrainedNets_ = constrainedNets;
-          showMessages_ = messages;
-          if (tabWanted) wantedTab_ = tabWanted;
+          all() = std::make_tuple(nets, surfaces, length, curves, template3d, template2d, depth, overlay, domain,
+                                  domainMesh, domainIso, surfaceIso, vectors, corners, planes, constrainedNets, messages);
 
           setTemplateSettings(settings_);
-          if (netsChanged || settings_ != shown_) modelChanged(patch::Change::Everything);
-          else showRibbons();
+          const bool netsChanged = nets != std::get<0>(before);
+          if (netsChanged || settings_ != shown_) {
+            if (!modelChanged(patch::Change::Everything)) {
+              all() = before;
+              setTemplateSettings(settings_);
+              controls_->innerRows = showRibbonNets_;
+              controls_->refresh(settings_.type);
+              throw af::Error(error_);
+            }
+          } else {
+            showRibbons();
+          }
+          if (tabWanted) wantedTab_ = tabWanted;
           showControlVectors(selectedVector);
           requestRedraw();
           return af::Reply{};
@@ -2384,6 +2436,36 @@ private:
           for (std::size_t k = 0; controls_->templateVertex(controls_->firstTemplateHandle() + k); ++k)
             reply.result["vertices"].push_back(*controls_->templateVertex(controls_->firstTemplateHandle() + k));
           return reply;
+        });
+
+    af::commands().add(
+        "patch.move",
+        "Move a handle of object \"control points\": {handle: index, position: [x, y, z]} - a control point, an "
+        "interior control point of the template net (patch.net) or the tip of a control vector "
+        "(patch.constraints). As object.moveHandle, but the patch is evaluated in full at once, and if the handle "
+        "cannot be moved there or the patch cannot be evaluated, nothing has changed and the command fails.",
+        [this](const af::Json& args, const af::Arrays&) {
+          requirePatch();
+          const std::int64_t handle = args.at("handle").get<std::int64_t>();
+          const std::vector<double> p = args.at("position").get<std::vector<double>>();
+          if (p.size() != 3) throw af::Error("position must be three numbers");
+          if (handle < 0 || std::size_t(handle) >= controls_->handleCount())
+            throw af::Error("the patch has no such handle");
+          const patch::PatchModel before = model_;
+          controls_->takeChange();  // (nothing pending)
+          controls_->moveHandle(std::size_t(handle), {p[0], p[1], p[2]});
+          const auto moved = controls_->takeChange();
+          const bool ok = moved && evaluate(moved->constraintsOnly ? patch::Change::Interior : patch::Change::Everything);
+          if (!ok) {
+            const std::string why = moved ? error_ : "the handle cannot be moved there";
+            model_ = before;
+            controls_->refresh(settings_.type);
+            showEvaluation();  // the handles of the patch on screen, where they were
+            throw af::Error(why);
+          }
+          refineAfterDrag_ = false;
+          requestRedraw();
+          return af::Reply{};
         });
 
     af::commands().add(

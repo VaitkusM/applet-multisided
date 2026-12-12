@@ -128,6 +128,8 @@ public:
   // The index of the first handle that is a control vector.
   std::size_t firstVectorHandle() const { return handles_.size() + templateVertices_.size(); }
   std::size_t vectorHandles() const { return vectors_.size(); }
+  // The number of handles of all three kinds, whether they are shown or not.
+  std::size_t handleCount() const { return positions_.size(); }
 
   // The vertex of the template net that handle `index` is, if it is one of
   // the net's (the handles of the model come first).
