@@ -1,0 +1,72 @@
+Components that applet-framework brings into every build
+========================================================
+
+The framework itself is under the MIT licence (applet-framework.txt).  It is
+built from the following components, which are therefore part of this applet
+as well.  Versions and sources: docs/third-party.md of
+https://github.com/VaitkusM/applet-framework.
+
+In every build
+--------------
+
+Dear ImGui (user interface)                       https://github.com/ocornut/imgui
+    MIT licence.  Copyright (c) 2014-2026 Omar Cornut
+
+nlohmann/json (arguments of script commands)      https://github.com/nlohmann/json
+    MIT licence.  Copyright (c) 2013-2025 Niels Lohmann
+
+stb_image, stb_image_write (PNG)                  https://github.com/nothings/stb
+    MIT licence (alternatively public domain).  Copyright (c) 2017 Sean Barrett
+
+Environment map (app/assets/environment.png)      https://github.com/salvipeter/geo-framework
+    MIT licence.  Copyright (c) 2023 Peter Salvi
+
+Eigen (linear algebra)                            see Eigen.txt
+
+In the browser build
+--------------------
+
+Emscripten run-time library                       https://emscripten.org
+    MIT licence (alternatively University of Illinois/NCSA Open Source
+    License).  Copyright (c) 2010-2014 Emscripten authors, see AUTHORS file.
+
+emscripten-glfw (window and input)                https://github.com/pongasoft/emscripten-glfw
+    Apache License, Version 2.0.  Copyright (c) pongasoft
+    Licensed under the Apache License, Version 2.0; you may not use it except
+    in compliance with the License.  A copy of the License is at
+    http://www.apache.org/licenses/LICENSE-2.0
+
+In the desktop build
+--------------------
+
+GLFW (window and input)                           https://www.glfw.org
+    zlib licence.  Copyright (c) 2002-2006 Marcus Geelnard,
+    Copyright (c) 2006-2019 Camilla Löwy
+    This software is provided 'as-is', without any express or implied
+    warranty.  In no event will the authors be held liable for any damages
+    arising from the use of this software.
+
+glad (generated OpenGL loader)                    https://github.com/Dav1dde/glad
+    The generated code is in the public domain (CC0); the Khronos headers it
+    includes are under the Apache License, Version 2.0.
+
+The MIT licence, as the components named above state it
+-------------------------------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

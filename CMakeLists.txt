@@ -37,10 +37,35 @@ if(AMS_BUILD_TESTS)
 endif()
 add_subdirectory(patchcore)
 
+# The licence notices of everything the applet is built from, in one file
+# that is published beside the page (the About window of the applet points to
+# it).  Written anew only when its text changes.
+set(notices "applet-multisided\nhttps://github.com/VaitkusM/applet-multisided\n\n")
+string(APPEND notices
+  "NOT FREE FOR COMMERCIAL USE.  The patch domains are meshed by Triangle\n"
+  "(J. R. Shewchuk), which is free for private, research and institutional\n"
+  "use and may be distributed as part of a commercial system only by\n"
+  "arrangement with its author; see its notice below.\n\n"
+  "The applet's own code is under the MIT licence.  It is built from, and\n"
+  "contains, the components whose notices follow.\n")
+foreach(notice LICENSE LICENSES/applet-framework.txt LICENSES/framework-components.txt
+               LICENSES/transfinite.txt LICENSES/libgeom.txt LICENSES/libcdgbs.txt
+               LICENSES/OpenMesh.txt LICENSES/Eigen.txt LICENSES/Triangle.txt)
+  file(READ "${PROJECT_SOURCE_DIR}/${notice}" text)
+  string(APPEND notices "\n\n======================================================================\n"
+                        "${notice}\n"
+                        "======================================================================\n\n${text}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/${notice}")
+endforeach()
+file(WRITE "${PROJECT_BINARY_DIR}/licenses.txt.new" "${notices}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+  "${PROJECT_BINARY_DIR}/licenses.txt.new" "${PROJECT_BINARY_DIR}/licenses.txt")
+
 if(AF_BUILD_GUI)
   af_add_applet(applet-multisided
     TITLE "Multi-sided patches"
     SOURCES src/main.cc
     DATA data
+    FILES "${PROJECT_BINARY_DIR}/licenses.txt"
     LIBS patchcore)
 endif()

@@ -215,6 +215,26 @@ constexpr const char* kHelp =
     "(.bzr) are shown as in a plain viewer. Drop a file onto the page or use "
     "File > Open.";
 
+// What the applet is made of and on what terms; the notices themselves are in
+// licenses.txt, which the build writes from LICENSES/ and publishes beside
+// the page.
+constexpr const char* kAbout =
+    "applet-multisided - view, edit and inspect a multi-sided surface patch.\n"
+    "https://github.com/VaitkusM/applet-multisided\n\n"
+    "NOT FREE FOR COMMERCIAL USE. The domains of the patches are meshed by "
+    "Triangle (J. R. Shewchuk), which is free for private, research and "
+    "institutional use and may be part of a commercial system only by "
+    "arrangement with its author.\n\n"
+    "The applet's own code is under the MIT licence. It is built from: "
+    "applet-framework (MIT) with Dear ImGui (MIT), nlohmann/json (MIT), stb "
+    "(MIT / public domain), GLFW (zlib; in the browser emscripten-glfw, "
+    "Apache-2.0, and the Emscripten run-time library, MIT / NCSA); "
+    "transfinite and libgeom by Peter Salvi (MIT); libcdgbs by Marton Vaitkus "
+    "(MIT according to its README); OpenMesh (BSD 3-Clause); Eigen (MPL 2.0); "
+    "Triangle (Shewchuk's licence, see above).\n\n"
+    "The licence notices: the file licenses.txt beside this page, or the "
+    "folder LICENSES of the repository.";
+
 }  // namespace
 
 class Multisided : public af::App {
@@ -318,6 +338,7 @@ private:
   std::uint64_t goodStructure_ = 0;
 
   bool showHelp_ = false;
+  bool showAbout_ = false;
 
   // The "Messages" window: what the libraries and the applet had to say —
   // notes on the patch (a tolerance that is not met, constraints left out,
@@ -1239,6 +1260,11 @@ private:
       if (ImGui::Begin("Help", &showHelp_)) ImGui::TextWrapped("%s", kHelp);
       ImGui::End();
     }
+    if (showAbout_) {
+      ImGui::SetNextWindowSize({460, 0}, ImGuiCond_FirstUseEver);
+      if (ImGui::Begin("About", &showAbout_)) ImGui::TextWrapped("%s", kAbout);
+      ImGui::End();
+    }
     if (beginSidebar("Patch")) {
       sidebar();
       endSidebar();
@@ -1338,6 +1364,7 @@ private:
       ImGui::EndMenu();
     }
     if (ImGui::MenuItem("Help")) showHelp_ = !showHelp_;
+    if (ImGui::MenuItem("About")) showAbout_ = !showAbout_;
     ImGui::EndMainMenuBar();
   }
 

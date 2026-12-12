@@ -13,7 +13,9 @@ C++ runs in the browser (WebAssembly) and on the desktop.
 
 > Not free for commercial use: the domain mesher, Triangle, may be part of
 > a commercial system only by arrangement with its author. See
-> [LICENSES/](LICENSES/README.md).
+> [LICENSES/](LICENSES/README.md); the applet says so under *About*, and the
+> notices of everything it is built from are published beside its page as
+> `licenses.txt`.
 
 ## What it does
 
