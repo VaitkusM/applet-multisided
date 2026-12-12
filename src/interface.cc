@@ -247,14 +247,30 @@ void Multisided::patchHeader() {
 void Multisided::patchTab() {
   ImGui::PushID("patch");
 
+  // The types on offer, under the headings of their categories.
   patch::PatchType type = settings_.type;
-  if (combo("Type", type, offeredTypes(), kTypeNames)) {
+  if (ImGui::BeginCombo("Type", kTypeNames[std::size_t(type)].label, ImGuiComboFlags_HeightLargest)) {
+    const std::vector<patch::PatchType> offered = offeredTypes();
+    for (std::size_t category = 0; category < kTypeCategories.size(); ++category) {
+      bool headed = false;
+      for (patch::PatchType choice : offered) {
+        if (typeCategory(choice) != category) continue;
+        if (!headed) ImGui::SeparatorText(kTypeCategories[category].label);
+        headed = true;
+        if (ImGui::Selectable(kTypeNames[std::size_t(choice)].label, choice == settings_.type)) type = choice;
+        ImGui::SetItemTooltip("%s", kTypeNotes[std::size_t(choice)]);
+      }
+    }
+    ImGui::EndCombo();
+  }
+  if (type != settings_.type) {
     setSettings(withType(type));
     fitDomain_ = true;
   }
   ImGui::SameLine();
   ImGui::TextDisabled("(?)");
-  ImGui::SetItemTooltip("%s", kTypeNotes[std::size_t(settings_.type)]);
+  ImGui::SetItemTooltip("%s\n\n%s", kTypeCategories[typeCategory(settings_.type)].label,
+                        kTypeNotes[std::size_t(settings_.type)]);
 
   if (!isCurvedDomain()) {
     if (combo("Domain", settings_.domain, patch::domains(settings_.type), kDomainNames)) {

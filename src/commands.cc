@@ -139,7 +139,8 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.info",
-      "Get {file, type, domain, parameterization, resolution, types, sides, vertices, triangles, handles, hWidths, "
+      "Get {file, type, category (of the type: polygonalRibbons|polygonalControlPoints|curvedRibbons|"
+      "curvedControlPoints), domain, parameterization, resolution, types, sides, vertices, triangles, handles, hWidths, "
       "depth, templateType, interior, netPoints, interiorPoints, placedPoints (the types with a template), "
       "constrainedSides, deficiency: [min, max] | null, "
       "isolines, seconds, warning}.",
@@ -152,6 +153,7 @@ void Multisided::addCommands() {
         r["domain"] = kDomainNames[std::size_t(settings_.domain)].key;
         r["parameterization"] = kParamNames[std::size_t(settings_.parameterization)].key;
         r["resolution"] = settings_.resolution;
+        r["category"] = kTypeCategories[typeCategory(settings_.type)].key;
         r["types"] = af::Json::array();
         for (patch::PatchType type : offeredTypes()) r["types"].push_back(kTypeNames[std::size_t(type)].key);
         r["sides"] = sideCount(*evaluation_);

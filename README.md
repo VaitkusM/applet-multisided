@@ -43,7 +43,10 @@ selected control point or control vector with its coordinates.
   elastic, harmonic, Generalized Bezier, Hybrid GB, S-patch, biharmonic
   S-patch, curved-domain
   GBS, Template GBS, Hybrid GBS and biharmonic patches, as far
-  as the data allows (the "(?)" beside *Type* says what the chosen one is); a curve
+  as the data allows. The list is sorted into four categories — over a
+  polygonal or over the curved domain, shaped by the ribbons along the sides
+  alone or by a net of control points that reaches into the interior — and
+  each entry, like the "(?)" beside *Type*, says what the type is; a curve
   loop gets ribbons generated for the patches over the curved domain. For the
   types over a polygon, *Domain* (regular, circular,
   angular polygon) and *Parameters* (bilinear, Wachspress, mean value,

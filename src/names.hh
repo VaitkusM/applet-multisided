@@ -38,6 +38,40 @@ inline constexpr std::array kTypeNames{
     Name{"Biharmonic", "biharmonic"},
 };
 
+// The categories the Type list is sorted into: by the domain of the patch — a
+// polygon, or the curved domain libcdgbs makes of the boundary — and by what
+// shapes it: the ribbons along its sides alone, or a net of control points
+// that reaches into the interior.  (A patch that takes both is with the
+// control points, which are what it adds.)
+inline constexpr std::array kTypeCategories{
+    Name{"Polygonal domain - ribbon-based", "polygonalRibbons"},
+    Name{"Polygonal domain - control-point-based", "polygonalControlPoints"},
+    Name{"Curved domain - ribbon-based", "curvedRibbons"},
+    Name{"Curved domain - control-point-based", "curvedControlPoints"},
+};
+constexpr std::size_t typeCategory(patch::PatchType type) {
+  using patch::PatchType;
+  switch (type) {
+    case PatchType::SideBased:
+    case PatchType::GeneralizedCoons:
+    case PatchType::Midpoint:
+    case PatchType::CompositeRibbon:
+    case PatchType::C0Coons:
+    case PatchType::Elastic:
+    case PatchType::Harmonic:
+    // (An S-patch, but one the first two rows of a net — its ribbons — determine.)
+    case PatchType::BiharmonicSPatch: return 0;
+    case PatchType::GeneralizedBezier:
+    case PatchType::HybridGB:
+    case PatchType::SPatch: return 1;
+    case PatchType::CurvedDomainGBS:
+    case PatchType::CurvedDomainBiharmonic: return 2;
+    case PatchType::TemplateGBS:
+    case PatchType::HybridGBS: return 3;
+  }
+  return 0;
+}
+
 // What each type is, in a few lines (a tooltip under the type; indexed by PatchType).
 inline constexpr std::array<const char*, kTypeNames.size()> kTypeNotes{
     // SideBased
