@@ -24,11 +24,60 @@ inline constexpr std::array kTypeNames{
     Name{"Side-based", "sideBased"},
     Name{"Generalized Coons", "generalizedCoons"},
     Name{"Midpoint", "midpoint"},
+    Name{"Composite Ribbon", "compositeRibbon"},
+    Name{"C0 Coons", "c0Coons"},
+    Name{"Elastic", "elastic"},
+    Name{"Harmonic", "harmonic"},
     Name{"Generalized Bezier", "generalizedBezier"},
     Name{"Curved-domain GBS", "curvedDomainGBS"},
     Name{"Template GBS", "templateGBS"},
     Name{"Hybrid GBS", "hybridGBS"},
     Name{"Biharmonic", "biharmonic"},
+};
+
+// What each type is, in a few lines (a tooltip under the type; indexed by PatchType).
+inline constexpr std::array<const char*, kTypeNames.size()> kTypeNotes{
+    // SideBased
+    "Side-based patch (transfinite): the ribbons of the sides, each a boundary curve with\n"
+    "its cross-tangents, blended by weights that single out a side on its own boundary.",
+    // GeneralizedCoons
+    "Generalized Coons patch (transfinite): a blend of corner interpolants, each made of\n"
+    "the ribbons of the two sides that meet at a corner.",
+    // Midpoint
+    "Midpoint patch (transfinite): corner interpolants whose weights do not add up to 1;\n"
+    "what is missing goes to a central point, which the patch passes through.",
+    // CompositeRibbon
+    "Composite Ribbon patch (transfinite): every side gets a ribbon completed with those of\n"
+    "its two neighbours, Coons-fashion; these composite ribbons are blended.",
+    // C0Coons
+    "C0 Coons patch (transfinite): Coons ribbons built from the boundary curves alone,\n"
+    "blended by (1 - d) / 2. It interpolates the curves; there are no cross-tangents to meet.",
+    // Elastic
+    "Elastic patch (transfinite, after M. Sabin): at every point a least-squares plane\n"
+    "through the points of all sides at its parameter s, with their cross-tangents, weighted\n"
+    "by the inverse cube of the distance. Not a blend: it has s and the distance (shown as h),\n"
+    "no blend functions.",
+    // Harmonic
+    "Harmonic surface (transfinite): the discrete harmonic surface over the mesh of the\n"
+    "domain, with the boundary curves as its boundary. No cross-tangents, no blend functions.",
+    // GeneralizedBezier
+    "Generalized Bezier patch (transfinite): a control net of Bezier ribbons that share\n"
+    "their points near the corners, with a central control point.",
+    // CurvedDomainGBS
+    "Generalized B-spline patch over a curved domain (libcdgbs): B-spline ribbons blended\n"
+    "over a domain developed from the boundary, with holes.",
+    // TemplateGBS
+    "Template GBS patch (libcdgbs): the control net of a medial-axis template of the curved\n"
+    "domain; its exterior is fitted to the ribbons.",
+    // HybridGBS
+    "Hybrid GBS patch (libcdgbs): the ribbons as in the GBS patch, with the interior control\n"
+    "points of a medial-axis template.",
+    // CurvedDomainBiharmonic
+    "Biharmonic surface over the curved domain (libcdgbs): the discrete solution of the\n"
+    "biharmonic equation on the domain mesh; it takes the boundary curves and the\n"
+    "cross-derivatives of the ribbons (their first two rows) as boundary conditions. It is\n"
+    "not blended from control points: local parameters (s, h) but no blend functions. The\n"
+    "cross-derivatives are met the better the finer the mesh (Resolution).",
 };
 // Indexed by patch::Settings::TemplateType and TemplateInterior.
 inline constexpr std::array kTemplateTypeNames{

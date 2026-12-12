@@ -24,8 +24,10 @@ struct Sample {
   std::vector<PatchType> types;  ///< as loaded
 };
 
-inline const std::vector<PatchType> kTransfinite{PatchType::SideBased, PatchType::GeneralizedCoons,
-                                                 PatchType::Midpoint};
+inline const std::vector<PatchType> kTransfinite{PatchType::SideBased,       PatchType::GeneralizedCoons,
+                                                 PatchType::Midpoint,        PatchType::CompositeRibbon,
+                                                 PatchType::C0Coons,         PatchType::Elastic,
+                                                 PatchType::Harmonic};
 inline std::vector<PatchType> with(std::vector<PatchType> types, std::initializer_list<PatchType> more) {
   types.insert(types.end(), more);
   return types;

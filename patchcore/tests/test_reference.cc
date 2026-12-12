@@ -7,6 +7,10 @@
 #include <libcdgbs/SurfGBS.hpp>
 #include <libcdgbs/TemplatePatch.hpp>
 #include <transfinite/domain.hh>
+#include <transfinite/surface-c0coons.hh>
+#include <transfinite/surface-composite-ribbon.hh>
+#include <transfinite/surface-elastic.hh>
+#include <transfinite/surface-harmonic.hh>
 #include <transfinite/surface-generalized-bezier.hh>
 #include <transfinite/surface-generalized-coons.hh>
 #include <transfinite/surface-midpoint.hh>
@@ -96,6 +100,10 @@ TEST_CASE("curve loops evaluate exactly as transfinite evaluates them") {
     CHECK(samples::distance(evaluate(PatchType::SideBased), transfiniteReference<Transfinite::SurfaceSideBased>(file, 12)) == 0);
     CHECK(samples::distance(evaluate(PatchType::GeneralizedCoons), transfiniteReference<Transfinite::SurfaceGeneralizedCoons>(file, 12)) == 0);
     CHECK(samples::distance(evaluate(PatchType::Midpoint), transfiniteReference<Transfinite::SurfaceMidpoint>(file, 12)) == 0);
+    CHECK(samples::distance(evaluate(PatchType::CompositeRibbon), transfiniteReference<Transfinite::SurfaceCompositeRibbon>(file, 12)) == 0);
+    CHECK(samples::distance(evaluate(PatchType::C0Coons), transfiniteReference<Transfinite::SurfaceC0Coons>(file, 12)) == 0);
+    CHECK(samples::distance(evaluate(PatchType::Elastic), transfiniteReference<Transfinite::SurfaceElastic>(file, 12)) == 0);
+    CHECK(samples::distance(evaluate(PatchType::Harmonic), transfiniteReference<Transfinite::SurfaceHarmonic>(file, 12)) == 0);
   }
 }
 
@@ -277,7 +285,8 @@ void forEachReproducible(Visit visit) {
 
 const PatchType SB = PatchType::SideBased, GC = PatchType::GeneralizedCoons, MP = PatchType::Midpoint,
                 GB = PatchType::GeneralizedBezier, CD = PatchType::CurvedDomainGBS, TG = PatchType::TemplateGBS,
-                HG = PatchType::HybridGBS, BH = PatchType::CurvedDomainBiharmonic;
+                HG = PatchType::HybridGBS, BH = PatchType::CurvedDomainBiharmonic, CR = PatchType::CompositeRibbon,
+                C0 = PatchType::C0Coons, EL = PatchType::Elastic, HA = PatchType::Harmonic;
 const std::vector<Digest> kDigests{
 #include "digests.inc"
 };
@@ -285,17 +294,33 @@ const std::vector<Digest> kDigests{
 }  // namespace
 
 TEST_CASE("print the digests" * doctest::skip()) {
-  const char* names[] = {"SB", "GC", "MP", "GB", "CD", "TG", "HG", "BH"};
+  const auto name = [](PatchType type) {
+    switch (type) {
+      case PatchType::SideBased: return "SB";
+      case PatchType::GeneralizedCoons: return "GC";
+      case PatchType::Midpoint: return "MP";
+      case PatchType::CompositeRibbon: return "CR";
+      case PatchType::C0Coons: return "C0";
+      case PatchType::Elastic: return "EL";
+      case PatchType::Harmonic: return "HA";
+      case PatchType::GeneralizedBezier: return "GB";
+      case PatchType::CurvedDomainGBS: return "CD";
+      case PatchType::TemplateGBS: return "TG";
+      case PatchType::HybridGBS: return "HG";
+      case PatchType::CurvedDomainBiharmonic: return "BH";
+    }
+    return "??";
+  };
   forEachReproducible([&](const char* file, PatchType type) {
     const Digest d = digestOf(file, type);
-    std::printf("    {\"%s\", %s, %zu, {%.15g, %.15g, %.15g}},\n", file, names[int(type)], d.vertices, d.sum.x(),
+    std::printf("    {\"%s\", %s, %zu, {%.15g, %.15g, %.15g}},\n", file, name(type), d.vertices, d.sum.x(),
                 d.sum.y(), d.sum.z());
     const auto known = std::find_if(kDigests.begin(), kDigests.end(), [&](const Digest& k) {
       return std::string(k.file) == file && k.type == type;
     });
     const double size = samples::load(file).loops[0][0].rows[0][0].norm() + 1;
     if (known == kDigests.end() || known->vertices != d.vertices || !((known->sum - d.sum).norm() < 1e-9 * size))
-      std::fprintf(stderr, "CHANGED: %s %s%s\n", file, names[int(type)], known == kDigests.end() ? " (new)" : "");
+      std::fprintf(stderr, "CHANGED: %s %s%s\n", file, name(type), known == kDigests.end() ? " (new)" : "");
   });
 }
 

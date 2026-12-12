@@ -14,6 +14,10 @@ std::vector<DomainType> domains(PatchType type) {
     case PatchType::SideBased: return {Angular, Circular, Regular};
     case PatchType::GeneralizedCoons:
     case PatchType::Midpoint:
+    case PatchType::CompositeRibbon:
+    case PatchType::C0Coons:
+    case PatchType::Elastic:
+    case PatchType::Harmonic:
     case PatchType::GeneralizedBezier: return {Regular, Circular, Angular};
     default: break;  // the curved domain is computed from the ribbons
   }
@@ -36,6 +40,22 @@ std::vector<ParamType> parameterizations(PatchType type) {
     case PatchType::SideBased:
       return {Parallel, Bilinear, Interconnected, Barycentric, MeanValue, ConstrainedBarycentric};
     case PatchType::GeneralizedCoons: return {Interconnected, Barycentric, MeanValue, ConstrainedBarycentric};
+    // The composite ribbons need what the corner interpolants need; measured
+    // (the angle between the patch and its ribbons along the boundary) the
+    // bilinear d does as well as the others here, the parallel one does not.
+    case PatchType::CompositeRibbon:
+      return {Barycentric, ConstrainedBarycentric, MeanValue, Interconnected, Bilinear};
+    // The weights (1 - d) / 2 of the Coons ribbons sum to 1 only for the d of
+    // barycentric coordinates.
+    case PatchType::C0Coons: return {Barycentric, MeanValue};
+    // The elastic patch takes s alone from the parameterization (and its own
+    // distance for d): one entry per s there is — the bilinear s (also that
+    // of Interconnected and Parallel), the Wachspress s (also that of
+    // ConstrainedBarycentric) and the mean value s.
+    case PatchType::Elastic: return {Bilinear, Barycentric, MeanValue};
+    // The harmonic surface uses the barycentric coordinates on the boundary
+    // only, where all kinds agree: the parameterization makes no difference.
+    case PatchType::Harmonic: return {Barycentric};
     case PatchType::Midpoint:
     case PatchType::GeneralizedBezier: return {Barycentric, MeanValue, ConstrainedBarycentric};
     default: break;

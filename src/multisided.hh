@@ -155,10 +155,6 @@ private:
     messages_.add(message);
   }
 
-  bool isTransfinite() const {
-    return settings_.type == patch::PatchType::SideBased || settings_.type == patch::PatchType::GeneralizedCoons ||
-           settings_.type == patch::PatchType::Midpoint;
-  }
   // Over libcdgbs's curved domain: the curved-domain GBS patch and the two
   // patches with a template.
   bool isCurvedDomain() const { return patch::overCurvedDomain(settings_.type); }

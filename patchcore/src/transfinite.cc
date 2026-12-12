@@ -12,14 +12,19 @@
 #include <transfinite/parameterization-interconnected.hh>
 #include <transfinite/parameterization-parallel.hh>
 #include <transfinite/ribbon.hh>
+#include <transfinite/surface-c0coons.hh>
+#include <transfinite/surface-composite-ribbon.hh>
+#include <transfinite/surface-elastic.hh>
 #include <transfinite/surface-generalized-bezier.hh>
 #include <transfinite/surface-generalized-coons.hh>
+#include <transfinite/surface-harmonic.hh>
 #include <transfinite/surface-midpoint.hh>
 #include <transfinite/surface-side-based.hh>
 #include <transfinite/utilities.hh>
 
 #include <Eigen/LU>
 
+#include <algorithm>
 #include <functional>
 #include <numeric>
 #include <unordered_map>
@@ -50,8 +55,15 @@ struct FreezableDomain final : D, Freezable {
 // What the fields need from a surface, whatever its class.
 struct Blends {
   virtual ~Blends() = default;
+  /// Whether the patch is a blend of its sides at all (the elastic and the
+  /// harmonic surface are not: they have no SideBlend).
+  virtual bool blended() const { return true; }
   /// The weight of every side at a domain point; see FieldId::SideBlend.
+  /// Empty if not blended().
   virtual DoubleVector sideBlends(const Point2D& uv) const = 0;
+  /// The local parameters (s, d) of every side at a domain point, as the
+  /// patch uses them; see FieldId::S and H.
+  virtual Point2DVector sideParameters(const Point2D& uv) const = 0;
 };
 
 template <class S>
@@ -62,7 +74,9 @@ public:
     this->domain_ = std::move(domain);
     this->param_ = std::move(param);
   }
+  bool blended() const override { return true; }
   DoubleVector sideBlends(const Point2D& uv) const override;
+  Point2DVector sideParameters(const Point2D& uv) const override { return this->param_->mapToRibbons(uv); }
 };
 
 template <>
@@ -77,6 +91,56 @@ template <>
 DoubleVector Patch<SurfaceMidpoint>::sideBlends(const Point2D& uv) const {
   return blendCornerDeficient(param_->mapToRibbons(uv));
 }
+// SurfaceCompositeRibbon::eval: the composite ribbon of side i has the
+// weights of the corners at its two ends, halved.
+template <>
+DoubleVector Patch<SurfaceCompositeRibbon>::sideBlends(const Point2D& uv) const {
+  const DoubleVector corners = blendCorner(param_->mapToRibbons(uv));
+  DoubleVector blends(n_);
+  for (std::size_t i = 0; i < n_; ++i) blends[i] = 0.5 * (corners[i] + corners[prev(i)]);
+  return blends;
+}
+// SurfaceC0Coons::eval: (1 - d_i) / 2.
+template <>
+DoubleVector Patch<SurfaceC0Coons>::sideBlends(const Point2D& uv) const {
+  const Point2DVector sds = param_->mapToRibbons(uv);
+  DoubleVector blends(n_);
+  for (std::size_t i = 0; i < n_; ++i) blends[i] = 0.5 * (1.0 - sds[i][1]);
+  return blends;
+}
+// The elastic patch is no blend of its sides: at every point it solves for a
+// plane.  What it takes of a side is the parameter s of the parameterization,
+// kept within [0, 1], and the distance in the domain from the point of the
+// side at s (SurfaceElastic::eval) — not the parameterization's d.
+template <>
+bool Patch<SurfaceElastic>::blended() const {
+  return false;
+}
+template <>
+DoubleVector Patch<SurfaceElastic>::sideBlends(const Point2D&) const {
+  return {};
+}
+template <>
+Point2DVector Patch<SurfaceElastic>::sideParameters(const Point2D& uv) const {
+  Point2DVector sds = param_->mapToRibbons(uv);
+  const Point2DVector& polygon = domain_->vertices();
+  for (std::size_t i = 0; i < n_; ++i) {
+    const double s = std::clamp(sds[i][0], 0.0, 1.0);
+    const Point2D onSide = polygon[prev(i)] * (1.0 - s) + polygon[i] * s;
+    sds[i] = Point2D(s, (uv - onSide).norm());
+  }
+  return sds;
+}
+// The harmonic surface is computed on the mesh, from the boundary curves.
+template <>
+bool Patch<SurfaceHarmonic>::blended() const {
+  return false;
+}
+template <>
+DoubleVector Patch<SurfaceHarmonic>::sideBlends(const Point2D&) const {
+  return {};
+}
+
 template <>
 DoubleVector Patch<SurfaceGeneralizedBezier>::sideBlends(const Point2D& uv) const {
   DoubleVector blends(n_, 0.0);
@@ -114,6 +178,10 @@ std::shared_ptr<Surface> makeSurface(const Settings& settings, const std::shared
     case PatchType::SideBased: return std::make_shared<Patch<SurfaceSideBased>>(domain, param);
     case PatchType::GeneralizedCoons: return std::make_shared<Patch<SurfaceGeneralizedCoons>>(domain, param);
     case PatchType::Midpoint: return std::make_shared<Patch<SurfaceMidpoint>>(domain, param);
+    case PatchType::CompositeRibbon: return std::make_shared<Patch<SurfaceCompositeRibbon>>(domain, param);
+    case PatchType::C0Coons: return std::make_shared<Patch<SurfaceC0Coons>>(domain, param);
+    case PatchType::Elastic: return std::make_shared<Patch<SurfaceElastic>>(domain, param);
+    case PatchType::Harmonic: return std::make_shared<Patch<SurfaceHarmonic>>(domain, param);
     default: break;
   }
   return std::make_shared<Patch<SurfaceGeneralizedBezier>>(domain, param);
@@ -174,8 +242,10 @@ void rememberNormals(Surface& surface, std::size_t sides) {
 // those of the surface as it is when they are asked for.
 class TransfiniteSource final : public Source {
 public:
-  TransfiniteSource(std::shared_ptr<const Surface> surface, Point2DVector uvs)
-      : surface_(std::move(surface)), uvs_(std::move(uvs)),
+  /// `ribbons`: the surface has the library's ribbons with cross-tangents
+  /// (hasCrossTangents()), which can be shown.
+  TransfiniteSource(std::shared_ptr<const Surface> surface, Point2DVector uvs, bool ribbons)
+      : surface_(std::move(surface)), uvs_(std::move(uvs)), ribbons_(ribbons),
         blends_(dynamic_cast<const Blends&>(*surface_)),
         bezier_(dynamic_cast<const SurfaceGeneralizedBezier*>(surface_.get())),
         deficient_(bezier_ || dynamic_cast<const SurfaceMidpoint*>(surface_.get())) {}
@@ -187,6 +257,7 @@ public:
     switch (kind) {
       case FieldId::ControlBlend: return bezier_ != nullptr;
       case FieldId::Deficiency: return deficient_;
+      case FieldId::SideBlend: return blends_.blended();
       default: return true;
     }
   }
@@ -198,7 +269,7 @@ public:
       case FieldId::S:
       case FieldId::H:
         value = [&, c = id.kind == FieldId::S ? 0 : 1](const Point2D& uv) {
-          return surface_->parameterization()->mapToRibbons(uv)[side][c];
+          return blends_.sideParameters(uv)[side][c];
         };
         break;
       case FieldId::SideBlend:
@@ -235,13 +306,13 @@ public:
 
   std::vector<SideValues> sideValues(std::size_t vertex) const override {
     const Point2D& uv = uvs_[vertex];
-    const Point2DVector sds = surface_->parameterization()->mapToRibbons(uv);
-    const DoubleVector blends = blends_.sideBlends(uv);
+    const Point2DVector sds = blends_.sideParameters(uv);
+    const DoubleVector blends = blends_.sideBlends(uv);  // empty if the patch is not blended
     std::vector<SideValues> values(sds.size());
     for (std::size_t i = 0; i < sds.size(); ++i) {
       values[i].s = sds[i][0];
       values[i].h = sds[i][1];
-      values[i].blend = blends[i];
+      values[i].blend = i < blends.size() ? blends[i] : 0.0;
       if (bezier_) {
         // SurfaceGeneralizedBezier::weight() without what it does at the
         // corners and on the diagonals: the Bernstein products of the side's
@@ -258,7 +329,9 @@ public:
 
   std::vector<af::TriMesh> ribbonSurfaces(double length, int along, int across) const override {
     std::vector<af::TriMesh> strips;
-    if (bezier_) return strips;  // a GB patch is its control net; the library's ribbons are not part of it
+    // (A GB patch is its control net, and the C0 Coons and the harmonic
+    // surface take the curves alone: the library's ribbons are no part of them.)
+    if (!ribbons_) return strips;
     for (std::size_t side = 0; side < surface_->domain()->size(); ++side) {
       const Ribbon& ribbon = *surface_->ribbon(side);
       af::TriMesh& strip = strips.emplace_back(ribbonStrip(along, across));
@@ -277,6 +350,7 @@ public:
 private:
   std::shared_ptr<const Surface> surface_;
   Point2DVector uvs_;  // domain position of every vertex
+  bool ribbons_;       // the surface has ribbons with cross-tangents
   const Blends& blends_;
   const SurfaceGeneralizedBezier* bezier_;  // the surface, if it is a GB patch
   bool deficient_;                          // its blends do not sum to 1
@@ -315,7 +389,7 @@ public:
       if (!interior) bezier->setupLoop();  // boundary curves -> domain
     } else {
       setBoundary(*surface_, sides, interior);
-      if (!interior) rememberNormals(*surface_, sides.size());
+      if (!interior && hasCrossTangents(settings.type)) rememberNormals(*surface_, sides.size());
       if (auto* midpoint = dynamic_cast<SurfaceMidpoint*>(surface_.get())) {
         if (model.midpoint) midpoint->setMidpoint(toGeom(*model.midpoint));
         else midpoint->unsetMidpoint();
@@ -329,9 +403,15 @@ public:
     const Point2DVector& uvs = domain.parameters(resolution);
     result.domain.reserve(uvs.size());
     result.surface.points.reserve(uvs.size());
-    for (const Point2D& uv : uvs) {
-      result.domain.push_back(fromGeom(uv));
-      result.surface.points.push_back(fromGeom(surface_->eval(uv)));
+    for (const Point2D& uv : uvs) result.domain.push_back(fromGeom(uv));
+    if (settings.type == PatchType::Harmonic) {
+      // A discrete surface: the library solves for all vertices of this very
+      // mesh at once (and has no value at a single point).
+      const Geometry::TriMesh mesh = surface_->eval(resolution);
+      if (mesh.points().size() != uvs.size()) throw af::Error("the harmonic surface could not be evaluated");
+      for (const Point3D& p : mesh.points()) result.surface.points.push_back(fromGeom(p));
+    } else {
+      for (const Point2D& uv : uvs) result.surface.points.push_back(fromGeom(surface_->eval(uv)));
     }
     const Geometry::TriMesh topology = domain.meshTopology(resolution);
     for (const auto& t : topology.triangles())
@@ -342,7 +422,7 @@ public:
     const Point2DVector& corners = domain.vertices();
     for (std::size_t i = 0; i < corners.size(); ++i)
       result.outline.push_back({fromGeom(corners[(i + corners.size() - 1) % corners.size()]), fromGeom(corners[i])});
-    result.source = std::make_shared<TransfiniteSource>(surface_, uvs);
+    result.source = std::make_shared<TransfiniteSource>(surface_, uvs, hasCrossTangents(settings.type));
     return result;
   }
 

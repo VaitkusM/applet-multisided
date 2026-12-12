@@ -34,6 +34,8 @@ std::vector<af::Vec3> stripRow(const af::TriMesh& strip, int along, int row) {
 std::vector<const Side*> ribbonSides(const PatchModel& model, PatchType type) {
   std::vector<const Side*> sides;
   if (type == PatchType::GeneralizedBezier) return sides;
+  // (No cross-tangents, no ribbons to show: C0 Coons, harmonic.)
+  if (fromBoundaryCurves(type) && !hasCrossTangents(type)) return sides;
   for (std::size_t l = 0; l < (isCdgbs(type) ? model.loops.size() : 1); ++l)
     for (const Side& side : model.loops[l]) sides.push_back(&side);
   return sides;
@@ -207,6 +209,11 @@ TEST_CASE("ribbon surfaces of the transfinite types: curve + d * transfinite's c
     model = samples::load("cagd86.lop");
     const Settings settings = samples::settingsFor(type, 6);
     Evaluator evaluator;
+    // The C0 Coons and the harmonic surface take the curves alone: no ribbons.
+    if (!hasCrossTangents(type)) {
+      CHECK(evaluator.evaluate(model, settings)->ribbonSurfaces(1.0, along, across).empty());
+      continue;
+    }
     const double plain = check(*evaluator.evaluate(model, settings), 1.0);
     CHECK(plain > 0.1 * size);  // the strips are not just the curves
     // A multiplier and a handler, as an interior change and from scratch.

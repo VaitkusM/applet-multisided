@@ -215,7 +215,9 @@ TEST_CASE("every offered combination evaluates, interpolates the boundary and ha
         const auto evaluation = evaluator.evaluate(model, settings);
         checkEvaluation(model, settings, *evaluation);
         checkFields(*evaluation);
-        CHECK(evaluation->has(FieldId::SideBlend) == (type != PatchType::CurvedDomainBiharmonic));
+        // (Not blends of their sides: the discrete surfaces and the elastic patch.)
+        CHECK(evaluation->has(FieldId::SideBlend) ==
+              (type != PatchType::CurvedDomainBiharmonic && type != PatchType::Elastic && type != PatchType::Harmonic));
         CHECK(evaluation->has(FieldId::Deficiency) ==
               (type == PatchType::Midpoint || type == PatchType::GeneralizedBezier ||
                (overCurvedDomain(type) && type != PatchType::CurvedDomainBiharmonic)));
@@ -364,7 +366,9 @@ TEST_CASE("an interior update equals a full evaluation") {
         model.loops[0][0].handler = af::Vec3(0, 0, 1);
         if (type == PatchType::Midpoint) model.midpoint = *before->midpoint + af::Vec3(0, 0, 10);
         auto updated = evaluator.evaluate(model, settings, Change::Interior);
-        CHECK(samples::distance(updated->surface.points, before->surface.points) > 1);
+        // (The C0 Coons and the harmonic surface have no cross-tangents to lengthen or turn.)
+        if (hasCrossTangents(type)) CHECK(samples::distance(updated->surface.points, before->surface.points) > 1);
+        else CHECK(samples::distance(updated->surface.points, before->surface.points) == 0);
         CHECK(samples::distance(updated->surface.points, fresh(model, settings)->surface.points) == 0);
         if (type == PatchType::Midpoint) CHECK((*updated->midpoint - *model.midpoint).norm() < 1e-9);
 

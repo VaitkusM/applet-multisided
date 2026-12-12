@@ -252,13 +252,18 @@ void Multisided::patchTab() {
     setSettings(withType(type));
     fitDomain_ = true;
   }
+  ImGui::SameLine();
+  ImGui::TextDisabled("(?)");
+  ImGui::SetItemTooltip("%s", kTypeNotes[std::size_t(settings_.type)]);
 
   if (!isCurvedDomain()) {
     if (combo("Domain", settings_.domain, patch::domains(settings_.type), kDomainNames)) {
       fitDomain_ = true;
       evaluate(patch::Change::Everything);
     }
-    if (combo("Parameters", settings_.parameterization, patch::parameterizations(settings_.type), kParamNames))
+    // (Where a type has one parameterization only there is nothing to choose.)
+    if (patch::parameterizations(settings_.type).size() > 1 &&
+        combo("Parameters", settings_.parameterization, patch::parameterizations(settings_.type), kParamNames))
       evaluate(patch::Change::Everything);
   }
   // (Clamped: a number typed into the slider must not ask for a mesh that takes minutes.)
@@ -273,14 +278,6 @@ void Multisided::patchTab() {
   if (isCurvedDomain()) {
     const bool biharmonic = settings_.type == patch::PatchType::CurvedDomainBiharmonic;
     ImGui::SeparatorText(biharmonic ? "Domain" : "Blending");
-    if (biharmonic) {
-      ImGui::TextDisabled("(?) what this patch is");
-      ImGui::SetItemTooltip("The discrete biharmonic surface over the mesh of the curved domain: it takes the\n"
-                            "boundary curves and the cross-derivatives of the ribbons (their first two rows)\n"
-                            "as its boundary conditions. It is not blended from control points, so it has\n"
-                            "local parameters (s, h) but no blend functions; the cross-derivatives are met\n"
-                            "the better the finer the mesh (Resolution).");
-    }
     bool changed = false;
     // The blends of the ribbons, which the template patch does not use (it
     // has its own exterior control points, fitted to the ribbons), and the
@@ -298,7 +295,8 @@ void Multisided::patchTab() {
     hWidthControls();
   }
 
-  if (isTransfinite()) {
+  // The cross-tangents the transfinite library gives the boundary curves.
+  if (patch::hasCrossTangents(settings_.type)) {
     ImGui::SeparatorText("Ribbon lengths");
     ImGui::SetItemTooltip("Length of each side's cross-tangent");
     std::vector<patch::Side>& sides = model_.loops[0];
@@ -571,7 +569,7 @@ void Multisided::showSection() {
   ImGui::Checkbox("Control points and nets", &style.handles);
 
   // Inner rows exist unless the type works from the boundary curves alone.
-  ImGui::BeginDisabled(isTransfinite());
+  ImGui::BeginDisabled(patch::fromBoundaryCurves(settings_.type));
   if (ImGui::Checkbox("Ribbon nets", &showRibbonNets_)) {
     controls_->innerRows = showRibbonNets_;
     controls_->refresh(settings_.type);
@@ -582,8 +580,9 @@ void Multisided::showSection() {
   ImGui::SetItemTooltip("The inner rows of the control nets");
   ImGui::EndDisabled();
 
-  // A Generalized Bezier net has no ribbons of its own.
-  const bool hasRibbons = settings_.type != patch::PatchType::GeneralizedBezier;
+  // (A Generalized Bezier net has no ribbons of its own, and some patches
+  // take the boundary curves alone.)
+  const bool hasRibbons = patch::hasRibbonSurfaces(settings_.type);
   ImGui::BeginDisabled(!hasRibbons);
   bool ribbons = ImGui::Checkbox("Ribbon surfaces", &showRibbonSurfaces_);
   if (showRibbonSurfaces_ && hasRibbons) ribbons |= slider("Ribbon length", ribbonLength_, 0.05, 1.0);

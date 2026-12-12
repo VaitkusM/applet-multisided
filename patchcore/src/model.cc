@@ -110,7 +110,8 @@ std::vector<PatchType> availableTypes(const PatchModel& model) {
   std::vector<PatchType> types;
   if (!defect(model).empty()) return types;
   if (isSingleLoop(model))
-    types = {PatchType::SideBased, PatchType::GeneralizedCoons, PatchType::Midpoint};
+    types = {PatchType::SideBased,       PatchType::GeneralizedCoons, PatchType::Midpoint, PatchType::CompositeRibbon,
+             PatchType::C0Coons,         PatchType::Elastic,          PatchType::Harmonic};
   if (hasBezierNet(model)) types.push_back(PatchType::GeneralizedBezier);
   const auto isRibbon = [](const Side& side) { return side.rows.size() >= 2; };
   if (std::all_of(model.loops.begin(), model.loops.end(),

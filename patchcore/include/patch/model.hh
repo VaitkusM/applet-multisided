@@ -23,6 +23,20 @@ enum class PatchType {
   SideBased,          ///< transfinite: Kato-type blend of the side ribbons
   GeneralizedCoons,   ///< transfinite: blend of corner interpolants
   Midpoint,           ///< transfinite: corner interpolants plus a central point
+  /// transfinite: blend of composite ribbons — each a side's interpolant
+  /// completed with those of its two neighbours, Coons-fashion.
+  CompositeRibbon,
+  /// transfinite: the C0 Coons patch — Coons ribbons built from the boundary
+  /// curves alone, blended by the barycentric distances.  It interpolates
+  /// the curves and no cross-derivatives.
+  C0Coons,
+  /// transfinite: the elastic patch (M. Sabin) — at every point of the domain
+  /// a least-squares plane through the nearest points of all sides, with
+  /// their cross-derivatives, weighted by the inverse cube of the distance.
+  Elastic,
+  /// transfinite: the discrete harmonic surface over the mesh of the domain,
+  /// with the boundary curves as its boundary.  No cross-derivatives.
+  Harmonic,
   GeneralizedBezier,  ///< control-point based: Generalized Bezier (GB) patch
   CurvedDomainGBS,    ///< Generalized B-spline patch over a curved domain (libcdgbs)
   /// The same ribbons and curved domain, with an interior control structure
@@ -43,6 +57,24 @@ constexpr bool overCurvedDomain(PatchType type) {
   return type == PatchType::CurvedDomainGBS || type == PatchType::TemplateGBS || type == PatchType::HybridGBS ||
          type == PatchType::CurvedDomainBiharmonic;
 }
+/// The types defined by the boundary curves of loop 0 alone (with the
+/// cross-tangents the transfinite library derives from them, where the type
+/// has any): their control points are those of the curves.
+constexpr bool fromBoundaryCurves(PatchType type) {
+  return type == PatchType::SideBased || type == PatchType::GeneralizedCoons || type == PatchType::Midpoint ||
+         type == PatchType::CompositeRibbon || type == PatchType::C0Coons || type == PatchType::Elastic ||
+         type == PatchType::Harmonic;
+}
+/// The types that use the cross-tangents the transfinite library computes
+/// along the boundary curves — its ribbons, with Side::multiplier and
+/// Side::handler.
+constexpr bool hasCrossTangents(PatchType type) {
+  return type == PatchType::SideBased || type == PatchType::GeneralizedCoons || type == PatchType::Midpoint ||
+         type == PatchType::CompositeRibbon || type == PatchType::Elastic;
+}
+/// The types whose sides have ribbons that can be shown as surfaces
+/// (Evaluation::ribbonSurfaces).
+constexpr bool hasRibbonSurfaces(PatchType type) { return hasCrossTangents(type) || overCurvedDomain(type); }
 /// The types with the interior control points of a template.
 constexpr bool hasTemplateNet(PatchType type) {
   return type == PatchType::TemplateGBS || type == PatchType::HybridGBS;
@@ -72,9 +104,9 @@ struct Side {
   /// (HybridGBS blends with the depth of its template as cross-degree, for
   /// which the library rescales the rows so that this derivative stays.)
   int crossDegree = 0;
-  /// Transfinite types: length factor of the automatic cross-tangent.
+  /// The types hasCrossTangents(): length factor of the automatic cross-tangent.
   double multiplier = 1.0;
-  /// Transfinite types: direction of the cross-tangent at the middle of the
+  /// The types hasCrossTangents(): direction of the cross-tangent at the middle of the
   /// side (any length; projected into the tangent plane); nullopt = automatic.
   std::optional<af::Vec3> handler;
 
@@ -195,7 +227,7 @@ bool isPatchFormat(std::string_view format);
 PatchModel load(std::string_view data, std::string_view format);
 
 /// The types `model` can be shown as, in the order of PatchType:
-///  - SideBased, GeneralizedCoons, Midpoint: a single loop of 3 or more clamped
+///  - the types fromBoundaryCurves(): a single loop of 3 or more clamped
 ///    sides (only rows[0] is used; the ribbons are computed from the loop);
 ///  - GeneralizedBezier: a model with a `net` of consistent structure;
 ///  - CurvedDomainGBS, TemplateGBS, HybridGBS, CurvedDomainBiharmonic: every side has at least two

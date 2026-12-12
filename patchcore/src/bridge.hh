@@ -17,10 +17,7 @@ inline af::Vec3 fromGeom(const Geometry::Point3D& p) { return {p[0], p[1], p[2]}
 inline af::Vec2 fromGeom(const Geometry::Point2D& p) { return {p[0], p[1]}; }
 
 /// The types evaluated from the boundary curves alone.
-inline bool isTransfinite(PatchType type) {
-  return type == PatchType::SideBased || type == PatchType::GeneralizedCoons ||
-         type == PatchType::Midpoint;
-}
+inline bool isTransfinite(PatchType type) { return fromBoundaryCurves(type); }
 
 /// The boundary curve of a clamped side (rows[0]), over [0, 1].
 Geometry::BSCurve boundaryCurve(const Side& side);
