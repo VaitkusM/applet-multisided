@@ -231,7 +231,7 @@ python3 -m http.server -d build/web/dist/applet-multisided 8000
 | `patchcore/` | The patch model, file formats, editing and evaluation: a library without graphics. Start with `include/patch/model.hh` and `evaluator.hh`. |
 | `patchcore/cli/` | `patchcli`: evaluate a file from the command line, time it, write OBJ. |
 | `patchcore/tests/` | Unit tests (doctest), also run in WebAssembly under node. |
-| `src/` | The applet: `main.cc` (interface and glue) and `controls.hh` (control points as a draggable scene object). |
+| `src/` | The applet, class `ms::Multisided`: `multisided.hh` (state, loading, evaluating, editing), `display.cc` (the two scenes), `interface.cc` (menu, sidebar tabs, windows), `commands.cc` (script commands); `names.hh`, `messages.hh`, `controls.hh` (control points, template net and control vectors as draggable scene objects), `look.hh`, `inspect.hh`, `examine.hh`. `main.cc` lists them. |
 | `data/` | Sample patches bundled with the applet. |
 | `cmake/ThirdParty.cmake` | How the libraries in `extern/` are built. |
 | `extern/` | Git submodules: applet-framework, transfinite, libgeom, libcdgbs, OpenMesh, triangle. |

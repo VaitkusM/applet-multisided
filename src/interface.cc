@@ -1,0 +1,841 @@
+// The interface of the applet: the menu bar, the sidebar with its tabs and the
+// selection under them, the Domain and Pick & Examine windows.
+#include "multisided.hh"
+
+namespace ms {
+
+void Multisided::examineWindow() {
+  // At the top left of the main view: the window grows to the right and
+  // downwards with what it shows.
+  ImGui::SetNextWindowPos({view.rect.x + 12.0f, view.rect.y + 12.0f}, ImGuiCond_FirstUseEver);
+  if (ImGui::Begin("Pick & Examine", &examine_, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::Checkbox("Snap to mesh vertex", &snapPick_)) refreshExamination();
+    ImGui::SetItemTooltip("Show the values computed at the nearest vertex of the mesh,\n"
+                          "instead of interpolating them inside the picked triangle");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!pick_);
+    if (ImGui::Button("Clear")) {
+      pick_.reset();
+      refreshExamination();
+    }
+    ImGui::EndDisabled();
+    if (examined_) examinedValues(*examined_);
+    else ImGui::TextDisabled("Click a point of the patch, in the main view\nor in the Domain window.");
+  }
+  ImGui::End();
+}
+
+void Multisided::examinedValues(const Examined& x) {
+  const patch::Evaluation& e = *evaluation_;
+  const char* number = "%.6g";
+  ImGui::Text("Domain (u,v) = (%.6g, %.6g)", x.domain.x(), x.domain.y());
+  ImGui::Text("Surface (x,y,z) = (%.6g, %.6g, %.6g)", x.position.x(), x.position.y(), x.position.z());
+  if (x.at.triangle < e.surface.triangles.size()) {
+    const auto& t = e.surface.triangles[x.at.triangle];
+    ImGui::Text("Vertices of picked face: (%u, %u, %u)", unsigned(t[0]), unsigned(t[1]), unsigned(t[2]));
+    if (x.vertex) {
+      ImGui::SameLine();
+      ImGui::Text("- at vertex %u", unsigned(*x.vertex));
+    }
+  }
+
+  // One row per side.  Where the blends carry the weights mu: the side's
+  // sum without and with them, the latter also as a share of its total.
+  const bool mu = !x.sides.empty() && x.sides.front().plain.has_value();
+  const double blendTotal = x.blendTotal();
+  const auto cell = [number](std::optional<double> value) {
+    ImGui::TableNextColumn();
+    if (value) ImGui::Text(number, *value);
+    else ImGui::TextDisabled("-");
+  };
+  const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
+  if (ImGui::BeginTable("sides", mu ? 6 : 4, flags)) {
+    ImGui::TableSetupColumn("side");
+    ImGui::TableSetupColumn("s");
+    ImGui::TableSetupColumn("h");
+    if (mu) {
+      ImGui::TableSetupColumn("no mu");
+      ImGui::TableSetupColumn("with mu");
+      ImGui::TableSetupColumn("with mu, norm.");
+    } else {
+      ImGui::TableSetupColumn("blend");
+    }
+    ImGui::TableHeadersRow();
+    double blendShares = 0;
+    for (std::size_t i = 0; i < x.sides.size(); ++i) {
+      const Examined::Side& side = x.sides[i];
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::Text("%d", int(i));
+      cell(side.s);
+      cell(side.h);
+      if (mu) {
+        const auto blendShare = Examined::share(side.blend, blendTotal);
+        blendShares += blendShare.value_or(0.0);
+        cell(side.plain);
+        cell(side.blend);
+        cell(blendShare);
+      } else {
+        cell(side.blend);
+      }
+    }
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted("sum");
+    ImGui::TableNextColumn();
+    ImGui::TableNextColumn();
+    if (mu) {
+      cell(x.plainTotal());
+      cell(blendTotal);
+      cell(blendTotal > 0.0 ? std::optional<double>(blendShares) : std::nullopt);
+    } else {
+      cell(blendTotal);
+    }
+    ImGui::EndTable();
+  }
+  if (mu) {
+    ImGui::TextDisabled("(?) the columns");
+    ImGui::SetItemTooltip(
+        "no mu, with mu: the sum of the blend functions of the side's control\n"
+        "points, without and with the weights mu that share the control points\n"
+        "near a corner between the two sides meeting there.\n"
+        "with mu, norm.: the sum with mu divided by its sum over all sides.");
+  }
+  if (const std::optional<double> deficiency = x.deficiency()) ImGui::Text("Weight deficiency: %.6g", *deficiency);
+  if (x.controlBlend) {
+    // A curved-domain patch divides by the sum of all blends.
+    const auto normalized = Examined::share(x.controlBlend, blendTotal);
+    if (settings_.type == patch::PatchType::CurvedDomainGBS && normalized)
+      ImGui::Text("Selected CP blend: %.6g (normalized %.6g)", *x.controlBlend, *normalized);
+    else ImGui::Text("Selected CP blend: %.6g", *x.controlBlend);
+  } else if (e.has(patch::FieldId::ControlBlend)) {
+    ImGui::TextDisabled("Shift-click a control point to see its blend here.");
+  }
+}
+
+void Multisided::menuBar() {
+  if (!ImGui::BeginMainMenuBar()) return;
+  if (ImGui::BeginMenu("File")) {
+    const bool dialog = af::platform::hasFileDialog();
+    if (ImGui::MenuItem("Open...", nullptr, false, dialog))
+      af::platform::openFile(std::string(kPatchFiles) + "," + kOtherFiles, [this](af::File file) { open(file); });
+    if (!dialog) ImGui::TextDisabled("(drop files onto the window)");
+    if (ImGui::BeginMenu("Samples")) {
+      for (const char* sample : kSamples)
+        if (ImGui::MenuItem(sample)) openSample(sample);
+      ImGui::EndMenu();
+    }
+    ImGui::Separator();
+    // The picture is taken when this frame is complete.
+    if (ImGui::MenuItem("Save picture")) capture([](std::string png) { af::platform::saveFile("patch.png", png); });
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("View")) {
+    if (ImGui::MenuItem("Fit")) {
+      fitView();
+      fitDomain_ = true;
+    }
+    ImGui::MenuItem("Orthographic", nullptr, &view.camera.orthographic);
+    ImGui::MenuItem("Domain window", nullptr, &showDomain_, hasPatch_);
+    ImGui::MenuItem("Messages", nullptr, &messages_.shown);
+    ImGui::EndMenu();
+  }
+  if (ImGui::MenuItem("Help")) showHelp_ = !showHelp_;
+  if (ImGui::MenuItem("About")) showAbout_ = !showAbout_;
+  ImGui::EndMainMenuBar();
+}
+
+void Multisided::templateControls() {
+  bool changed = ImGui::SliderInt("Template depth", &settings_.patchDepth, kMinPatchDepth, kMaxPatchDepth,
+                                  "%d", ImGuiSliderFlags_AlwaysClamp);
+  ImGui::SetItemTooltip("Depth of the template the patch is built on;\n4 is the lowest with interior control points");
+  using Settings = patch::Settings;
+  changed |= combo("Template type", settings_.templateType,
+                   {Settings::TemplateType::Auto, Settings::TemplateType::Bezier, Settings::TemplateType::BSpline},
+                   kTemplateTypeNames);
+  ImGui::SetItemTooltip("Auto: Bezier if the domain has no holes and every ribbon\nis a single Bezier span, B-spline otherwise");
+  changed |= combo("Interior", settings_.templateInterior,
+                   {Settings::TemplateInterior::Smoothing, Settings::TemplateInterior::Elevation,
+                    Settings::TemplateInterior::GuideGBS, Settings::TemplateInterior::GuideBiharmonic},
+                   kInteriorNames);
+  ImGui::SetItemTooltip("How the interior control points that were not placed by hand are set:\n"
+                        "by smoothing the control net, by depth elevation (Bezier type only),\n"
+                        "or by a fit to the GBS or the biharmonic surface of the ribbons");
+  if (changed) evaluate(patch::Change::Everything);
+  // Interior control points dragged by the user stay where they were put.
+  ImGui::BeginDisabled(model_.templatePoints.empty());
+  if (ImGui::Button("Reset interior points")) {
+    auto placed = std::exchange(model_.templatePoints, {});
+    if (!evaluate(patch::Change::Interior)) model_.templatePoints = std::move(placed);  // still those of the patch on screen
+  }
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Forget where interior control points were dragged to:\nall of them are computed again");
+}
+
+void Multisided::sidebar() {
+  if (hasPatch_) patchHeader();
+  // Room for the selection below the tabs: its three rows at most.
+  const float footer = hasPatch_ ? 3.0f * ImGui::GetFrameHeightWithSpacing() + 2.0f * ImGui::GetStyle().ItemSpacing.y + 2.0f
+                                 : 0.0f;
+  if (ImGui::BeginChild("tabs", {0.0f, -footer})) {
+    if (ImGui::BeginTabBar("sections")) {
+      if (hasPatch_) {
+        tab(Tab::Patch, [this] { patchTab(); });
+        // (Only the patches over the curved domain have ribbons to constrain.)
+        if (isCurvedDomain()) tab(Tab::Ribbons, [this] { ribbonsTab(); });
+        else if (wantedTab_ == Tab::Ribbons) wantedTab_.reset();
+        tab(Tab::Inspect, [this] { inspectTab(); });
+      } else {
+        wantedTab_.reset();
+      }
+      tab(Tab::View, [this] {
+        if (hasPatch_) showSection();
+        displaySection();
+        if (hasPatch_) {
+          ImGui::SeparatorText("Editing");
+          ImGui::Checkbox("Tap selects", &editor.clickSelects);
+          ImGui::SetItemTooltip("Select and drag with a plain click or tap, without holding Shift");
+        }
+        appearanceSection();
+      });
+      ImGui::EndTabBar();
+    }
+  }
+  ImGui::EndChild();
+  if (hasPatch_) selectionPanel();
+  if (settleFrames_ > 0) {
+    --settleFrames_;
+    requestRedraw();
+  }
+}
+
+void Multisided::patchHeader() {
+  const patch::Evaluation& e = *evaluation_;
+  ImGui::TextUnformatted(fileName_.c_str());
+  ImGui::TextDisabled("%d sides, %zu triangles, %.0f ms", sideCount(e), e.surface.triangles.size(), 1e3 * e.seconds);
+  if (!e.warning.empty()) {
+    const auto notes = 1 + std::count(e.warning.begin(), e.warning.end(), '\n');
+    const std::string label = std::to_string(notes) + (notes == 1 ? " note" : " notes") + " - see Messages";
+    ImGui::PushStyleColor(ImGuiCol_Text, kNoteColor);
+    if (ImGui::Selectable(label.c_str(), false)) messages_.shown = true;
+    ImGui::PopStyleColor();
+    ImGui::SetItemTooltip("%s", e.warning.c_str());
+  }
+}
+
+void Multisided::patchTab() {
+  ImGui::PushID("patch");
+
+  patch::PatchType type = settings_.type;
+  if (combo("Type", type, offeredTypes(), kTypeNames)) {
+    setSettings(withType(type));
+    fitDomain_ = true;
+  }
+
+  if (!isCurvedDomain()) {
+    if (combo("Domain", settings_.domain, patch::domains(settings_.type), kDomainNames)) {
+      fitDomain_ = true;
+      evaluate(patch::Change::Everything);
+    }
+    if (combo("Parameters", settings_.parameterization, patch::parameterizations(settings_.type), kParamNames))
+      evaluate(patch::Change::Everything);
+  }
+  // (Clamped: a number typed into the slider must not ask for a mesh that takes minutes.)
+  if (ImGui::SliderInt("Resolution", &settings_.resolution, kMinResolution, kMaxResolution, "%d",
+                       ImGuiSliderFlags_AlwaysClamp))
+    evaluate(patch::Change::Everything);
+
+  if (hasTemplateNet()) {
+    ImGui::SeparatorText("Template");
+    templateControls();
+  }
+  if (isCurvedDomain()) {
+    ImGui::SeparatorText("Blending");
+    bool changed = false;
+    // The blends of the ribbons, which the template patch does not use (it
+    // has its own exterior control points, fitted to the ribbons).
+    if (settings_.type != patch::PatchType::TemplateGBS) {
+      // The mu weights of the blends: the library's corner-based ones or
+      // the base-refined variant.
+      int mu = settings_.baseRefinedMu ? 1 : 0;
+      changed |= ImGui::Combo("Mu weights", &mu, "Corner\0Base-refined\0");
+      settings_.baseRefinedMu = mu == 1;
+      changed |= ImGui::Checkbox("Displacement eval.", &settings_.displacement);
+    }
+    changed |= ImGui::Checkbox("Merge smooth corners", &settings_.mergeSmoothCorners);
+    if (changed) evaluate(patch::Change::Everything);
+    hWidthControls();
+  }
+
+  if (isTransfinite()) {
+    ImGui::SeparatorText("Ribbon lengths");
+    ImGui::SetItemTooltip("Length of each side's cross-tangent");
+    std::vector<patch::Side>& sides = model_.loops[0];
+    for (std::size_t i = 0; i < sides.size(); ++i) {
+      const std::string label = "Side " + std::to_string(i);
+      if (slider(label.c_str(), sides[i].multiplier, 0.0, 3.0)) edited(patch::Change::Interior);
+    }
+    if (settings_.type == patch::PatchType::Midpoint) {
+      // The central point is automatic until the user takes it over; it
+      // then becomes a control point that can be dragged.
+      bool custom = model_.midpoint.has_value();
+      if (ImGui::Checkbox("Edit the central point", &custom)) {
+        const std::optional<af::Vec3> before = model_.midpoint;
+        model_.midpoint = custom ? evaluation_->midpoint : std::nullopt;
+        if (!modelChanged(patch::Change::Everything)) {  // as it was, then
+          model_.midpoint = before;
+          controls_->refresh(settings_.type);
+        }
+      }
+    }
+  }
+  ImGui::PopID();
+}
+
+void Multisided::ribbonsTab() {
+  ImGui::PushID("constraints");
+  // (Kept alive here: what follows may evaluate the patch anew.)
+  const std::shared_ptr<const patch::Evaluation> shown = evaluation_;
+  const patch::Evaluation& e = *shown;
+  const bool any = std::any_of(e.constraints.begin(), e.constraints.end(),
+                               [](const patch::Evaluation::Constraint& c) { return c.unavailable.empty(); });
+  if (!any) {
+    ImGui::TextWrapped("The ribbons of this patch have more than two rows; a constrained ribbon has exactly two.");
+    ImGui::PopID();
+    return;
+  }
+
+  ImGui::SeparatorText("Show");
+  const auto selected = selectedControlVector();
+  bool vectors = ImGui::Checkbox("Control vectors", &showVectors_);
+  ImGui::SetItemTooltip("The cross-derivative of every side at the places where its scaling and shearing\n"
+                        "are controlled, drawn from the boundary to the second control row.\n"
+                        "Shift-click a tip and drag it: it stays in the tangent plane of the ribbon.\n"
+                        "(They are shown with the control points and nets.)");
+  if (showVectors_) {
+    ImGui::SameLine();
+    vectors |= ImGui::Checkbox("Free corners", &freeCorners_);
+    ImGui::SetItemTooltip("Let the vectors at the corners of the sides be moved, too");
+    if (ImGui::Checkbox("Tangent planes", &showPlanes_)) showTangentPlanes();
+    ImGui::SetItemTooltip("Around every control vector, a piece of the plane it is confined to:\n"
+                          "the tangent plane that the ribbon gives along its side.\n"
+                          "The plane of the selected vector is drawn larger.");
+  }
+  if (vectors) {
+    if (showVectors_) style.handles = true;  // they are drawn with the control points
+    showControlVectors(selected);
+  }
+  // Alive only while a side has a ribbon of its own: alpha and beta other
+  // than 1 and 0.  (Always there, so that nothing moves when that changes.)
+  ImGui::BeginDisabled(std::none_of(e.constraints.begin(), e.constraints.end(),
+                                    [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
+  ImGui::Checkbox("Constrained nets", &showConstrainedNets_);
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("The control nets of the scaled and sheared ribbons, which the patch is blended from,\n"
+                        "drawn fainter than the nets of the ribbons as given.\n"
+                        "(In the exact form they have a higher degree, and so more points.)\n"
+                        "Available once a side is scaled or sheared.");
+
+  ImGui::SeparatorText("Constrained ribbon");
+  using Settings = patch::Settings;
+  bool changed = combo("Form", settings_.constraintForm,
+                       {Settings::ConstraintForm::ExactG1, Settings::ConstraintForm::ApproxNG1}, kFormNames);
+  ImGui::SetItemTooltip("How a scaled and sheared ribbon is represented.\n"
+                        "Exact: degree raised (6 for cubics), the tangent plane kept exactly.\n"
+                        "Approximate: degree and knots kept, least-squares fit; the tangent plane\n"
+                        "is off by the small angle listed under Sides.");
+  if (settings_.constraintForm == Settings::ConstraintForm::ApproxNG1) {
+    changed |= ImGui::SliderScalar("Tolerance", ImGuiDataType_Double, &settings_.ng1Tolerance, &kMinNg1Tolerance,
+                                   &kMaxNg1Tolerance, "%.3f deg",
+                                   ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+    ImGui::SetItemTooltip("Largest allowed angle between the tangent planes of the approximate ribbon\n"
+                          "and of the given one; a side beyond it is reported");
+    changed |= ImGui::SliderInt("Refinements", &settings_.ng1Refinements, 0, kMaxNg1Refinements, "%d",
+                                ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("How often the knot spans of a ribbon may be halved to meet the tolerance;\n"
+                          "0 keeps the knots of the given ribbon");
+  }
+  if (changed) evaluate(patch::Change::Everything);
+
+  ImGui::SeparatorText("Scaling and shearing");
+  if (ImGui::Button("Initial placement")) placeRibbons(placeAlphaOnly_);
+  ImGui::SetItemTooltip("Set the scaling and shearing of every side from the domain: the second control row\n"
+                        "of a ribbon is put where the patch has its h = 1 / cross-degree isoline");
+  ImGui::SameLine();
+  int sets = placeAlphaOnly_ ? 1 : 0;
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  if (ImGui::Combo("##sets", &sets, "alpha, beta\0alpha only\0")) placeAlphaOnly_ = sets == 1;
+  ImGui::SetItemTooltip("What the initial placement sets: scaling and shearing,\nor the scaling only (the shearing stays as it is)");
+  if (!placementNote_.empty()) ImGui::TextWrapped("%s", placementNote_.c_str());
+
+  // Constant functions on all sides; a click without a change does nothing.
+  const double alphaBefore = constantAlpha_, betaBefore = constantBeta_;
+  bool constant = slider("alpha (all)", constantAlpha_, kMinAlpha, kMaxAlpha);
+  ImGui::SetItemTooltip("Scale the cross-derivatives of all sides by this factor\n(replaces what the sides have)");
+  constant |= slider("beta (all)", constantBeta_, kMinBeta, kMaxBeta, "%.3f");
+  ImGui::SetItemTooltip("Shear the cross-derivatives of all sides: this multiple of the derivative\n"
+                        "along the boundary is added (replaces what the sides have)");
+  if (constant && (constantAlpha_ != alphaBefore || constantBeta_ != betaBefore)) {
+    placementNote_.clear();
+    if (!constrain([&] { patch::setConstantScalars(model_, *evaluation_, constantAlpha_, constantBeta_); })) {
+      constantAlpha_ = alphaBefore;
+      constantBeta_ = betaBefore;
+    }
+  }
+
+  const bool constrained = std::any_of(model_.constraints.begin(), model_.constraints.end(),
+                                       [](const patch::Scalars& scalars) { return !scalars.empty(); });
+  ImGui::BeginDisabled(!constrained);
+  const bool reset = ImGui::Button("Reset");
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Back to the ribbons as given: alpha = 1 and beta = 0 on every side");
+  if (reset) {
+    resetConstraints();
+    ImGui::PopID();
+    return;
+  }
+
+  // One row per side: the ranges of its functions and the buttons that
+  // give them more freedom; the rest is in the tooltip of the row.
+  int elevate = -1, refine = -1;
+  ImGui::SeparatorText("Sides");
+  {
+    const bool approximate = shown_.constraintForm == Settings::ConstraintForm::ApproxNG1;
+    double worstAngle = 0;
+    int worstSide = -1;
+    if (ImGui::BeginTable("sides", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+      ImGui::TableSetupColumn("side");
+      ImGui::TableSetupColumn("alpha");
+      ImGui::TableSetupColumn("beta");
+      ImGui::TableSetupColumn("add");
+      ImGui::TableHeadersRow();
+      for (std::size_t side = 0; side < e.constraints.size(); ++side) {
+        const patch::Evaluation::Constraint& c = e.constraints[side];
+        ImGui::PushID(int(side));
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::AlignTextToFramePadding();
+        const af::Vec3 color = look_.color(patch::Grouping::Ribbon, c.ribbon, kNeutralColor);
+        ImGui::TextColored({float(color.x()), float(color.y()), float(color.z()), 1.0f}, "%zu", side);
+        if (!c.unavailable.empty()) {
+          ImGui::TableNextColumn();
+          ImGui::TextDisabled("-");
+          ImGui::SetItemTooltip("Cannot be constrained: %s", c.unavailable.c_str());
+          ImGui::PopID();
+          continue;
+        }
+        std::string details = "alpha and beta: degree " + std::to_string(c.scalars.degree) + ", " +
+                              std::to_string(c.vectors.size()) + " control vectors\nthe ribbon: degree " +
+                              std::to_string(c.degree) + ", " + std::to_string(c.columns) + " control points per row";
+        if (!c.built) details += "\nThe constrained ribbon could not be built: the side has its given ribbon.";
+        if (!c.exact) {
+          char angle[160];
+          std::snprintf(angle, sizeof angle, "\ntangent plane off by up to %.4f deg (mean %.4f), %d refinement%s%s",
+                        c.maxAngle, c.meanAngle, c.refinements, c.refinements == 1 ? "" : "s",
+                        c.withinTolerance ? "" : "\nThe tolerance is not met.");
+          details += angle;
+          if (c.maxAngle >= worstAngle) {
+            worstAngle = c.maxAngle;
+            worstSide = int(side);
+          }
+        }
+        ImGui::SetItemTooltip("%s", details.c_str());
+        const auto range = [&](const std::array<double, 2>& r) {
+          ImGui::TableNextColumn();
+          if (r[1] - r[0] < 5e-3) ImGui::Text("%.2f", 0.5 * (r[0] + r[1]));
+          else ImGui::Text("%.2f..%.2f", r[0], r[1]);
+          ImGui::SetItemTooltip("%s", details.c_str());
+        };
+        range(c.alphaRange);
+        range(c.betaRange);
+        ImGui::TableNextColumn();
+        if (ImGui::SmallButton("+d")) elevate = int(side);
+        ImGui::SetItemTooltip("Raise the degree of alpha and beta by one:\nmore control vectors, the same functions");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("+k")) refine = int(side);
+        ImGui::SetItemTooltip("Halve every knot span of alpha and beta:\nmore control vectors, the same functions");
+        ImGui::PopID();
+      }
+      ImGui::EndTable();
+    }
+    // The measured deviation of the approximate ribbons, at its worst.
+    if (approximate && worstSide >= 0)
+      ImGui::Text("Max. angle %.4f deg (side %d)", worstAngle, worstSide);
+    if (approximate && worstSide >= 0)
+      ImGui::SetItemTooltip("The largest angle between the tangent planes of an approximate ribbon\nand of the ribbon as given");
+    else if (approximate) ImGui::TextDisabled("No side is constrained: nothing approximated");
+  }
+  ImGui::PopID();
+  if (elevate >= 0) constrain([&] { patch::elevateScalars(model_, *evaluation_, elevate); });
+  if (refine >= 0) constrain([&] { patch::refineScalars(model_, *evaluation_, refine); });
+}
+
+void Multisided::hWidthControls() {
+  const patch::HWidths before = settings_.hWidths;
+  static const std::vector<patch::HWidths> kModes{patch::HWidths::Off, patch::HWidths::Automatic,
+                                                  patch::HWidths::Manual};
+  bool changed = combo("h-widths", settings_.hWidths, kModes, kHWidthNames);
+  ImGui::SetItemTooltip("How far a side's distance parameter h reaches along its two neighbouring sides,\n"
+                        "as a fraction of the neighbour (1 = all of it)");
+  // Manual widths start from the ones in effect.
+  if (changed && settings_.hWidths == patch::HWidths::Manual && before != patch::HWidths::Manual)
+    settings_.hWidthValues = evaluation_->hWidths;
+
+  if (settings_.hWidths == patch::HWidths::Automatic) {
+    changed |= slider("Turning angle", settings_.hWidthAngle, kMinHWidthAngle, kMaxHWidthAngle, "%.0f deg");
+    ImGui::SetItemTooltip("A neighbour is cut off where it has turned by this angle");
+    changed |= slider("Length ratio", settings_.hWidthRatio, kMinHWidthRatio, kMaxHWidthRatio);
+    ImGui::SetItemTooltip("... or where it is this many times as long as the side");
+  } else if (settings_.hWidths == patch::HWidths::Manual) {
+    // One row per side: the width towards the previous and towards the next side.
+    // Sides without a value of their own (the number of sides can change,
+    // e.g. with "Merge smooth corners") take the width in effect.
+    for (std::size_t i = settings_.hWidthValues.size(); i < evaluation_->hWidths.size(); ++i)
+      settings_.hWidthValues.push_back(evaluation_->hWidths[i]);
+    settings_.hWidthValues.resize(evaluation_->hWidths.size());
+    ImGui::TextDisabled("Per side: towards previous / next side");
+    for (std::size_t i = 0; i < settings_.hWidthValues.size(); ++i) {
+      const std::string label = "Side " + std::to_string(i);
+      static constexpr double kMin = kMinHWidth, kMax = kMaxHWidth;
+      changed |= ImGui::SliderScalarN(label.c_str(), ImGuiDataType_Double, settings_.hWidthValues[i].data(), 2, &kMin,
+                                      &kMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    }
+    if (ImGui::Button("Set to automatic values")) {
+      // What the library computes with the current angle and ratio.
+      patch::Settings automatic = settings_;
+      automatic.hWidths = patch::HWidths::Automatic;
+      try {
+        settings_.hWidthValues = patch::Evaluator().evaluate(model_, automatic)->hWidths;
+        changed = true;
+      } catch (const af::Error& e) {
+        say(e.what());
+      }
+    }
+  }
+  if (changed) evaluate(patch::Change::Everything);
+}
+
+void Multisided::showSection() {
+  ImGui::SeparatorText("Show");
+  ImGui::PushID("show");
+  ImGui::Checkbox("Control points and nets", &style.handles);
+
+  // Inner rows exist unless the type works from the boundary curves alone.
+  ImGui::BeginDisabled(isTransfinite());
+  if (ImGui::Checkbox("Ribbon nets", &showRibbonNets_)) {
+    controls_->innerRows = showRibbonNets_;
+    controls_->refresh(settings_.type);
+    editor.clear();  // the handles are different ones now
+    showFields();    // ... so no control point is selected any more
+  }
+  ImGui::SetItemTooltip("The inner rows of the control nets");
+  ImGui::EndDisabled();
+
+  // A Generalized Bezier net has no ribbons of its own.
+  const bool hasRibbons = settings_.type != patch::PatchType::GeneralizedBezier;
+  ImGui::BeginDisabled(!hasRibbons);
+  bool ribbons = ImGui::Checkbox("Ribbon surfaces", &showRibbonSurfaces_);
+  if (showRibbonSurfaces_ && hasRibbons) ribbons |= slider("Ribbon length", ribbonLength_, 0.05, 1.0);
+  if (ribbons) showRibbons();
+  ImGui::EndDisabled();
+
+  ImGui::Checkbox("Boundary curves", &showCurves_);
+
+  // The medial template belongs to the curved domain.
+  ImGui::BeginDisabled(!isCurvedDomain());
+  const auto templatesBefore =
+      std::make_tuple(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOverlay_);
+  ImGui::TextUnformatted("Medial template:");
+  ImGui::SameLine();
+  bool templates = ImGui::Checkbox("3D", &showSurfaceTemplate_);
+  ImGui::SetItemTooltip("On the surface");
+  ImGui::SameLine();
+  templates |= ImGui::Checkbox("2D", &showDomainTemplate_);
+  ImGui::SetItemTooltip("In the domain");
+  if (wantedTemplateDepth() > 0) {
+    // (A patch with a template shows its own, of the depth chosen above.)
+    if (!hasTemplateNet())
+      templates |= ImGui::SliderInt("Template depth", &templateDepth_, kMinShownDepth, kMaxShownDepth, "%d",
+                                    ImGuiSliderFlags_AlwaysClamp);
+    int overlay = int(templateOverlay_);
+    if (ImGui::BeginCombo("Overlay", kOverlayNames[std::size_t(overlay)].label)) {
+      for (int i = 0; i < int(kOverlayNames.size()); ++i)
+        if (ImGui::Selectable(kOverlayNames[std::size_t(i)].label, i == overlay) && i != overlay) {
+          templateOverlay_ = patch::Settings::TemplateOverlay(i);
+          templates = true;
+        }
+      ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Drawn fainter under the template: the parametric medial axis as traced,\n"
+                          "the template of the depth before, or the depth-2 template that all refine.\n"
+                          "(A template of depth 2 has no previous depth and is its own base.)");
+  }
+  ImGui::EndDisabled();
+  if (templates) {
+    setTemplateSettings(settings_);
+    // A template that cannot be built: the switches go back to what is shown.
+    if (isCurvedDomain() && !evaluate(patch::Change::Everything)) {
+      std::tie(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOverlay_) = templatesBefore;
+      setTemplateSettings(settings_);
+    }
+  }
+
+  ImGui::Checkbox("Domain window", &showDomain_);
+  ImGui::SameLine();
+  ImGui::Checkbox("Messages", &messages_.shown);
+  ImGui::PopID();
+}
+
+bool Multisided::levelControls(const char* label, Levels& levels, std::array<char, 128>& text) {
+  ImGui::PushID(label);
+  bool changed = ImGui::SliderInt(label, &levels.count, 0, kMaxIsolines);
+  if (ImGui::InputTextWithHint("##list", "or values, e.g. 0.1 0.25 0.5", text.data(), text.size())) {
+    levels.list = text.data();
+    changed = true;
+  }
+  if (!levels.list.empty() && parseLevels(levels.list).empty()) ImGui::TextDisabled("(no numbers in the list)");
+  ImGui::PopID();
+  return changed;
+}
+
+void Multisided::inspectTab() {
+  ImGui::PushID("inspect");
+  const patch::Evaluation& e = *evaluation_;
+  bool changed = false;
+
+  ImGui::Checkbox("Pick & Examine", &examine_);
+  ImGui::SetItemTooltip("Click a point of the surface or of the domain\nto see the values of the fields there");
+
+  ImGui::SeparatorText("Iso-lines");
+  ImGui::TextUnformatted("Drawn in:");
+  ImGui::SameLine();
+  ImGui::Checkbox("3D", &showSurfaceIso_);
+  ImGui::SetItemTooltip("On the surface");
+  ImGui::SameLine();
+  ImGui::Checkbox("2D", &showDomainIso_);
+  ImGui::SetItemTooltip("In the Domain window (also switched there)");
+
+  const int sides = sideCount(e);
+  changed |= ImGui::SliderInt("Side", &inspector_.side, 0, std::max(sides - 1, 0));
+
+  // Per-side fields: which sides, relative to the selected one.
+  if (ImGui::BeginTable("scopes", 5, ImGuiTableFlags_SizingFixedFit)) {
+    ImGui::TableSetupColumn("");
+    ImGui::TableSetupColumn("side");
+    ImGui::TableSetupColumn("-1");
+    ImGui::TableSetupColumn("+1");
+    ImGui::TableSetupColumn("all");
+    ImGui::TableHeadersRow();
+    if (e.has(patch::FieldId::H)) changed |= scopeRow(kFieldNames[int(FieldType::H)].label, inspector_.h);
+    if (e.has(patch::FieldId::S)) changed |= scopeRow(kFieldNames[int(FieldType::S)].label, inspector_.s);
+    if (e.has(patch::FieldId::SideBlend))
+      changed |= scopeRow(kFieldNames[int(FieldType::SideBlend)].label, inspector_.sideBlend);
+    ImGui::EndTable();
+  }
+  if (e.has(patch::FieldId::ControlBlend))
+    changed |= ImGui::Checkbox(kFieldNames[int(FieldType::ControlBlend)].label, &inspector_.controlBlend);
+  if (e.has(patch::FieldId::Deficiency))
+    changed |= ImGui::Checkbox(kFieldNames[int(FieldType::Deficiency)].label, &inspector_.deficiency);
+  // Its extremes over the vertices of the mesh (known while it is shown).
+  if (deficiencyRange_) {
+    ImGui::Indent();
+    ImGui::Text("min %.3g, max %.3g", deficiencyRange_->first, deficiencyRange_->second);
+    ImGui::Unindent();
+  }
+  if (!inspectNote_.empty()) ImGui::TextWrapped("%s", inspectNote_.c_str());
+
+  if (ImGui::TreeNode("Iso-line levels")) {
+    changed |= levelControls("h", inspector_.hLevels, levelText_[0]);
+    changed |= levelControls("s", inspector_.sLevels, levelText_[1]);
+    changed |= levelControls("Blends", inspector_.blendLevels, levelText_[2]);
+    changed |= levelControls("Deficiency", inspector_.deficiencyLevels, levelText_[3]);
+    ImGui::TreePop();
+  }
+
+  // The level surface: one of the shown fields as height over the domain.
+  const char* current = inspector_.height ? kFieldNames[std::size_t(*inspector_.height)].label : "None (flat)";
+  if (ImGui::BeginCombo("Level surf.", current)) {
+    if (ImGui::Selectable("None (flat)", !inspector_.height)) {
+      inspector_.height.reset();
+      changed = true;
+    }
+    for (int i = 0; i < kFieldTypes; ++i) {
+      const FieldType type = FieldType(i);
+      if (!inspector_.shows(type) || !e.has(fieldKind(type))) continue;
+      if (ImGui::Selectable(kFieldNames[std::size_t(i)].label, inspector_.height == type)) {
+        inspector_.height = type;
+        changed = true;
+      }
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::SetItemTooltip("Lift the domain to the height of one of the shown fields (a level surface)");
+  ImGui::PopID();
+  if (changed) inspectorChanged();
+}
+
+void Multisided::displaySection() {
+  ImGui::SeparatorText("Surface");
+  af::panels::display(style);
+}
+
+void Multisided::appearanceSection() {
+  ImGui::SeparatorText("Appearance");
+  ImGui::PushID("appearance");
+  af::panels::markers(style);
+  af::panels::opacity("Surface opacity", style.surfaceOpacity);
+  af::panels::color("Surface", style.color);
+  ImGui::SameLine();
+  af::panels::color("Background", config.background);
+  if (hasPatch_) {
+    const auto width = [](const char* label, float& value) {
+      ImGui::SliderFloat(label, &value, af::limits::kMinLineWidth, af::limits::kMaxLineWidth, "%.1f px",
+                         ImGuiSliderFlags_AlwaysClamp);
+    };
+    width("Boundary width", look_.curveWidth);
+    width("Template width", look_.templateWidth);
+    width("Iso-line width", look_.isoWidth);
+    af::panels::opacity("Ribbon opacity", look_.ribbonOpacity);
+
+    ImGui::TextUnformatted("Iso-line colours");
+    af::panels::color("h", look_.fieldColors[int(FieldType::H)]);
+    ImGui::SameLine();
+    af::panels::color("s", look_.fieldColors[int(FieldType::S)]);
+    ImGui::SameLine();
+    // Blends of sides and of control points share one colour in the interface.
+    if (af::panels::color("blends", look_.fieldColors[int(FieldType::SideBlend)]))
+      look_.fieldColors[int(FieldType::ControlBlend)] = look_.fieldColors[int(FieldType::SideBlend)];
+    ImGui::SameLine();
+    af::panels::color("deficiency", look_.fieldColors[int(FieldType::Deficiency)]);
+
+    // One swatch per side of the model, in the order of the sides.
+    ImGui::TextUnformatted("Side colours");
+    int sides = 0;
+    for (const auto& loop : model_.loops) sides += int(loop.size());
+    sides = std::min(sides, int(look_.ribbonColors.size()));
+    for (int i = 0; i < sides; ++i) {
+      if (i % 8 != 0) ImGui::SameLine();
+      const std::string label = "##side" + std::to_string(i);
+      af::panels::color(label.c_str(), look_.ribbonColors[std::size_t(i)]);
+      ImGui::SetItemTooltip("Side %d", i);
+    }
+    ImGui::TextUnformatted("Net colours (GB net, medial template)");
+    static constexpr const char* kClassLabels[] = {"Corner", "Outer", "Interior", "Middle"};
+    for (std::size_t i = 0; i < look_.classColors.size(); ++i) {
+      if (i % 2 != 0) ImGui::SameLine(0.5f * ImGui::GetContentRegionAvail().x);
+      af::panels::color(kClassLabels[i], look_.classColors[i]);
+    }
+    if (ImGui::Button("Reset colours")) look_.reset();
+  }
+  ImGui::PopID();
+}
+
+void Multisided::selectionPanel() {
+  ImGui::Separator();
+  ImGui::PushID("editing");
+  if (const std::optional<patch::Handle> selected = selectedControlPoint()) {
+    const patch::Handle& h = *selected;
+    if (h.kind == patch::Handle::Center) ImGui::TextUnformatted("Central control point");
+    else if (h.kind == patch::Handle::Midpoint) ImGui::TextUnformatted("Central point of the patch");
+    else if (model_.loops.size() > 1) ImGui::Text("Loop %d, side %d, row %d, point %d", h.loop, h.side, h.row, h.column);
+    else ImGui::Text("Side %d, row %d, point %d", h.side, h.row, h.column);
+    af::Vec3 p = patch::position(model_, h);
+    if (ImGui::InputScalarN("Position", ImGuiDataType_Double, p.data(), 3, nullptr, nullptr, "%.5g")) {
+      controls_->moveHandle(editor.selectedHandle(), p);
+      if (const auto moved = controls_->takeChange()) edited(moved->change, moved->constraintsOnly);
+    }
+  } else if (const auto vertex = editor.selectedObject() == controls_ ? controls_->templateVertex(editor.selectedHandle())
+                                                                      : std::nullopt;
+             vertex && evaluation_->templateNet && *vertex < evaluation_->templateNet->points.size()) {
+    // An interior control point of the template net.
+    const patch::Evaluation::TemplateNet& net = *evaluation_->templateNet;
+    const std::array<int, 3>& place = net.places[*vertex];
+    ImGui::Text("Template: side %d, row %d, point %d", place[0], place[1], place[2]);
+    ImGui::TextDisabled(net.placed[*vertex] ? "Placed by hand" : "Computed; drag it to place it");
+    af::Vec3 p = net.points[*vertex];
+    if (ImGui::InputScalarN("Position", ImGuiDataType_Double, p.data(), 3, nullptr, nullptr, "%.5g")) {
+      controls_->moveHandle(editor.selectedHandle(), p);
+      if (const auto moved = controls_->takeChange()) edited(moved->change, moved->constraintsOnly);
+    }
+  } else if (const auto vector = selectedControlVector();
+             vector && std::size_t(vector->first) < evaluation_->constraints.size() &&
+             vector->second < evaluation_->constraints[std::size_t(vector->first)].vectors.size()) {
+    // A control vector of a constrained ribbon: its tip, or its components.
+    const patch::Evaluation::ControlVector v =
+        evaluation_->constraints[std::size_t(vector->first)].vectors[vector->second];
+    ImGui::Text("Control vector: side %d, s = %.3f", vector->first, v.s);
+    af::Vec3 p = v.tip;
+    if (ImGui::InputScalarN("Tip", ImGuiDataType_Double, p.data(), 3, nullptr, nullptr, "%.5g")) {
+      // (Not through the handle: a typed position goes to the nearest
+      // point of the tangent plane, however the patch is looked at.)
+      constrain([&] {
+        patch::moveControlVector(model_, *evaluation_, vector->first, vector->second, p, !freeCorners_);
+      });
+    } else {
+      std::array<double, 2> values{v.alpha, v.beta};
+      if (ImGui::InputScalarN("alpha, beta", ImGuiDataType_Double, values.data(), 2, nullptr, nullptr, "%.5g"))
+        constrain([&] {
+          patch::setControlValues(model_, *evaluation_, vector->first, v.s, values[0], values[1], !freeCorners_);
+        });
+      ImGui::SetItemTooltip("The scaling and the shearing of the cross-derivative there");
+    }
+  } else {
+    ImGui::TextDisabled(showVectors_ ? "Shift-click a control point or the tip\nof a control vector to edit it."
+                                     : "Shift-click a control point to edit it.");
+  }
+  ImGui::PopID();
+}
+
+void Multisided::domainWindow() {
+  const ImGuiViewport* viewport = ImGui::GetMainViewport();
+  const float size = std::clamp(0.36f * std::min(viewport->WorkSize.x, viewport->WorkSize.y), 220.0f, 460.0f);
+  ImGui::SetNextWindowSize({size, size + 2.5f * ImGui::GetFrameHeight()}, ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowPos({viewport->WorkPos.x + viewport->WorkSize.x - size - 12.0f, viewport->WorkPos.y + 12.0f},
+                          ImGuiCond_FirstUseEver);
+  if (ImGui::Begin("Domain", &showDomain_)) {
+    // What the domain view shows besides the domain itself.
+    ImGui::Checkbox("Wireframe", &showDomainMesh_);
+    ImGui::SetItemTooltip("The triangles of the domain mesh");
+    ImGui::SameLine();
+    ImGui::Checkbox("Iso-lines", &showDomainIso_);
+    ImGui::SetItemTooltip("The iso-lines chosen under Inspect, in the domain");
+    domainHovered_ = viewWidget(domainView_, kDomainBackground, [this](af::Renderer& renderer) {
+      domainScene_.draw(renderer, domainView_, domainStyle_);
+    });
+    if (fitDomain_) {  // after viewWidget(): the view's rectangle is known
+      setDomainCamera();
+      fitDomain_ = false;
+    }
+    // Number the sides at the middle of their outline.
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    const bool marked = !sideMark_->bounds().empty();
+    for (std::size_t i = 0; i < evaluation_->outline.size(); ++i) {
+      const auto& side = evaluation_->outline[i];
+      if (side.empty()) continue;
+      const af::Vec2& middle = side[side.size() / 2];
+      const af::Vec3 pixel = domainView_.project({middle.x(), middle.y(), 0.0});
+      const std::string label = std::to_string(i);
+      // Light on a dark rim, to be read on the white domain and beside it.
+      const ImVec2 at{float(pixel.x()) + 4.0f, float(pixel.y()) + 2.0f};
+      for (const ImVec2 offset : {ImVec2{-1, 0}, ImVec2{1, 0}, ImVec2{0, -1}, ImVec2{0, 1}})
+        drawList->AddText({at.x + offset.x, at.y + offset.y}, IM_COL32(20, 20, 20, 255), label.c_str());
+      drawList->AddText(at,
+                        marked && int(i) == inspector_.side ? IM_COL32(255, 130, 190, 255)
+                                                            : IM_COL32(240, 240, 240, 255),
+                        label.c_str());
+    }
+  }
+  ImGui::End();
+}
+
+void Multisided::setDomainCamera() {
+  af::Camera& camera = domainView_.camera;
+  camera.orthographic = !lifted_;
+  // Steeper than any field surface rises (its height is half the domain's
+  // size), so that the view never looks along it.
+  if (lifted_) camera.lookAlong({0.3, 0.4, -0.87}, {0, 0, 1});
+  else camera.lookAlong({0, 0, -1}, {0, 1, 0});
+  domainView_.fit(domainScene_.bounds());
+}
+
+}  // namespace ms

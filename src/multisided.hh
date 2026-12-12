@@ -1,0 +1,680 @@
+// Multisided — the applet: one ribbon-based multi-sided surface patch, viewed,
+// edited and inspected.
+//
+// The patch itself (file formats, control-point editing, evaluation through
+// the transfinite and libcdgbs libraries) lives in patchcore/; rendering,
+// picking and the standard display modes come from applet-framework.  This
+// class is the glue: it keeps a patch::PatchModel, re-evaluates it when the
+// user changes something, and shows the result twice — the surface in the
+// main view and its parametric domain in a second view — with the iso-lines
+// of its local parameters and blend functions drawn on both.
+//
+// Its member functions are defined here as far as they are that glue: the
+// state, loading, evaluating and editing.  The rest is in
+//   display.cc    from an evaluation to the two scenes; picking a point
+//   interface.cc  the menu bar, the sidebar with its tabs, the windows
+//   commands.cc   the script commands
+#pragma once
+
+#include <af/af.hh>
+
+#include <patch/evaluator.hh>
+
+#include "controls.hh"
+#include "examine.hh"
+#include "inspect.hh"
+#include "messages.hh"
+#include "names.hh"
+
+#include <algorithm>
+#include <array>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <utility>
+
+namespace ms {
+
+class Multisided : public af::App {
+public:
+  Multisided() : af::App({.title = "Multi-sided patches"}) {}
+
+private:
+  // --- The patch -----------------------------------------------------------------------
+
+  std::string fileName_;
+  bool hasPatch_ = false;  // false: nothing, or a plain mesh / Bezier surface is shown
+  patch::PatchModel model_;
+  patch::Settings settings_;
+  patch::Evaluator evaluator_;
+  std::shared_ptr<const patch::Evaluation> evaluation_;
+  patch::Settings shown_;  // the settings evaluation_ was made with
+  std::string error_;      // why the last evaluation failed
+
+  // A drag showed a quick approximation; evaluate properly when it ends.
+  bool refineAfterDrag_ = false;
+  // The inner rows of the sides were generated from the boundary curves
+  // (see setSettings); they are generated anew whenever the curved-domain
+  // type is chosen again, so that they follow edits of the curves.
+  bool generatedRibbons_ = false;
+
+  // --- What is shown -------------------------------------------------------------------
+
+  Look look_;  // colours and sizes
+
+  // On the surface, in the main view.
+  std::shared_ptr<af::MeshObject> surface_;
+  std::shared_ptr<GroupedLinesObject> curves_;  // the boundary curve of every side
+  std::shared_ptr<GroupedLinesObject> surfaceTemplate_, surfaceIso_;
+  std::shared_ptr<GroupedLinesObject> surfaceOverlay_, domainOverlay_;  // see templateOverlay_
+  std::shared_ptr<ControlsObject> controls_;
+  std::shared_ptr<RibbonsObject> ribbons_;
+  std::shared_ptr<TangentPlanesObject> planes_;  // of the control vectors
+  std::shared_ptr<GroupedLinesObject> constrainedNets_;  // control nets of the constrained ribbons
+
+  // The parametric domain, in its own scene and view.
+  bool showDomain_ = true;
+  bool fitDomain_ = true;
+  af::Scene domainScene_;
+  af::View domainView_;
+  af::Style domainStyle_;
+  std::shared_ptr<af::MeshObject> domainMesh_;
+  std::shared_ptr<GroupedLinesObject> outline_, domainTemplate_, domainIso_;
+  std::shared_ptr<af::LinesObject> sideMark_;
+
+  // What the "Show" section switches.
+  bool showRibbonNets_ = true;       // the inner rows of the control nets
+  bool showRibbonSurfaces_ = false;
+  double ribbonLength_ = 1.0;        // of the ribbon surfaces; see Evaluation::ribbonSurfaces()
+  bool showCurves_ = true;           // boundary curves
+  bool showSurfaceTemplate_ = false, showDomainTemplate_ = false;
+  int templateDepth_ = 4;
+  // What is drawn under the template, fainter, to compare it with.
+  patch::Settings::TemplateOverlay templateOverlay_ = patch::Settings::TemplateOverlay::None;
+  bool showDomainMesh_ = false;      // the triangles of the domain, as wireframe
+  bool showDomainIso_ = true;        // the iso-lines in the domain
+  bool showSurfaceIso_ = true;       // the iso-lines on the surface
+
+  // The inspector: which fields are drawn as iso-lines.
+  Inspector inspector_;
+  bool lifted_ = false;                          // the domain is a height field right now
+  std::array<int, kFieldTypes> isoSegments_{};   // segments drawn per field type
+  std::optional<std::pair<double, double>> deficiencyRange_;  // min and max of the shown weight deficiency
+  std::string inspectNote_;                      // what could not be shown, and why
+  // Text of the level lists as edited (Inspector::Levels::list holds the same).
+  std::array<std::array<char, 128>, 4> levelText_{};
+  // The control point whose blend is shown, to notice when the selection changes.
+  std::optional<patch::Handle> lastControlPoint_;
+
+  // "Pick & Examine": the values at a point of the patch picked with a click.
+  bool examine_ = false;                // the mode: clicks pick, the window is shown
+  bool snapPick_ = false;               // examine the nearest mesh vertex instead of the point itself
+  std::optional<af::MeshPoint> pick_;   // the picked point, as picked
+  af::Vec2 pickDomain_ = af::Vec2::Zero();  // where it is in the domain, to find it again in another mesh
+  std::pair<bool, int> pickKind_{};     // domainKind() of the patch it was picked in
+  std::optional<Examined> examined_;    // what is shown for it
+  std::shared_ptr<af::PointsObject> surfaceMark_, domainMark_;  // the point in the two views
+  enum class PickTarget { None, Surface, Domain };
+  PickTarget pressed_ = PickTarget::None;  // where the left button went down, for a click to pick
+  bool domainHovered_ = false;             // the pointer is over the domain view, this frame
+
+  // Constrained ribbons (see patch::PatchModel::constraints).
+  bool showVectors_ = false;      // the control vectors are drawn and can be dragged
+  bool freeCorners_ = false;      // ... those at the corners of the sides too
+  bool showPlanes_ = true;        // with them, the tangent planes they are confined to
+  // The control nets of the ribbons the patch is blended from, where they
+  // are other ones than the given (drawn fainter than those).
+  bool showConstrainedNets_ = true;
+  // The control vector whose plane is emphasized, to notice when the selection changes.
+  std::optional<std::pair<int, std::size_t>> lastControlVector_;
+  bool placeAlphaOnly_ = false;   // the initial placement sets alpha only
+  double constantAlpha_ = 1.0, constantBeta_ = 0.0;  // of the two sliders that set all sides
+  std::string placementNote_;     // what the last initial placement did
+  // The constraints of the last successful evaluation, to go back to if an
+  // edit of them cannot be evaluated.
+  std::vector<patch::Scalars> goodConstraints_;
+  std::uint64_t goodStructure_ = 0;
+
+  bool showHelp_ = false;
+  bool showAbout_ = false;
+
+  MessageLog messages_;  // behind the "Messages" window
+
+  // Tell the user something: for a few seconds in the main view, and for
+  // good in the list of messages.
+  void say(const std::string& message) {
+    status(message);
+    messages_.add(message);
+  }
+
+  bool isTransfinite() const {
+    return settings_.type == patch::PatchType::SideBased || settings_.type == patch::PatchType::GeneralizedCoons ||
+           settings_.type == patch::PatchType::Midpoint;
+  }
+  // Over libcdgbs's curved domain: the curved-domain GBS patch and the two
+  // patches with a template.
+  bool isCurvedDomain() const { return patch::overCurvedDomain(settings_.type); }
+  bool hasTemplateNet() const { return patch::hasTemplateNet(settings_.type); }
+
+  // The control vector selected for editing, if one is: {side, index in the side}.
+  std::optional<std::pair<int, std::size_t>> selectedControlVector() const {
+    if (!controls_ || editor.selectedObject() != controls_) return std::nullopt;
+    return controls_->controlVector(editor.selectedHandle());
+  }
+
+  // The control point selected for editing, if one is.
+  std::optional<patch::Handle> selectedControlPoint() const {
+    if (!controls_ || editor.selectedObject() != controls_) return std::nullopt;
+    const auto& handles = controls_->patchHandles();
+    if (editor.selectedHandle() >= handles.size()) return std::nullopt;
+    return handles[editor.selectedHandle()];
+  }
+
+  // --- Loading ---------------------------------------------------------------------------
+
+  // Show a file.  Throws af::Error, changing nothing, if it cannot be shown.
+  void load(const af::File& file) {
+    const std::string format = af::formatOf(file.name);
+    try {
+      if (patch::isPatchFormat(format)) {
+        showPatch(patch::load(file.data, format), file.name);
+      } else if (format == "bzr") {
+        showObject(std::make_shared<af::SurfaceObject>(file.name, af::readBZR(file.data)), file.name);
+      } else if (af::isMeshFormat(format)) {
+        showObject(std::make_shared<af::MeshObject>(file.name, af::readMesh(file.data, format)), file.name);
+      } else {
+        throw af::Error("unsupported file type");
+      }
+    } catch (const std::exception& e) {
+      throw af::Error("Could not open " + file.name + ": " + e.what());
+    }
+  }
+
+  // load() for the interface: a failure is shown instead of thrown.
+  void open(const af::File& file) {
+    try {
+      load(file);
+    } catch (const af::Error& e) {
+      say(e.what());
+    }
+  }
+
+  // The bundled sample of that name.  Throws af::Error if there is none.
+  static af::File sample(const std::string& name) {
+    auto file = af::platform::readData(AF_DATA_DIR, name);
+    if (!file) throw af::Error("no such sample: " + name);
+    return std::move(*file);
+  }
+
+  // A bundled sample, for the interface: a failure (also to find it) is shown.
+  void openSample(const std::string& name) {
+    try {
+      load(sample(name));
+    } catch (const af::Error& e) {
+      say(e.what());
+    }
+  }
+
+  // Show something that is not a patch, with the standard display options only.
+  void showObject(std::shared_ptr<af::Object> object, const std::string& name);
+
+  // The settings a freshly loaded model starts with: the library's defaults,
+  // and the template if the user has it switched on.
+  patch::Settings initialSettings(const patch::PatchModel& model) const {
+    patch::Settings settings = patch::defaults(model);
+    setTemplateSettings(settings);
+    return settings;
+  }
+
+  void showPatch(patch::PatchModel model, const std::string& name);
+
+  // --- Evaluation --------------------------------------------------------------------------
+
+  // Re-evaluate the model.  On failure the last good patch stays on screen,
+  // the settings go back to the ones it was made with, the reason is shown
+  // (and kept in error_), and false is returned.
+  bool evaluate(patch::Change change, bool quick = false) {
+    patch::Settings settings = settings_;
+    if (quick) settings.resolution = std::min(settings.resolution, kDragResolution);
+    try {
+      evaluation_ = evaluator_.evaluate(model_, settings, change);
+    } catch (const af::Error& e) {
+      error_ = e.what();
+      say(error_);
+      settings_ = shown_;
+      return false;
+    }
+    shown_ = settings_;
+    rememberConstraints();
+    showEvaluation();
+    messages_.notes(evaluation_->warning);
+    return true;
+  }
+
+  void rememberConstraints() {
+    goodConstraints_ = model_.constraints;
+    goodStructure_ = model_.constraintStructure;
+  }
+
+  // The constraints of the ribbons were edited: show the patch with them.
+  // An interior change, and all there is to do — the domain does not depend
+  // on the constraints.  If they cannot be evaluated, the model goes back to
+  // the ones of the patch on screen; returns whether they could.
+  bool constraintsEdited() {
+    if (evaluate(patch::Change::Interior)) return true;
+    model_.constraints = goodConstraints_;
+    model_.constraintStructure = goodStructure_;
+    // (A tip that was dragged goes back to where its vector still ends.)
+    showControlVectors(selectedControlVector());
+    return false;
+  }
+
+  // Edit the constraints with `edit` (one of the functions of
+  // patch/evaluator.hh, which throw af::Error) and show the result.  On
+  // failure nothing has changed, error_ says why, and false is returned.
+  template <class Edit>
+  bool constrain(Edit&& edit) {
+    try {
+      edit();
+    } catch (const af::Error& e) {
+      error_ = e.what();
+      say(error_);
+      return false;
+    }
+    return constraintsEdited();
+  }
+
+  // The initial placement of the ribbons (patch::Evaluator::placeRibbons):
+  // what it found for every side, or nothing if it failed (error_ says why).
+  std::optional<std::vector<patch::Placement>> placeRibbons(bool alphaOnly) {
+    std::vector<patch::Placement> report;
+    if (!constrain([&] { report = evaluator_.placeRibbons(model_, settings_, alphaOnly); })) return std::nullopt;
+    std::size_t placed = 0;
+    std::string notes;
+    for (std::size_t side = 0; side < report.size(); ++side) {
+      placed += report[side].placed;
+      char line[200];
+      if (report[side].placed)
+        std::snprintf(line, sizeof line, "\nSide %zu: alpha %.3f (%.3f .. %.3f), fit error %.2g", side,
+                      report[side].meanAlpha, report[side].minAlpha, report[side].maxAlpha, report[side].fitError);
+      else std::snprintf(line, sizeof line, "\nSide %zu: not placed - %s", side, report[side].note.c_str());
+      notes += line;
+    }
+    // In short beside the button, in full among the messages.
+    placementNote_ = "Placed " + std::to_string(placed) + " of " + std::to_string(report.size()) + " sides.";
+    messages_.add("Initial placement: " + placementNote_ + notes);
+    return report;
+  }
+
+  // Back to the ribbons as given: alpha = 1, beta = 0 on every side.
+  // Returns false, changing nothing, if that cannot be evaluated.
+  bool resetConstraints() {
+    model_.constraints.clear();
+    model_.constraintStructure = 0;
+    if (!constraintsEdited()) return false;
+    constantAlpha_ = 1.0;
+    constantBeta_ = 0.0;
+    placementNote_.clear();
+    return true;
+  }
+
+  // The model was changed other than by dragging a handle, or what counts as
+  // a handle changed.
+  bool modelChanged(patch::Change change) {
+    // The handles first: showing the evaluation reads their positions, and
+    // those of the model as it was may be gone (the central point of a
+    // Midpoint patch that is automatic again).
+    editor.clear();  // they may be different ones now
+    controls_->innerRows = showRibbonNets_;
+    controls_->refresh(settings_.type);
+    const bool ok = evaluate(change);
+    if (!ok) controls_->refresh(settings_.type);  // the settings are back to those of the patch on screen
+    return ok;
+  }
+
+  // The model was edited (a handle, a ribbon length).  While the mouse is
+  // down the patch follows as cheaply as possible: an interior change is
+  // quick to evaluate, a boundary change rebuilds everything and is therefore
+  // shown coarsely.  The final state is always evaluated in full, because a
+  // quick interior update of a curved-domain patch keeps the previous domain.
+  void edited(patch::Change change, bool constraintsOnly = false) {
+    if (constraintsOnly) {
+      constraintsEdited();
+      return;
+    }
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      evaluate(change, change != patch::Change::Interior);
+      refineAfterDrag_ = true;
+    } else {
+      evaluate(patch::Change::Everything);
+    }
+  }
+
+  // Show the patch with other settings.  Returns false, changing nothing, if
+  // the model cannot be evaluated with them (error_ says why).
+  bool setSettings(const patch::Settings& next) {
+    patch::PatchModel previous;
+    bool generated = false;
+    if (patch::overCurvedDomain(next.type) && !patch::overCurvedDomain(settings_.type)) {
+      // A curve loop gets the ribbons that the transfinite types use for it,
+      // from the curves as they are now.
+      const auto available = patch::availableTypes(model_);
+      const bool hasRibbons = std::find(available.begin(), available.end(), next.type) != available.end();
+      if (!hasRibbons || generatedRibbons_) {
+        previous = model_;
+        try {
+          patch::generateRibbons(model_);
+        } catch (const af::Error& e) {
+          error_ = e.what();
+          say(error_);
+          return false;
+        }
+        generated = true;
+      }
+    }
+    const bool hadGenerated = generatedRibbons_;
+    generatedRibbons_ = generatedRibbons_ || generated;
+    settings_ = next;
+    if (modelChanged(patch::Change::Everything)) return true;
+    if (generated) {
+      model_ = std::move(previous);
+      generatedRibbons_ = hadGenerated;
+      controls_->refresh(settings_.type);
+    }
+    return false;
+  }
+
+  // Every type the model can be shown as; a curve loop can also become a
+  // patch over the curved domain, with ribbons generated from its curves
+  // (see setSettings()).
+  std::vector<patch::PatchType> offeredTypes() const {
+    std::vector<patch::PatchType> types = patch::availableTypes(model_);
+    const bool curveLoop = model_.loops.size() == 1 && !model_.net;
+    if (curveLoop && std::find(types.begin(), types.end(), patch::PatchType::CurvedDomainGBS) == types.end())
+      types.insert(types.end(), {patch::PatchType::CurvedDomainGBS, patch::PatchType::TemplateGBS,
+                                 patch::PatchType::HybridGBS});
+    return types;
+  }
+
+  // `settings_` with another patch type and the library's default domain and
+  // parameterization for it.
+  patch::Settings withType(patch::PatchType type) const {
+    patch::Settings next = settings_;
+    next.type = type;
+    if (!patch::overCurvedDomain(type)) {
+      next.domain = patch::domains(type).front();
+      next.parameterization = patch::parameterizations(type).front();
+    }
+    // A Hybrid GBS patch starts at a depth that has room for the rows of the
+    // ribbons (a curve loop gets ribbons of two rows, which any depth has).
+    if (type == patch::PatchType::HybridGBS && settings_.type != type)
+      next.patchDepth = std::clamp(std::max(next.patchDepth, patch::hybridDepth(model_)), kMinPatchDepth, kMaxPatchDepth);
+    return next;
+  }
+
+  // The template depth to evaluate with: the chosen one while a template is
+  // shown somewhere, none otherwise (building it takes time).
+  int wantedTemplateDepth() const { return showSurfaceTemplate_ || showDomainTemplate_ ? templateDepth_ : 0; }
+  // The template, and what goes with it, as the interface has them.
+  void setTemplateSettings(patch::Settings& settings) const {
+    settings.templateDepth = wantedTemplateDepth();
+    settings.templateOverlay = templateOverlay_;
+  }
+
+  // --- From the evaluation to the scenes ---------------------------------------------------------
+
+  // Domain points as 3D points in the plane z = 0.
+  static std::vector<af::Vec3> flat(const std::vector<af::Vec2>& points) {
+    std::vector<af::Vec3> out;
+    out.reserve(points.size());
+    for (const af::Vec2& p : points) out.emplace_back(p.x(), p.y(), 0.0);
+    return out;
+  }
+
+  // Bring the scenes up to date with evaluation_.
+  void showEvaluation();
+
+  // The control nets of the constrained ribbons: of every side that is
+  // blended with another ribbon than the one the model gives.
+  void showConstrainedNets();
+
+  // The control vectors of the constrained ribbons, if they are switched on.
+  // `selected`: the one that was selected before the handles changed, if any.
+  void showControlVectors(const std::optional<std::pair<int, std::size_t>>& selected);
+
+  // The tangent planes of the control vectors, if both are switched on; that
+  // of the selected vector stands out.
+  void showTangentPlanes();
+
+  // The ribbon surfaces, if they are switched on and the patch has ribbons.
+  void showRibbons();
+
+  // Draw what the inspector asks for: the iso-lines of every ticked field, on
+  // the surface and in the domain, and the domain itself — flat, or lifted to
+  // the height of one of the fields.
+  void showFields();
+
+  // --- Pick & Examine -------------------------------------------------------------------------------
+
+  // What tells whether positions in the domain still mean the same after a
+  // re-evaluation: all curved domains are one kind, the polygonal ones differ
+  // by their type.
+  static std::pair<bool, int> domainKind(const patch::Settings& settings) {
+    const bool curved = patch::overCurvedDomain(settings.type);
+    return {curved, curved ? 0 : int(settings.domain)};
+  }
+
+  // Examine `at`, a point of the mesh of evaluation_.
+  void setPick(const af::MeshPoint& at);
+
+  // Bring the examined values and the marks of the picked point up to date
+  // with pick_, the evaluation, the selection and the domain as it is drawn.
+  void refreshExamination();
+
+  // A plain click — the left button released where it went down, no modifier
+  // held — on the surface or in the domain view picks the point there.  Drags
+  // are left to the views, clicks with Shift or Ctrl to the editing.
+  void examineInput();
+
+  // The window of the mode: the values at the picked point.
+  void examineWindow();
+
+  void examinedValues(const Examined& x);
+
+  // The examination as a script sees it.
+  af::Json examinationJson() const;
+
+  // The constrained ribbons as a script sees them.
+  af::Json constraintsJson() const;
+
+  // After the inspector changed: redraw the fields; refit the domain view if
+  // it went flat or became a height field (its view is kept otherwise).
+  void inspectorChanged();
+
+  // --- Hooks -----------------------------------------------------------------------------------
+
+  void setup() override {
+    domainView_.camera.orthographic = true;
+    domainView_.camera.lookAlong({0, 0, -1}, {0, 1, 0});
+    addCommands();
+    if (af::platform::startupFiles().empty()) openSample(kSamples[0]);
+  }
+
+  // Throws if the file cannot be shown; the framework reports the message.
+  void onFile(af::File file) override { load(file); }
+
+  void onEdit(af::Object& object, std::size_t) override {
+    if (&object != controls_.get()) return;
+    if (const auto moved = controls_->takeChange()) edited(moved->change, moved->constraintsOnly);
+  }
+
+  void gui() override {
+    update();
+    menuBar();
+    if (showHelp_) {
+      ImGui::SetNextWindowSize({480, 0}, ImGuiCond_FirstUseEver);
+      if (ImGui::Begin("Help", &showHelp_)) ImGui::TextWrapped("%s", kHelp);
+      ImGui::End();
+    }
+    if (showAbout_) {
+      ImGui::SetNextWindowSize({460, 0}, ImGuiCond_FirstUseEver);
+      if (ImGui::Begin("About", &showAbout_)) ImGui::TextWrapped("%s", kAbout);
+      ImGui::End();
+    }
+    if (beginSidebar("Patch")) {
+      sidebar();
+      endSidebar();
+    }
+    messages_.window(view.rect.x, hasPatch_ && evaluation_ ? &evaluation_->warning : nullptr);
+    domainHovered_ = false;
+    if (hasPatch_ && showDomain_) domainWindow();
+    examineInput();  // after the windows: it needs to know what the pointer is over
+    if (hasPatch_ && examine_) examineWindow();
+  }
+
+  // Once per frame, before the interface is built.
+  void update();
+
+  // --- Interface ---------------------------------------------------------------------------------
+
+  void menuBar();
+
+  // A combo box over the entries of `choices`, labelled from `names`.
+  template <class E, std::size_t N>
+  static bool combo(const char* label, E& value, const std::vector<E>& choices, const std::array<Name, N>& names) {
+    bool changed = false;
+    if (ImGui::BeginCombo(label, names[std::size_t(value)].label)) {
+      for (E choice : choices)
+        if (ImGui::Selectable(names[std::size_t(choice)].label, choice == value) && choice != value) {
+          value = choice;
+          changed = true;
+        }
+      ImGui::EndCombo();
+    }
+    return changed;
+  }
+
+  static bool slider(const char* label, double& value, double min, double max, const char* format = "%.2f") {
+    return ImGui::SliderScalar(label, ImGuiDataType_Double, &value, &min, &max, format, ImGuiSliderFlags_AlwaysClamp);
+  }
+
+  // The template of a Template GBS or Hybrid GBS patch.
+  void templateControls();
+
+  // The sidebar, from top to bottom:
+  //  - what is shown, and whether the libraries have notes on it;
+  //  - the controls, sorted into tabs by what one is doing — choosing the
+  //    patch, constraining its ribbons, inspecting its construction, setting
+  //    up the view — so that none of them needs much scrolling;
+  //  - the selected control point or vector, which stays in sight whatever
+  //    tab is open.
+  enum class Tab { Patch, Ribbons, Inspect, View };
+  static constexpr std::array kTabNames{
+      Name{"Patch", "patch"},
+      Name{"Ribbons", "ribbons"},
+      Name{"Inspect", "inspect"},
+      Name{"View", "view"},
+  };
+  std::optional<Tab> wantedTab_;  // to be opened with the next frame (a script asked for it)
+  std::optional<Tab> openTab_;    // the one that is open
+  int settleFrames_ = 0;          // frames still to be drawn although nothing happens
+
+  // One tab of the sidebar with `contents`, scrolling by itself if it must.
+  template <class Contents>
+  void tab(Tab which, Contents&& contents) {
+    const ImGuiTabItemFlags flags = wantedTab_ == which ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+    if (wantedTab_ == which) {
+      wantedTab_.reset();
+      settleFrames_ = 2;  // Dear ImGui shows the tab with the frame after this one
+    }
+    if (!ImGui::BeginTabItem(kTabNames[std::size_t(which)].label, nullptr, flags)) return;
+    // A tab that has just been opened needs a frame or two more to settle
+    // (tables size their columns by what the frame before contained).
+    if (openTab_ != which) settleFrames_ = 2;
+    openTab_ = which;
+    if (ImGui::BeginChild("contents")) contents();
+    ImGui::EndChild();
+    ImGui::EndTabItem();
+  }
+
+  void sidebar();
+
+  // What is shown: the file, the size of the patch, and whether there are
+  // notes on it (which are among the messages).
+  void patchHeader();
+
+  void patchTab();
+
+  // Constrained ribbons: the scalar functions alpha and beta of the sides,
+  // which scale and shear the cross-derivatives within the tangent planes
+  // that the ribbons give.
+  void ribbonsTab();
+
+  // The windows that limit a side's distance parameter h on its neighbours:
+  // off, computed by the library, or set per side by hand.
+  void hWidthControls();
+
+  // What is drawn besides the surface.
+  void showSection();
+
+  // One row of the scope table: a per-side field for the selected side, its
+  // neighbours, or all sides.
+  static bool scopeRow(const char* label, SideScope& scope) {
+    bool changed = false;
+    ImGui::PushID(label);
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    for (bool* flag : {&scope.selected, &scope.previous, &scope.next, &scope.all}) {
+      ImGui::TableNextColumn();
+      ImGui::PushID(flag);
+      changed |= ImGui::Checkbox("##on", flag);
+      ImGui::PopID();
+    }
+    ImGui::PopID();
+    return changed;
+  }
+
+  // Count and explicit list of the iso-line levels of one field type.
+  bool levelControls(const char* label, Levels& levels, std::array<char, 128>& text);
+
+  void inspectTab();
+
+  void displaySection();
+
+  // Sizes and colours of everything that is not the surface's shading.
+  void appearanceSection();
+
+  // The selection, under the tabs.
+  void selectionPanel();
+
+  // The parametric domain in a window of its own.
+  void domainWindow();
+
+  // Look straight down at the flat domain, or from an angle at a level surface.
+  void setDomainCamera();
+
+  // --- Script commands ---------------------------------------------------------------------------
+
+  void requirePatch() const;
+
+  // A side scope from a script: true / false for the selected side only, or a
+  // list of "selected", "previous", "next", "all".
+  static SideScope parseScope(const af::Json& value);
+
+  // Levels from a script: a number of evenly spaced lines, or a list of values.
+  static Levels parseLevelSpec(const af::Json& value);
+
+  // Show the list of a level setting in its text box.
+  void syncLevelText();
+
+  // The applet's own script commands, on top of the framework's.
+  void addCommands();
+};
+
+}  // namespace ms
