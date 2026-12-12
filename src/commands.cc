@@ -608,7 +608,8 @@ void Multisided::addCommands() {
         patch::FieldId id{fieldKind(type), ref.loop, ref.side, 0, 0};
         if (type == FieldType::ControlBlend) {
           const std::optional<patch::Handle> selected = selectedControlPoint();
-          if (!selected || selected->kind != patch::Handle::Control) throw af::Error("no control point is selected");
+          if (!selected || (selected->kind != patch::Handle::Control && selected->kind != patch::Handle::Net))
+            throw af::Error("no control point is selected");
           id = {id.kind, selected->loop, selected->side, selected->row, selected->column};
         }
         af::Reply reply;

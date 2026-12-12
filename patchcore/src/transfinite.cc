@@ -21,6 +21,7 @@
 #include <transfinite/surface-hybrid.hh>
 #include <transfinite/surface-midpoint.hh>
 #include <transfinite/surface-side-based.hh>
+#include <transfinite/surface-spatch.hh>
 #include <transfinite/utilities.hh>
 
 #include <Eigen/LU>
@@ -78,6 +79,18 @@ public:
   bool blended() const override { return true; }
   DoubleVector sideBlends(const Point2D& uv) const override;
   Point2DVector sideParameters(const Point2D& uv) const override { return this->param_->mapToRibbons(uv); }
+
+  /// Gives the surface its boundary curves, and with them its domain — for
+  /// the control-point based surfaces, whose own setupLoop() makes the
+  /// curves from their net.  (SurfaceSPatch::setupLoop takes as the curve of
+  /// side i the one from corner i to corner i + 1, which is that of side
+  /// i + 1 of the domain; for the regular domain, the only one the library
+  /// pairs with it, that makes no difference.)
+  void setLoop(const CurveVector& curves) {
+    this->setCurves(curves);
+    this->Surface::setupLoop();
+    if (this->domain_->update()) this->param_->update();
+  }
 };
 
 template <>
@@ -151,6 +164,16 @@ DoubleVector Patch<SurfaceGeneralizedBezier>::sideBlends(const Point2D& uv) cons
   return blends;
 }
 
+// An S-patch blends control points, not sides.
+template <>
+bool Patch<SurfaceSPatch>::blended() const {
+  return false;
+}
+template <>
+DoubleVector Patch<SurfaceSPatch>::sideBlends(const Point2D&) const {
+  return {};
+}
+
 // SurfaceHybrid::eval: the weights of the net, as those of the GB patch (for
 // the first two rows of a side they are what its side interpolant gets).
 template <>
@@ -195,18 +218,40 @@ std::shared_ptr<Surface> makeSurface(const Settings& settings, const std::shared
     case PatchType::Elastic: return std::make_shared<Patch<SurfaceElastic>>(domain, param);
     case PatchType::Harmonic: return std::make_shared<Patch<SurfaceHarmonic>>(domain, param);
     case PatchType::HybridGB: return std::make_shared<Patch<SurfaceHybrid>>(domain, param);
+    case PatchType::SPatch: return std::make_shared<Patch<SurfaceSPatch>>(domain, param);
     default: break;
   }
   return std::make_shared<Patch<SurfaceGeneralizedBezier>>(domain, param);
+}
+
+// The boundary curves of `sides`, as the library takes them.
+CurveVector curvesOf(const std::vector<Side>& sides) {
+  CurveVector curves;
+  for (const Side& side : sides) curves.push_back(std::make_shared<BSplineCurve>(boundaryCurve(side)));
+  return curves;
+}
+
+// The Bernstein polynomial of the index `index` in the barycentric
+// coordinates `bc`: (d over i_0 ... i_{n-1}) * prod bc_k^i_k — the blend
+// function of an S-patch control point (SurfaceSPatch::eval).
+double simplexBernstein(const std::vector<int>& index, const DoubleVector& bc) {
+  double value = 1;
+  int placed = 0;
+  for (std::size_t k = 0; k < index.size(); ++k)
+    for (int i = 1; i <= index[k]; ++i) {
+      // The multinomial coefficient as a product of binomial steps, each
+      // with its power of the coordinate.
+      ++placed;
+      value *= double(placed) / i * bc[k];
+    }
+  return value;
 }
 
 // Gives `surface` the boundary curves of `sides` (unless `keepCurves`: they
 // are the ones it has) and their ribbon settings, and updates its ribbons.
 void setBoundary(Surface& surface, const std::vector<Side>& sides, bool keepCurves = false) {
   if (!keepCurves) {
-    CurveVector curves;
-    for (const Side& side : sides) curves.push_back(std::make_shared<BSplineCurve>(boundaryCurve(side)));
-    surface.setCurves(curves);
+    surface.setCurves(curvesOf(sides));
     surface.setupLoop();
   }
   for (std::size_t i = 0; i < sides.size(); ++i) {
@@ -256,9 +301,11 @@ void rememberNormals(Surface& surface, std::size_t sides) {
 class TransfiniteSource final : public Source {
 public:
   /// `ribbons`: the surface has the library's ribbons with cross-tangents
-  /// (hasCrossTangents()), which can be shown.
-  TransfiniteSource(std::shared_ptr<const Surface> surface, Point2DVector uvs, bool ribbons)
-      : surface_(std::move(surface)), uvs_(std::move(uvs)), ribbons_(ribbons),
+  /// (hasCrossTangents()), which can be shown.  `indices`: of the control
+  /// points of an S-patch (SPatchNet::indices), if the surface is one.
+  TransfiniteSource(std::shared_ptr<const Surface> surface, Point2DVector uvs, bool ribbons,
+                    std::vector<std::vector<int>> indices = {})
+      : surface_(std::move(surface)), uvs_(std::move(uvs)), ribbons_(ribbons), indices_(std::move(indices)),
         blends_(dynamic_cast<const Blends&>(*surface_)),
         bezier_(dynamic_cast<const SurfaceGeneralizedBezier*>(surface_.get())),
         hybrid_(dynamic_cast<const SurfaceHybrid*>(surface_.get()) != nullptr),
@@ -269,7 +316,7 @@ public:
 
   bool has(FieldId::Kind kind) const override {
     switch (kind) {
-      case FieldId::ControlBlend: return bezier_ != nullptr;
+      case FieldId::ControlBlend: return bezier_ != nullptr || !indices_.empty();
       case FieldId::Deficiency: return deficient_;
       case FieldId::SideBlend: return blends_.blended();
       default: return true;
@@ -296,6 +343,15 @@ public:
         };
         break;
       case FieldId::ControlBlend: {
+        if (!indices_.empty()) {
+          // An S-patch: the Bernstein polynomial of the point's index.
+          if (id.column < 0 || std::size_t(id.column) >= indices_.size())
+            throw af::Error("the control net has no such point");
+          const auto& barycentric = dynamic_cast<const ParameterizationBarycentric&>(*surface_->parameterization());
+          const std::vector<int>& index = indices_[std::size_t(id.column)];
+          value = [&](const Point2D& uv) { return simplexBernstein(index, barycentric.barycentric(uv)); };
+          break;
+        }
         const std::size_t n = surface_->domain()->size(), d = bezier_->degree(), layers = bezier_->layers();
         const auto j = std::size_t(id.column), k = std::size_t(id.row);
         if (id.side < 0 || side >= n || id.column < 0 || j > d || id.row < 0 || k >= layers)
@@ -375,6 +431,7 @@ private:
   std::shared_ptr<const Surface> surface_;
   Point2DVector uvs_;  // domain position of every vertex
   bool ribbons_;       // the surface has ribbons with cross-tangents
+  std::vector<std::vector<int>> indices_;  // an S-patch: the indices of its control points
   const Blends& blends_;
   const SurfaceGeneralizedBezier* bezier_;  // the surface, if it is a GB patch (or the Hybrid one, which is one)
   bool hybrid_;                             // ... the Hybrid one
@@ -403,7 +460,14 @@ public:
     dynamic_cast<Freezable&>(*domain_).frozen = interior;
 
     Evaluation result;
-    if (auto* bezier = dynamic_cast<SurfaceGeneralizedBezier*>(surface_.get())) {
+    if (settings.type == PatchType::SPatch) {
+      auto& spatch = dynamic_cast<Patch<SurfaceSPatch>&>(*surface_);
+      const SPatchNet& net = *model.spatch;
+      spatch.initNetwork(sides.size(), std::size_t(net.depth));
+      for (std::size_t k = 0; k < net.points.size(); ++k)
+        spatch.setControlPoint(SurfaceSPatch::Index(net.indices[k].begin(), net.indices[k].end()), toGeom(net.points[k]));
+      if (!interior) spatch.setLoop(curvesOf(sides));  // boundary curves -> domain
+    } else if (auto* bezier = dynamic_cast<SurfaceGeneralizedBezier*>(surface_.get())) {
       const auto degree = std::size_t(model.net->degree);
       bezier->initNetwork(sides.size(), degree);
       for (std::size_t i = 0; i < sides.size(); ++i)
@@ -452,7 +516,9 @@ public:
     const Point2DVector& corners = domain.vertices();
     for (std::size_t i = 0; i < corners.size(); ++i)
       result.outline.push_back({fromGeom(corners[(i + corners.size() - 1) % corners.size()]), fromGeom(corners[i])});
-    result.source = std::make_shared<TransfiniteSource>(surface_, uvs, hasCrossTangents(settings.type));
+    result.source = std::make_shared<TransfiniteSource>(
+        surface_, uvs, hasCrossTangents(settings.type),
+        settings.type == PatchType::SPatch ? model.spatch->indices : std::vector<std::vector<int>>());
     return result;
   }
 

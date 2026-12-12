@@ -166,7 +166,8 @@ int hybridDepth(const PatchModel& model);
 /// empty for the types overCurvedDomain().
 std::vector<ParamType> parameterizations(PatchType type);
 
-/// Settings to start with for a freshly loaded model: GeneralizedBezier if it
+/// Settings to start with for a freshly loaded model: SPatch if it is an
+/// S-patch net, GeneralizedBezier if it
 /// is a GB net, else CurvedDomainGBS if it has ribbons, else Midpoint, with
 /// the type's default domain and parameterization.
 Settings defaults(const PatchModel& model);
@@ -192,7 +193,10 @@ struct FieldId {
     SideBlend,
     /// Blend function of one control point.  GeneralizedBezier: of net point
     /// (side, column, row = layer), including what it gets as a point of the
-    /// neighbouring side.  CurvedDomainGBS, HybridGBS: of control point `row`,
+    /// neighbouring side.  HybridGB: the same for the points that have a
+    /// weight of their own (field() throws for the others).  SPatch: of
+    /// control point `column` of SPatchNet::points — the Bernstein polynomial
+    /// of its index in the barycentric coordinates.  CurvedDomainGBS, HybridGBS: of control point `row`,
     /// `column` of the MODEL's side `side` — the blend libcdgbs computes,
     /// before the CurvedDomainGBS patch divides by the sum of all blends.
     /// Not available with Settings::displacement, nor for TemplateGBS (which

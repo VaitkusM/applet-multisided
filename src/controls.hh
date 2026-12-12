@@ -58,8 +58,9 @@ public:
     type_ = type;
     handles_ = patch::handles(model_, type);
     if (!innerRows)
-      std::erase_if(handles_, [](const patch::Handle& h) {
-        return h.kind == patch::Handle::Center || (h.kind == patch::Handle::Control && h.row > 0);
+      std::erase_if(handles_, [this](const patch::Handle& h) {
+        // (Not the midpoint of a Midpoint patch, which is no point of a net.)
+        return h.kind != patch::Handle::Midpoint && patch::layer(model_, h) > 0;
       });
     if (!inputShown_) std::erase_if(handles_, [this](const patch::Handle& h) { return replaced(h); });
     readModel();

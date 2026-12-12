@@ -570,7 +570,8 @@ void Multisided::showSection() {
 
   // Inner rows exist unless the type works from the boundary curves alone.
   ImGui::BeginDisabled(patch::fromBoundaryCurves(settings_.type));
-  if (ImGui::Checkbox("Ribbon nets", &showRibbonNets_)) {
+  // (The inner rows of the control structure; of an S-patch, the points off its boundary curves.)
+  if (ImGui::Checkbox(settings_.type == patch::PatchType::SPatch ? "Inner control points" : "Ribbon nets", &showRibbonNets_)) {
     controls_->innerRows = showRibbonNets_;
     controls_->refresh(settings_.type);
     showConstrainedNets();
@@ -787,6 +788,12 @@ void Multisided::selectionPanel() {
     const patch::Handle& h = *selected;
     if (h.kind == patch::Handle::Center) ImGui::TextUnformatted("Central control point");
     else if (h.kind == patch::Handle::Midpoint) ImGui::TextUnformatted("Central point of the patch");
+    else if (h.kind == patch::Handle::Net) {
+      // A point of an S-patch net, by its index.
+      std::string index;
+      for (int entry : model_.spatch->indices[std::size_t(h.column)]) index += (index.empty() ? "" : " ") + std::to_string(entry);
+      ImGui::Text("Control point (%s)", index.c_str());
+    }
     else if (model_.loops.size() > 1) ImGui::Text("Loop %d, side %d, row %d, point %d", h.loop, h.side, h.row, h.column);
     else ImGui::Text("Side %d, row %d, point %d", h.side, h.row, h.column);
     af::Vec3 p = patch::position(model_, h);

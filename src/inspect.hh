@@ -148,7 +148,8 @@ struct Inspector {
         result.push_back({type, {fieldKind(type), ref.loop, ref.side, 0, 0},
                           ref.loop == chosen.loop && ref.side == chosen.side});
     }
-    if (controlBlend && controlPoint && controlPoint->kind == patch::Handle::Control &&
+    if (controlBlend && controlPoint &&
+        (controlPoint->kind == patch::Handle::Control || controlPoint->kind == patch::Handle::Net) &&
         e.has(patch::FieldId::ControlBlend))
       result.push_back({FieldType::ControlBlend,
                         {patch::FieldId::ControlBlend, controlPoint->loop, controlPoint->side, controlPoint->row,

@@ -8,6 +8,7 @@ with the applet and used by the tests.
 | `cagd86.lop` | transfinite, `models/` | loop of 5 cubic B-spline curves |
 | `pocket6sided.lop` | transfinite, `models/` | loop of 6 B-spline curves |
 | `cagd86.gbp` | transfinite, `models/` | 5-sided Generalized Bezier net of degree 5 |
+| `cagd86.sp` | transfinite, `models/` | 5-sided S-patch net of depth 8 (495 control points) |
 | `Pocket6.gbp` | libcdgbs, `examples/` | 6-sided Generalized Bezier net of degree 3 |
 | `patch-1.mgbs` | libcdgbs, `examples/` | 4 cubic Bezier ribbons |
 | `pd-pocket.mgbs` | libcdgbs, `examples/` | 8 cubic Bezier ribbons, two of the corners smooth |

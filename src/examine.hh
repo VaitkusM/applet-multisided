@@ -107,7 +107,8 @@ inline Examined examine(const patch::Evaluation& e, const af::MeshPoint& at,
     first = false;
   }
 
-  if (controlPoint && controlPoint->kind == patch::Handle::Control && e.has(patch::FieldId::ControlBlend)) {
+  if (controlPoint && (controlPoint->kind == patch::Handle::Control || controlPoint->kind == patch::Handle::Net) &&
+      e.has(patch::FieldId::ControlBlend)) {
     try {
       const std::vector<double> blend = e.field(
           {patch::FieldId::ControlBlend, controlPoint->loop, controlPoint->side, controlPoint->row, controlPoint->column});

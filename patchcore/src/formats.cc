@@ -1,6 +1,6 @@
 // Patch file formats, parsed from memory.
 //
-// The formats are those of the transfinite library (.lop, .gbp) and of
+// The formats are those of the transfinite library (.lop, .gbp, .sp) and of
 // libcdgbs (.gbp, .mgbs, .gbs, .ngbs, .cgb, .mlp), whose own readers take file
 // names and report errors on stderr.  Each parser below follows the
 // corresponding reader statement by statement (io.cc; ReadMGBS.cpp,
@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <set>
+#include <map>
 #include <string>
 
 namespace patch {
@@ -22,6 +24,8 @@ namespace {
 // Generous for real patches, and small enough that a few bytes of a bogus
 // file cannot make a reader allocate more than a few megabytes.
 constexpr int kMaxSides = 64, kMaxDegree = 50, kMaxLayers = 25, kMaxKnots = 100000;
+// An S-patch net grows fast with sides and depth (5 sides, depth 8: 495 points).
+constexpr int kMaxSPatchDepth = 20, kMaxSPatchPoints = 20000;
 
 // A cursor over whitespace-separated numbers that knows its line, for messages.
 class Reader {
@@ -196,6 +200,50 @@ PatchModel readGBP(Reader& in) {
         if (j < layers) at(i - 1, d - k, j) = p;
         else if (d - j < layers) at(i + 1, k, d - j) = p;
       }
+  return model;
+}
+
+// transfinite (loadSPatch): "<#sides> <depth>", then for every control point
+// its index — one entry per side, summing to the depth — and its position.
+// The points may come in any order; every index once.
+PatchModel readSP(Reader& in) {
+  PatchModel model;
+  const int n = in.count("the number of sides", 3, kMaxSides);
+  const int d = in.count("the depth", 1, kMaxSPatchDepth);
+  // The number of indices: the binomial coefficient (n + d - 1 over d).
+  double count = 1;
+  for (int k = 1; k <= d; ++k) count = count * (n - 1 + k) / k;
+  if (!(count <= kMaxSPatchPoints))
+    in.fail("an S-patch of " + std::to_string(n) + " sides and depth " + std::to_string(d) +
+            " has more control points than this viewer takes (" + std::to_string(kMaxSPatchPoints) + ")");
+  SPatchNet& net = model.spatch.emplace();
+  net.depth = d;
+  std::set<std::vector<int>> seen;
+  for (int k = 0; k < int(std::round(count)); ++k) {
+    std::vector<int> index;
+    int sum = 0;
+    for (int i = 0; i < n; ++i) sum += index.emplace_back(in.count("an index of a control point", 0, d));
+    if (sum != d) in.fail("the entries of an index must sum to the depth");
+    if (!seen.insert(index).second) in.fail("an index occurs twice");
+    net.indices.push_back(std::move(index));
+    net.points.push_back(in.point());
+  }
+  // The boundary curves: side i from corner i - 1 to corner i (see SPatchNet).
+  std::map<std::vector<int>, std::size_t> numbers;
+  for (std::size_t k = 0; k < net.indices.size(); ++k) numbers.emplace(net.indices[k], k);
+  auto& loop = model.loops.emplace_back();
+  for (int i = 0; i < n; ++i) {
+    Side& side = loop.emplace_back();
+    side.degree = d;
+    side.knots = bezierKnots(d);
+    auto& row = side.rows.emplace_back();
+    for (int j = 0; j <= d; ++j) {
+      std::vector<int> index(std::size_t(n), 0);
+      index[std::size_t((i + n - 1) % n)] += d - j;
+      index[std::size_t(i)] += j;
+      row.push_back(net.points[numbers.at(index)]);
+    }
+  }
   return model;
 }
 
@@ -382,7 +430,7 @@ struct Format {
   std::string_view name;
   PatchModel (*read)(Reader&);
 };
-constexpr Format kFormats[] = {{"lop", readLOP},   {"gbp", readGBP}, {"mgbs", readMGBS},
+constexpr Format kFormats[] = {{"lop", readLOP},   {"gbp", readGBP}, {"sp", readSP},   {"mgbs", readMGBS},
                                {"gbs", readGBS},   {"cgb", readCGB}, {"mlp", readMLP},
                                {"ngbs", readNGBS}};
 
@@ -402,7 +450,7 @@ PatchModel load(std::string_view data, std::string_view format) {
     return model;
   }
   throw af::Error("unknown patch format '" + std::string(format) +
-                  "' (expected lop, gbp, mgbs, gbs, ngbs, cgb or mlp)");
+                  "' (expected lop, gbp, sp, mgbs, gbs, ngbs, cgb or mlp)");
 }
 
 }  // namespace patch

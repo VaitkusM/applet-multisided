@@ -19,7 +19,8 @@ std::vector<DomainType> domains(PatchType type) {
     case PatchType::Elastic:
     case PatchType::Harmonic:
     case PatchType::GeneralizedBezier:
-    case PatchType::HybridGB: return {Regular, Circular, Angular};
+    case PatchType::HybridGB:
+    case PatchType::SPatch: return {Regular, Circular, Angular};
     default: break;  // the curved domain is computed from the ribbons
   }
   return {};
@@ -60,6 +61,9 @@ std::vector<ParamType> parameterizations(PatchType type) {
     case PatchType::Midpoint:
     case PatchType::GeneralizedBezier:
     case PatchType::HybridGB: return {Barycentric, MeanValue, ConstrainedBarycentric};
+    // An S-patch is defined on barycentric coordinates themselves: one entry
+    // per kind (those of ConstrainedBarycentric are the Wachspress ones).
+    case PatchType::SPatch: return {Barycentric, MeanValue};
     default: break;
   }
   return {};
@@ -76,7 +80,8 @@ Settings defaults(const PatchModel& model) {
   const auto types = availableTypes(model);
   const auto offers = [&](PatchType type) { return std::find(types.begin(), types.end(), type) != types.end(); };
   Settings settings;
-  settings.type = offers(PatchType::GeneralizedBezier) ? PatchType::GeneralizedBezier
+  settings.type = offers(PatchType::SPatch)              ? PatchType::SPatch
+                  : offers(PatchType::GeneralizedBezier) ? PatchType::GeneralizedBezier
                   : offers(PatchType::CurvedDomainGBS) ? PatchType::CurvedDomainGBS
                                                        : PatchType::Midpoint;
   if (!overCurvedDomain(settings.type)) {

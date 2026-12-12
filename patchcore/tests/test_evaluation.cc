@@ -174,10 +174,11 @@ void checkFields(const Evaluation& e) {
       const auto blend = e.field({FieldId::SideBlend, l, i});
       for (std::size_t v = 0; v < vertices; ++v) total[v] += blend[v];
     }
-  // The biharmonic surface is not blended: it has the local parameters only.
+  // Patches that are not blends of their sides (the discrete surfaces, the
+  // elastic patch, the S-patch) have the local parameters — and the S-patch
+  // the blends of its control points.
   if (!e.has(FieldId::SideBlend)) {
     CHECK_FALSE(e.has(FieldId::Deficiency));
-    CHECK_FALSE(e.has(FieldId::ControlBlend));
     CHECK_THROWS_AS(e.field({FieldId::SideBlend, 0, 0}), af::Error);
     CHECK_THROWS_AS(e.field({FieldId::Deficiency}), af::Error);
     return;
@@ -217,7 +218,8 @@ TEST_CASE("every offered combination evaluates, interpolates the boundary and ha
         checkFields(*evaluation);
         // (Not blends of their sides: the discrete surfaces and the elastic patch.)
         CHECK(evaluation->has(FieldId::SideBlend) ==
-              (type != PatchType::CurvedDomainBiharmonic && type != PatchType::Elastic && type != PatchType::Harmonic));
+              (type != PatchType::CurvedDomainBiharmonic && type != PatchType::Elastic && type != PatchType::Harmonic &&
+               type != PatchType::SPatch));
         CHECK(evaluation->has(FieldId::Deficiency) ==
               (type == PatchType::Midpoint || type == PatchType::GeneralizedBezier || type == PatchType::HybridGB ||
                (overCurvedDomain(type) && type != PatchType::CurvedDomainBiharmonic)));
@@ -841,9 +843,11 @@ TEST_CASE("defaults") {
     const PatchModel model = samples::load(sample.file);
     const Settings settings = defaults(model);
     const std::string file = sample.file;
-    const bool isNet = file.ends_with(".gbp"), isCurves = file.ends_with(".lop");
-    CHECK(settings.type ==
-          (isNet ? PatchType::GeneralizedBezier : isCurves ? PatchType::Midpoint : PatchType::CurvedDomainGBS));
+    const bool isNet = file.ends_with(".gbp"), isCurves = file.ends_with(".lop"), isSPatch = file.ends_with(".sp");
+    CHECK(settings.type == (isSPatch   ? PatchType::SPatch
+                            : isNet    ? PatchType::GeneralizedBezier
+                            : isCurves ? PatchType::Midpoint
+                                       : PatchType::CurvedDomainGBS));
     CHECK_NOTHROW(Evaluator().evaluate(model, settings));
   }
   CHECK(domains(PatchType::CurvedDomainGBS).empty());

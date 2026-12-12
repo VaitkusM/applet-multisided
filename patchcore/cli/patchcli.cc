@@ -17,7 +17,7 @@ namespace {
 
 const char* const kUsage =
     "usage: patchcli <file> [options]\n"
-    "  <file>               .lop, .gbp, .mgbs, .gbs, .ngbs, .cgb or .mlp\n"
+    "  <file>               .lop, .gbp, .sp, .mgbs, .gbs, .ngbs, .cgb or .mlp\n"
     "  --type <t>           sb | gc | mp | gb | cdgbs | template | hybrid | biharmonic\n"
     "                       (default: the model's default type; the last four generate\n"
     "                       the ribbons of a curve loop first)\n"

@@ -30,6 +30,7 @@ inline constexpr std::array kTypeNames{
     Name{"Harmonic", "harmonic"},
     Name{"Generalized Bezier", "generalizedBezier"},
     Name{"Hybrid GB", "hybridGB"},
+    Name{"S-patch", "sPatch"},
     Name{"Curved-domain GBS", "curvedDomainGBS"},
     Name{"Template GBS", "templateGBS"},
     Name{"Hybrid GBS", "hybridGBS"},
@@ -69,6 +70,10 @@ inline constexpr std::array<const char*, kTypeNames.size()> kTypeNotes{
     "two rows of every side replaced by the transfinite ribbon along its boundary curve.\n"
     "Of the net it uses the boundary curves, the control points from the third row on that\n"
     "have a weight, and the central point.",
+    // SPatch
+    "S-patch (Loop and DeRose; transfinite): a control net over the simplex; the blend\n"
+    "function of a control point is the Bernstein polynomial of its index in the barycentric\n"
+    "coordinates of the domain polygon.",
     // CurvedDomainGBS
     "Generalized B-spline patch over a curved domain (libcdgbs): B-spline ribbons blended\n"
     "over a domain developed from the boundary, with holes.",
@@ -156,12 +161,12 @@ E parse(const af::Json& value, const std::array<Name, N>& names, const char* wha
 
 // --- Constants ----------------------------------------------------------------------
 
-inline constexpr const char* kPatchFiles = ".lop,.gbp,.mgbs,.gbs,.ngbs,.cgb,.mlp";
+inline constexpr const char* kPatchFiles = ".lop,.gbp,.sp,.mgbs,.gbs,.ngbs,.cgb,.mlp";
 inline constexpr const char* kOtherFiles = ".obj,.ply,.stl,.off,.bzr";
 inline constexpr const char* kSamples[] = {
     "cagd86.gbp",   "cagd86.lop", "pocket6sided.lop", "Pocket6.gbp",      "patch-1.mgbs",
     "DoubleVB.gbs", "Pocket.cgb", "pd-pocket.mgbs",   "VShape_hole.mgbs", "threeloops.mlp",
-    "VShape.ngbs",
+    "VShape.ngbs",  "cagd86.sp",
 };
 
 // While a boundary control point is dragged, the whole patch is rebuilt on
@@ -251,7 +256,7 @@ inline constexpr const char* kHelp =
     "medial template, where the sides share points, the colour tells the "
     "role: corner blocks red, the outer two rows green, the interior yellow, "
     "the middle row blue. Sizes and colours can be changed in the View tab.\n\n"
-    "Files: curve loops (.lop), Generalized Bezier nets (.gbp), ribbon files "
+    "Files: curve loops (.lop), Generalized Bezier nets (.gbp), S-patch nets (.sp), ribbon files "
     "(.mgbs .gbs .ngbs .cgb .mlp); meshes (.obj .ply .stl .off) and Bezier surfaces "
     "(.bzr) are shown as in a plain viewer. Drop a file onto the page or use "
     "File > Open. File > Recent lists the files opened lately, also in earlier "

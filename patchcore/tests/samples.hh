@@ -42,6 +42,7 @@ inline const std::vector<Sample> kSamples{
     {"pocket6sided.lop", 1, 6, kTransfinite},
     {"cagd86.gbp", 1, 5, with(with(kTransfinite, {PatchType::GeneralizedBezier, PatchType::HybridGB}), kCurved)},
     {"Pocket6.gbp", 1, 6, with(with(kTransfinite, {PatchType::GeneralizedBezier, PatchType::HybridGB}), kCurved)},
+    {"cagd86.sp", 1, 5, with(kTransfinite, {PatchType::SPatch})},
     {"patch-1.mgbs", 1, 4, with(kTransfinite, kCurved)},
     {"pd-pocket.mgbs", 1, 8, with(kTransfinite, kCurved)},  // two smooth corners
     {"DoubleVB.gbs", 1, 8, with(kTransfinite, kCurved)},

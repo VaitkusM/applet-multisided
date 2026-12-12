@@ -2,6 +2,7 @@
 #include "bridge.hh"
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include <tuple>
 
@@ -13,6 +14,124 @@ Geometry::BSCurve boundaryCurve(const Side& side) {
   for (const af::Vec3& p : side.rows[0]) points.push_back(toGeom(p));
   return {std::size_t(side.degree), side.knots, points};
 }
+
+namespace {
+
+// --- S-patch nets (PatchModel::spatch) ------------------------------------------
+
+// How many steps the control point with this index is from the boundary curve
+// of side `side`: what its index has elsewhere than at side - 1 and side.
+int spatchLayer(const std::vector<int>& index, int depth, int side) {
+  const int n = int(index.size());
+  return depth - index[std::size_t((side + n - 1) % n)] - index[std::size_t(side)];
+}
+// ... and from the nearest boundary curve.
+int spatchLayer(const std::vector<int>& index, int depth) {
+  int nearest = depth;
+  for (int side = 0; side < int(index.size()); ++side) nearest = std::min(nearest, spatchLayer(index, depth, side));
+  return nearest;
+}
+
+// The class of a control point, as that of a point of a Generalized Bezier
+// net: by the number of sides it is within one row of.
+NetClass spatchClass(const std::vector<int>& index, int depth) {
+  int near = 0;
+  for (int side = 0; side < int(index.size()); ++side) near += spatchLayer(index, depth, side) <= 1;
+  return near >= 2 ? NetClass::Corner : near == 1 ? NetClass::Outer : NetClass::Interior;
+}
+
+// The index of Bezier point `column` of the boundary curve of side `side`.
+std::vector<int> spatchBoundaryIndex(int n, int depth, int side, int column) {
+  std::vector<int> index(std::size_t(n), 0);
+  index[std::size_t((side + n - 1) % n)] += depth - column;
+  index[std::size_t(side)] += column;
+  return index;
+}
+
+// Where each index is in SPatchNet::points.
+std::map<std::vector<int>, std::size_t> spatchNumbers(const SPatchNet& net) {
+  std::map<std::vector<int>, std::size_t> numbers;
+  for (std::size_t k = 0; k < net.indices.size(); ++k) numbers.emplace(net.indices[k], k);
+  return numbers;
+}
+
+// The edges of the control net, as pairs of point numbers: from every point
+// to those one step on — a unit of the index moved from an entry to the next.
+// (The boundary polygons are among them.)
+std::vector<std::pair<std::size_t, std::size_t>> spatchEdges(const SPatchNet& net) {
+  std::vector<std::pair<std::size_t, std::size_t>> edges;
+  const auto numbers = spatchNumbers(net);
+  for (std::size_t a = 0; a < net.indices.size(); ++a) {
+    const std::size_t n = net.indices[a].size();
+    for (std::size_t k = 0; k < n; ++k) {
+      if (net.indices[a][k] < 1) continue;
+      std::vector<int> next = net.indices[a];
+      --next[k];
+      ++next[(k + 1) % n];
+      if (const auto b = numbers.find(next); b != numbers.end()) edges.emplace_back(a, b->second);
+    }
+  }
+  return edges;
+}
+
+// Copies the boundary control points between the net and the sides, which
+// both store them (see SPatchNet).  The model is well-formed.
+void spatchToSides(PatchModel& model) {
+  const SPatchNet& net = *model.spatch;
+  const auto numbers = spatchNumbers(net);
+  const int n = int(model.loops[0].size());
+  for (int side = 0; side < n; ++side)
+    for (int column = 0; column <= net.depth; ++column)
+      model.loops[0][std::size_t(side)].rows[0][std::size_t(column)] =
+          net.points[numbers.at(spatchBoundaryIndex(n, net.depth, side, column))];
+}
+void sidesToSPatch(PatchModel& model) {
+  SPatchNet& net = *model.spatch;
+  const auto numbers = spatchNumbers(net);
+  const int n = int(model.loops[0].size());
+  for (int side = 0; side < n; ++side)
+    for (int column = 0; column <= net.depth; ++column)
+      net.points[numbers.at(spatchBoundaryIndex(n, net.depth, side, column))] =
+          model.loops[0][std::size_t(side)].rows[0][std::size_t(column)];
+}
+
+// What is wrong with the S-patch net of a model whose loops are sound ("" if nothing).
+std::string spatchDefect(const PatchModel& model) {
+  const SPatchNet& net = *model.spatch;
+  if (model.loops.size() != 1 || model.loops[0].size() < 3) return "an S-patch has one loop of at least 3 sides";
+  const std::size_t n = model.loops[0].size();
+  if (net.depth < 1) return "the depth of an S-patch must be at least 1";
+  if (net.indices.size() != net.points.size()) return "the S-patch net has not one index per control point";
+  // The number of indices: the binomial coefficient (n + d - 1 over d).
+  double count = 1;
+  for (int k = 1; k <= net.depth; ++k) count = count * double(n - 1 + std::size_t(k)) / k;
+  if (double(net.points.size()) != std::round(count)) return "the S-patch net has not one control point per index";
+  for (std::size_t k = 0; k < net.indices.size(); ++k) {
+    const std::vector<int>& index = net.indices[k];
+    if (index.size() != n) return "an index of the S-patch net has not one entry per side";
+    int sum = 0;
+    for (int entry : index) {
+      if (entry < 0) return "an index of the S-patch net has a negative entry";
+      sum += entry;
+    }
+    if (sum != net.depth) return "the entries of an index of the S-patch net do not sum to its depth";
+    if (!net.points[k].allFinite()) return "a control point of the S-patch net is not finite";
+  }
+  const auto numbers = spatchNumbers(net);
+  if (numbers.size() != net.indices.size()) return "an index of the S-patch net occurs twice";
+  for (std::size_t side = 0; side < n; ++side) {
+    const Side& curve = model.loops[0][side];
+    if (curve.closed || curve.degree != net.depth || curve.columns() != net.depth + 1)
+      return "the sides of an S-patch are Bezier curves of its depth";
+    for (int column = 0; column <= net.depth; ++column)
+      if (curve.rows[0][std::size_t(column)] !=
+          net.points[numbers.at(spatchBoundaryIndex(int(n), net.depth, int(side), column))])
+        return "the boundary curves are not those of the S-patch net";
+  }
+  return {};
+}
+
+}  // namespace
 
 std::string defect(const PatchModel& model) {
   if (model.loops.empty()) return "the patch has no boundary loop";
@@ -69,6 +188,7 @@ std::string defect(const PatchModel& model) {
         !finite(scalars.knots) || !finite(scalars.alpha) || !finite(scalars.beta))
       return "the scalar functions of side " + std::to_string(i) + " are inconsistent";
   }
+  if (model.spatch) return spatchDefect(model);
   return {};
 }
 
@@ -113,6 +233,7 @@ std::vector<PatchType> availableTypes(const PatchModel& model) {
     types = {PatchType::SideBased,       PatchType::GeneralizedCoons, PatchType::Midpoint, PatchType::CompositeRibbon,
              PatchType::C0Coons,         PatchType::Elastic,          PatchType::Harmonic};
   if (hasBezierNet(model)) types.insert(types.end(), {PatchType::GeneralizedBezier, PatchType::HybridGB});
+  if (model.spatch) types.push_back(PatchType::SPatch);
   const auto isRibbon = [](const Side& side) { return side.rows.size() >= 2; };
   if (std::all_of(model.loops.begin(), model.loops.end(),
                   [&](const auto& loop) { return std::all_of(loop.begin(), loop.end(), isRibbon); }))
@@ -243,6 +364,10 @@ std::vector<Handle> handles(const PatchModel& model, PatchType type) {
   std::vector<Handle> result;
   const auto available = availableTypes(model);
   if (std::find(available.begin(), available.end(), type) == available.end()) return result;
+  if (type == PatchType::SPatch) {
+    for (std::size_t k = 0; k < model.spatch->points.size(); ++k) result.push_back({Handle::Net, 0, 0, 0, int(k)});
+    return result;
+  }
 
   const int loops = overCurvedDomain(type) ? int(model.loops.size()) : 1;
   const auto shown = [&](const Ref& r) { return r.row == 0 || !isTransfinite(type); };
@@ -276,6 +401,10 @@ af::Vec3 position(const PatchModel& model, const Handle& handle) {
     case Handle::Midpoint:
       if (model.midpoint) return *model.midpoint;
       break;
+    case Handle::Net:
+      if (model.spatch && handle.column >= 0 && std::size_t(handle.column) < model.spatch->points.size())
+        return model.spatch->points[std::size_t(handle.column)];
+      break;
   }
   throw af::Error("the patch has no such handle");
 }
@@ -291,6 +420,16 @@ Change move(PatchModel& model, const Handle& handle, const af::Vec3& to) {
     model.net->center = to;
     return Change::Interior;
   }
+  if (handle.kind == Handle::Net) {
+    if (!model.spatch || handle.column < 0 || std::size_t(handle.column) >= model.spatch->points.size())
+      throw af::Error("the patch has no such handle");
+    SPatchNet& net = *model.spatch;
+    net.points[std::size_t(handle.column)] = to;
+    // A point of a boundary curve is a point of a side (or of two) as well.
+    if (spatchLayer(net.indices[std::size_t(handle.column)], net.depth) > 0) return Change::Interior;
+    spatchToSides(model);
+    return Change::Boundary;
+  }
   const Ref ref{handle.loop, handle.side, handle.row, handle.column};
   at(model, ref);  // throws if there is no such point
   Change change = Change::Interior;
@@ -298,11 +437,19 @@ Change move(PatchModel& model, const Handle& handle, const af::Vec3& to) {
     model.loops[std::size_t(r.loop)][std::size_t(r.side)].rows[std::size_t(r.row)][std::size_t(r.column)] = to;
     if (r.row == 0) change = Change::Boundary;
   }
+  // The boundary curves of an S-patch are part of its net.
+  if (model.spatch && change == Change::Boundary) sidesToSPatch(model);
   return change;
 }
 
 std::vector<af::Vec3> controlNet(const PatchModel& model, PatchType type) {
   std::vector<af::Vec3> segments;
+  if (type == PatchType::SPatch) {
+    if (!model.spatch) return segments;
+    for (const auto& [a, b] : spatchEdges(*model.spatch))
+      segments.insert(segments.end(), {model.spatch->points[a], model.spatch->points[b]});
+    return segments;
+  }
   forEachNetSegment(model, type, [&](std::size_t l, std::size_t s, const NetPoint& a, const NetPoint& b) {
     const auto& rows = model.loops[l][s].rows;
     segments.insert(segments.end(), {rows[a.row][a.column], rows[b.row][b.column]});
@@ -351,8 +498,20 @@ std::vector<int> sidesOf(const PatchModel& model, const Handle& handle) {
   return sides;
 }
 
+int layer(const PatchModel& model, const Handle& handle) {
+  if (handle.kind == Handle::Control) return handle.row;
+  if (handle.kind == Handle::Net && model.spatch && handle.column >= 0 &&
+      std::size_t(handle.column) < model.spatch->indices.size())
+    return spatchLayer(model.spatch->indices[std::size_t(handle.column)], model.spatch->depth);
+  return 1;
+}
+
 int group(const PatchModel& model, PatchType type, const Handle& handle) {
   if (handle.kind == Handle::Midpoint) return -1;
+  if (handle.kind == Handle::Net) {
+    if (!model.spatch || handle.column < 0 || std::size_t(handle.column) >= model.spatch->indices.size()) return -1;
+    return int(spatchClass(model.spatch->indices[std::size_t(handle.column)], model.spatch->depth));
+  }
   if (grouping(type) == Grouping::Ribbon) return ribbonIndex(model, handle.loop, handle.side);
   const int degree = model.net ? model.net->degree : 0;
   if (handle.kind == Handle::Center) return int(bezierCenterClass(degree));
@@ -361,6 +520,13 @@ int group(const PatchModel& model, PatchType type, const Handle& handle) {
 
 std::vector<int> controlNetGroups(const PatchModel& model, PatchType type) {
   std::vector<int> groups;
+  if (type == PatchType::SPatch) {
+    if (!model.spatch) return groups;
+    const SPatchNet& net = *model.spatch;
+    for (const auto& [a, b] : spatchEdges(net))
+      groups.push_back(int(edgeClass(spatchClass(net.indices[a], net.depth), spatchClass(net.indices[b], net.depth))));
+    return groups;
+  }
   const bool byClass = grouping(type) == Grouping::Class;
   const int degree = model.net ? model.net->degree : 0;
   const auto pointClass = [&](const NetPoint& p) { return bezierNetClass(degree, int(p.column), int(p.row)); };
@@ -372,6 +538,13 @@ std::vector<int> controlNetGroups(const PatchModel& model, PatchType type) {
 
 std::vector<int> controlNetRows(const PatchModel& model, PatchType type) {
   std::vector<int> rows;
+  if (type == PatchType::SPatch) {
+    if (!model.spatch) return rows;
+    const SPatchNet& net = *model.spatch;
+    for (const auto& [a, b] : spatchEdges(net))
+      rows.push_back(std::max(spatchLayer(net.indices[a], net.depth), spatchLayer(net.indices[b], net.depth)));
+    return rows;
+  }
   forEachNetSegment(model, type, [&](std::size_t, std::size_t, const NetPoint&, const NetPoint& b) {
     rows.push_back(int(b.row));  // the second end is never in the lower row
   });

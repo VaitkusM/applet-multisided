@@ -172,7 +172,9 @@ TEST_CASE("move: the loop stays closed, and the change is classified") {
       const af::Vec3 to = position(model, handle) + offset;
       const Change change = move(model, handle, to);
       CHECK(position(model, handle) == to);
-      CHECK(change == (handle.kind == Handle::Control && handle.row == 0 ? Change::Boundary : Change::Interior));
+      // (A point of a boundary curve: row 0 of a side, or layer 0 of an S-patch net.)
+      const bool onBoundary = (handle.kind == Handle::Control || handle.kind == Handle::Net) && layer(model, handle) == 0;
+      CHECK(change == (onBoundary ? Change::Boundary : Change::Interior));
     }
     // Every handle moved once by the same offset: if shared points had not
     // moved together, the corners would have come apart.

@@ -45,6 +45,11 @@ enum class PatchType {
   /// row on that have a weight (those between the diagonals of a side), and
   /// the central point; the others have no effect and are no handles.
   HybridGB,
+  /// The S-patch (Loop and DeRose): a control net over the simplex, with the
+  /// Bernstein polynomials of the barycentric coordinates of the domain
+  /// polygon as blend functions (transfinite's SurfaceSPatch).  For models
+  /// with PatchModel::spatch.
+  SPatch,
   CurvedDomainGBS,    ///< Generalized B-spline patch over a curved domain (libcdgbs)
   /// The same ribbons and curved domain, with an interior control structure
   /// from the medial-axis template of the domain (libcdgbs):
@@ -132,6 +137,23 @@ struct BezierNet {
   af::Vec3 center = af::Vec3::Zero();  ///< central control point
 };
 
+/// The control net of an S-patch with n sides and depth (degree) d: one
+/// control point for every index (i_0, ..., i_{n-1}) of non-negative whole
+/// numbers that sum to d.
+///
+/// Entry k of an index belongs to the corner where side k ends and side k + 1
+/// begins — vertex k of the domain polygon, whose barycentric coordinate is
+/// raised to that power.  The control point at d * e_k is that corner, and
+/// the points whose index has entries at k - 1 and k only are the Bezier
+/// points of side k: column j of its boundary curve has (d - j) at k - 1 and
+/// j at k.  These are also stored in the sides, loops[0][k].rows[0], like
+/// the boundary of any model; move() keeps the two in step.
+struct SPatchNet {
+  int depth = 0;
+  std::vector<std::vector<int>> indices;  ///< of the points, in any order; each once
+  std::vector<af::Vec3> points;
+};
+
 /// The scalar functions alpha and beta of a side with a constrained ribbon
 /// (see PatchModel::constraints): two B-splines of one degree over the same
 /// knots, on [0, 1] (libcdgbs's RibbonScalars).
@@ -156,6 +178,10 @@ struct PatchModel {
   std::vector<std::vector<Side>> loops;
   /// Present if the model is a Generalized Bezier control net (read from .gbp).
   std::optional<BezierNet> net;
+  /// Present if the model is an S-patch (read from .sp): its control net.
+  /// The sides of loop 0 are then its boundary curves, Bezier curves of
+  /// degree SPatchNet::depth with one row.
+  std::optional<SPatchNet> spatch;
   /// Midpoint patch: the point the patch passes through at the centre of its
   /// domain; nullopt = chosen automatically (see Evaluation::midpoint).
   std::optional<af::Vec3> midpoint;
@@ -209,7 +235,7 @@ std::uint64_t sideStructure(const PatchModel& model);
 
 /// True for the formats load() understands (names as returned by
 /// af::formatOf(): the file extension in lower case, without the dot):
-/// "lop", "gbp", "mgbs", "gbs", "ngbs", "cgb", "mlp".
+/// "lop", "gbp", "sp", "mgbs", "gbs", "ngbs", "cgb", "mlp".
 bool isPatchFormat(std::string_view format);
 
 /// Parses a patch file; `data` is the complete file contents.
@@ -218,6 +244,8 @@ bool isPatchFormat(std::string_view format);
 ///          normalized to [0, 1] and sides reversed where needed to make the
 ///          loop continuous, as transfinite does.
 ///  - gbp:  Generalized Bezier control net (transfinite, libcdgbs).
+///  - sp:   S-patch control net (transfinite): the number of sides and the
+///          depth, then every control point as its index and its position.
 ///  - mgbs: multi-loop B-spline ribbons, hole loops possibly closed (libcdgbs).
 ///  - gbs:  B-spline ribbons of one loop (libcdgbs); "Ribbon CP" rows are dropped.
 ///  - ngbs: multi-loop B-spline ribbons, each with the scalar functions alpha
@@ -237,6 +265,7 @@ PatchModel load(std::string_view data, std::string_view format);
 ///  - the types fromBoundaryCurves(): a single loop of 3 or more clamped
 ///    sides (only rows[0] is used; the ribbons are computed from the loop);
 ///  - GeneralizedBezier, HybridGB: a model with a `net` of consistent structure;
+///  - SPatch: a model with an S-patch net (`spatch`);
 ///  - CurvedDomainGBS, TemplateGBS, HybridGBS, CurvedDomainBiharmonic: every side has at least two
 ///    rows.  A curve loop does not qualify until generateRibbons() has been
 ///    called on it — there is no implicit ribbon generation.  (Whether the
@@ -269,8 +298,9 @@ struct Handle {
     Control,   ///< loops[loop][side].rows[row][column]
     Center,    ///< BezierNet::center
     Midpoint,  ///< PatchModel::midpoint
+    Net,       ///< SPatchNet::points[column]
   } kind = Control;
-  int loop = 0, side = 0, row = 0, column = 0;  ///< Control only
+  int loop = 0, side = 0, row = 0, column = 0;  ///< Control (all four), Net (column)
 
   bool operator==(const Handle&) const = default;
 };
@@ -280,6 +310,7 @@ struct Handle {
 ///    loop 0, and for Midpoint the midpoint if PatchModel::midpoint is set;
 ///  - GeneralizedBezier: all control points of loop 0 and the centre;
 ///  - HybridGB: of those, the ones the patch uses (see PatchType::HybridGB);
+///  - SPatch: all control points of the S-patch net (Handle::Net);
 ///  - the types overCurvedDomain(): all control points of all
 ///    loops (the ribbons; the interior control points of a template are not
 ///    part of the model until they are moved, see Evaluation::templateNet).
@@ -334,7 +365,9 @@ enum class Grouping {
   Class,   ///< by NetClass: the sides share control points (GeneralizedBezier)
 };
 constexpr Grouping grouping(PatchType type) {
-  return type == PatchType::GeneralizedBezier || type == PatchType::HybridGB ? Grouping::Class : Grouping::Ribbon;
+  return type == PatchType::GeneralizedBezier || type == PatchType::HybridGB || type == PatchType::SPatch
+             ? Grouping::Class
+             : Grouping::Ribbon;
 }
 
 /// The running number of a side over all loops: the sides of loop 0 are
@@ -346,6 +379,12 @@ int ribbonIndex(const PatchModel& model, int loop, int side);
 /// NetClass as an int under Grouping::Class.  The midpoint of a Midpoint patch
 /// belongs to no side: -1.
 int group(const PatchModel& model, PatchType type, const Handle& handle);
+
+/// How far a handle is from the boundary, in rows of the control structure:
+/// 0 for a point of a boundary curve.  The row of a control point of a side;
+/// for a point of an S-patch net the smallest number of steps to a boundary
+/// curve; 1 for the points that belong to no side (centre, midpoint).
+int layer(const PatchModel& model, const Handle& handle);
 
 /// The sides a handle belongs to, as their ribbonIndex(), ascending: the side
 /// it is named after and, for a control point that sides share (a corner; a

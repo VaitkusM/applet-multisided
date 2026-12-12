@@ -33,7 +33,7 @@ std::vector<af::Vec3> stripRow(const af::TriMesh& strip, int along, int row) {
 // The sides of `model` that `type` has ribbons for, in ribbonIndex() order.
 std::vector<const Side*> ribbonSides(const PatchModel& model, PatchType type) {
   std::vector<const Side*> sides;
-  if (type == PatchType::GeneralizedBezier) return sides;
+  if (type == PatchType::GeneralizedBezier || type == PatchType::SPatch) return sides;
   // (No cross-tangents, no ribbons to show: C0 Coons, harmonic.)
   if (fromBoundaryCurves(type) && !hasCrossTangents(type)) return sides;
   for (std::size_t l = 0; l < (isCdgbs(type) ? model.loops.size() : 1); ++l)
