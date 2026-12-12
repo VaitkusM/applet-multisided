@@ -3,6 +3,7 @@
 // the constrained ribbon, and .ngbs files — each against libcdgbs used
 // directly, in the order patchcore applies the constraints: after the domain
 // and the local parameters have been computed from the ribbons as given.
+#include "reference.hh"
 #include "samples.hh"
 
 #include <libcdgbs/SurfGBS.hpp>
@@ -33,43 +34,7 @@ bool same(const libcdgbs::RibbonScalars& a, const Scalars& b) {
                                       a.beta == b.beta && a.periodic == b.periodic);
 }
 
-// Silences what libcdgbs prints.
-struct Quiet {
-  std::streambuf *cout = std::cout.rdbuf(nullptr), *cerr = std::cerr.rdbuf(nullptr);
-  ~Quiet() {
-    std::cout.rdbuf(cout);
-    std::cerr.rdbuf(cerr);
-  }
-};
-
-bool read(SurfGBS& surf, const std::string& path, const SurfGBS::InputParams& params) {
-  const std::string format = af::formatOf(path);
-  return format == "mgbs"   ? surf.readMGBS(path, params)
-         : format == "gbs"  ? surf.readGBS(path, params)
-         : format == "ngbs" ? surf.readNGBS(path, params)
-         : format == "cgb"  ? surf.readCGB(path, params)
-         : format == "gbp"  ? surf.readGBP(path, params)
-                            : surf.readMLP(path, params);
-}
-
-// The edge length of the domain mesh that Settings::resolution stands for:
-// the mean arc length of the sides of the file, as libcdgbs reads it.
-double targetLength(const std::string& path, int resolution) {
-  SurfGBS::InputParams params;
-  params.merge_smooth_corners = false;
-  SurfGBS probe;
-  REQUIRE(read(probe, path, params));
-  double length = 0;
-  std::size_t sides = 0;
-  for (const auto& loop : probe.ribbons)
-    for (const auto& ribbon : loop) {
-      Geometry::PointVector row;
-      for (std::size_t c = 0; c < ribbon.numControlPoints()[0]; ++c) row.push_back(ribbon.controlPoint(c, 0));
-      length += Geometry::BSCurve(ribbon.basisU().degree(), ribbon.basisU().knots(), row).arcLength(0, 1);
-      ++sides;
-    }
-  return length / double(sides) / resolution;
-}
+using direct::Quiet;
 
 struct Reference {
   std::vector<af::Vec3> points;
@@ -77,27 +42,19 @@ struct Reference {
   std::vector<std::vector<libcdgbs::ConstrainedRibbonReport>> reports;
 };
 
-// libcdgbs's own way from a ribbon file to a mesh (as cdgbsReference() of
-// test_reference.cc, see there for the rounding of the boundary), with
-// `constrain` called once the local parameters exist; the constraints it sets
-// are then applied.  `params` may ask for the initial placement, which the
-// library runs at the same point.  With `options`: the template or Hybrid GBS
-// patch.
+// libcdgbs's own way from a ribbon file to a mesh (direct::prepare(), then
+// the blend functions and the evaluation), with `constrain` called once the
+// local parameters exist; the constraints it sets are then applied.  `params`
+// may ask for the initial placement, which the library runs at the same
+// point.  With `options`: the template or Hybrid GBS patch.
 Reference reference(const std::string& path, int resolution, SurfGBS::InputParams params,
                     const std::function<void(SurfGBS&)>& constrain,
                     const libcdgbs::TemplatePatchOptions* options = nullptr) {
   const Quiet quiet;
-  params.target_length = targetLength(path, resolution);
   if (options && options->kind == libcdgbs::TemplatePatchOptions::Kind::Hybrid)
     params.cross_degree = std::size_t(options->depth);
   SurfGBS surf;
-  REQUIRE(read(surf, path, params));
-  surf.compute_domain_boundary();
-  for (auto& loop : surf.domain_boundary_curves)
-    for (auto& side : loop)
-      for (Eigen::Vector3d& p : side) p = p.cast<float>().cast<double>();
-  surf.compute_domain_mesh();
-  REQUIRE(surf.compute_local_parameters());
+  direct::prepare(surf, path, resolution, params);
   if (constrain) {
     constrain(surf);
     surf.apply_constraints();
@@ -111,10 +68,7 @@ Reference reference(const std::string& path, int resolution, SurfGBS::InputParam
     REQUIRE(surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS));
   }
   Reference result;
-  for (const auto v : surf.meshSurface.vertices()) {
-    const auto& p = surf.meshSurface.point(v);
-    result.points.emplace_back(p[0], p[1], p[2]);
-  }
+  result.points = direct::surfacePoints(surf);
   result.constraints = surf.constraints;
   result.reports = surf.constraint_reports;
   return result;

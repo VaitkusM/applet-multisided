@@ -1,5 +1,6 @@
 // patchcore against the libraries used directly on the same files, and the
 // desktop build against the WebAssembly build.
+#include "reference.hh"
 #include "samples.hh"
 
 #include <io.hh>  // transfinite's readers
@@ -34,57 +35,25 @@ std::vector<af::Vec3> transfiniteReference(const char* file, int resolution) {
   return points(surface.eval(std::size_t(resolution)));
 }
 
-// libcdgbs's own way from a ribbon file to a mesh (Example.cpp), with the
-// target edge length that Settings::resolution stands for and the one step
-// patchcore adds: the domain boundary is rounded to single precision before
-// meshing (see CdgbsBackend::rebuild).  Without that step Triangle places
-// some vertices elsewhere, on this as on any other change in the last bits.
+// libcdgbs's own way from a ribbon file to a mesh (direct::prepare(), then
+// the blend functions and the evaluation).
 //
 // With `options` the result is the template or Hybrid GBS patch of
 // libcdgbs::evaluateTemplatePatchMesh() instead (the ribbons loaded with the
 // depth as their cross-degree for the Hybrid kind, as that asks for), and
 // `net`, if given, receives the control point of every template vertex as
-// libcdgbs::writeTemplateOBJ() draws the net.
+// libcdgbs::writeTemplateOBJ() draws the net.  `params`: the library's
+// defaults unless given.
 std::vector<af::Vec3> cdgbsReference(const std::string& file, int resolution,
                                      std::vector<std::array<double, 2>>& hWidths,
                                      const libcdgbs::TemplatePatchOptions* options = nullptr,
-                                     std::vector<af::Vec3>* net = nullptr) {
+                                     std::vector<af::Vec3>* net = nullptr,
+                                     libcdgbs::SurfGBS::InputParams params = {}) {
   using libcdgbs::SurfGBS;
-  const auto read = [&](SurfGBS& surf, const SurfGBS::InputParams& params) {
-    const std::string format = af::formatOf(file), path = samples::path(file);
-    return format == "mgbs"  ? surf.readMGBS(path, params)
-           : format == "gbs" ? surf.readGBS(path, params)
-           : format == "cgb" ? surf.readCGB(path, params)
-           : format == "gbp" ? surf.readGBP(path, params)
-                             : surf.readMLP(path, params);
-  };
-  SurfGBS::InputParams params;  // the library's defaults
-  // The mean side length, from the file as libcdgbs reads it.
-  params.merge_smooth_corners = false;
-  SurfGBS probe;
-  REQUIRE(read(probe, params));
-  double length = 0;
-  std::size_t sides = 0;
-  for (const auto& loop : probe.ribbons)
-    for (const auto& ribbon : loop) {
-      Geometry::PointVector row;
-      for (std::size_t c = 0; c < ribbon.numControlPoints()[0]; ++c) row.push_back(ribbon.controlPoint(c, 0));
-      length += Geometry::BSCurve(ribbon.basisU().degree(), ribbon.basisU().knots(), row).arcLength(0, 1);
-      ++sides;
-    }
-  params = SurfGBS::InputParams();
-  params.target_length = length / double(sides) / resolution;
   if (options && options->kind == libcdgbs::TemplatePatchOptions::Kind::Hybrid)
     params.cross_degree = std::size_t(options->depth);
-
   SurfGBS surf;
-  REQUIRE(read(surf, params));
-  surf.compute_domain_boundary();
-  for (auto& loop : surf.domain_boundary_curves)
-      for (auto& side : loop)
-        for (Eigen::Vector3d& p : side) p = p.cast<float>().cast<double>();
-  surf.compute_domain_mesh();
-  REQUIRE(surf.compute_local_parameters());
+  direct::prepare(surf, samples::path(file), resolution, params);
   surf.compute_blend_functions();
   if (options) {
     libcdgbs::TemplatePatch patch;
@@ -110,22 +79,10 @@ std::vector<af::Vec3> cdgbsReference(const std::string& file, int resolution,
     REQUIRE(surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS));
   }
   for (const auto& loop : surf.h_widths) hWidths.insert(hWidths.end(), loop.begin(), loop.end());
-  std::vector<af::Vec3> result;
-  for (const auto v : surf.meshSurface.vertices()) {
-    const auto& p = surf.meshSurface.point(v);
-    result.emplace_back(p[0], p[1], p[2]);
-  }
-  return result;
+  return direct::surfacePoints(surf);
 }
 
-// Silences what libcdgbs prints while the reference runs.
-struct QuietStdout {
-  std::streambuf *cout = std::cout.rdbuf(nullptr), *cerr = std::cerr.rdbuf(nullptr);
-  ~QuietStdout() {
-    std::cout.rdbuf(cout);
-    std::cerr.rdbuf(cerr);
-  }
-};
+using QuietStdout = direct::Quiet;
 
 }  // namespace
 
