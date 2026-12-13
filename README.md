@@ -239,7 +239,36 @@ Julia like every applet of the framework
 [scripting](https://github.com/VaitkusM/applet-framework/blob/main/docs/scripting.md)).
 Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
 `patch.inspect`, `patch.examine`, `patch.net`, `patch.constraints`,
-`patch.constrain`, `patch.move`, `patch.recent`, `patch.messages` and `patch.field`; `af.call('help')` describes them. The handles of the object
+`patch.constrain`, `patch.move`, `patch.recent`, `patch.messages` and `patch.field`.
+
+The quickest way to try them is the Python console of the applet itself:
+add `?python` to its address
+(<https://vaitkusm.github.io/applet-multisided/?python>), where `app` is the
+applet. Ask it how the commands are used:
+
+```python
+app.help()                 # how a command is called, and the list of commands
+app.help("patch.set")      # one command: its arguments, what it returns, an example
+app.help("patch")          # the same for all commands with "patch" in the name
+```
+
+A command takes its arguments as a dict; what it returns is the value of the
+call, and arrays come back when asked for:
+
+```python
+app.call("patch.sample", {"name": "DoubleVB.gbs"})               # load a sample
+app.call("patch.set", {"type": "biharmonic", "resolution": 40})  # only what is named changes
+info = app.call("patch.info")                                     # a dict
+info["sides"], info["types"]
+_, arrays = app.call("patch.field", {"field": "h", "side": 0}, return_arrays=True)
+arrays["values"]                                                  # one number per vertex
+_, mesh = app.call("mesh.get", {"name": "patch"}, return_arrays=True)
+mesh["points"], mesh["triangles"]                                 # the surface
+```
+
+In the browser's developer console the same commands are
+`af.call('patch.set', {type: 'biharmonic'})`, and `af.help('patch.set')`
+describes one. The handles of the object
 "control points" are the ones on screen, numbered in that order: control
 points, then the template net, then the control vectors. A side that gets
 scaled or sheared takes the control points it has to itself out of them (unless

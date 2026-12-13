@@ -131,7 +131,10 @@ void Multisided::syncLevelText() {
 }
 
 void Multisided::addCommands() {
-  af::commands().add("patch.sample", "Load a bundled sample: {name}.", [this](const af::Json& args, const af::Arrays&) {
+  af::commands().add("patch.sample", R"(Load one of the bundled samples.
+Arguments:
+  name: string - "cagd86.gbp", "cagd86.lop", "cagd86.sp", "pocket6sided.lop", "Pocket6.gbp", "patch-1.mgbs", "DoubleVB.gbs", "Pocket.cgb", "pd-pocket.mgbs", "VShape_hole.mgbs", "VShape.ngbs" or "threeloops.mlp"
+Example: {"name": "DoubleVB.gbs"})", [this](const af::Json& args, const af::Arrays&) {
     load(sample(args.at("name").get<std::string>()), true);
     requestRedraw();
     return af::Reply{};
@@ -139,12 +142,30 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.info",
-      "Get {file, type, category (of the type: polygonalRibbons|polygonalControlPoints|curvedRibbons|"
-      "curvedControlPoints), domain, parameterization, resolution, types, sides, vertices, triangles, handles, hWidths, "
-      "deformParameters, deformValue, deformPerSide, deformValues (in effect, one per side; 0.5: not deformed), "
-      "depth, templateType, interior, netPoints, interiorPoints, placedPoints (the types with a template), "
-      "constrainedSides, deficiency: [min, max] | null, "
-      "isolines, seconds, warning}.",
+      R"(Get the patch that is shown and its settings. The surface itself is the mesh "patch" (mesh.get), its control points are the handles of the object "control points" (object.handles, patch.move). An error if no patch is loaded.
+Returns:
+  file: string - the file it came from
+  type: string - the patch type, as patch.set takes it
+  types: list of strings - the types this file can be shown as
+  category: string - of the type: polygonalRibbons, polygonalControlPoints, curvedRibbons or curvedControlPoints
+  domain, parameterization: strings - as patch.set takes them (they count for the types over a polygonal domain)
+  resolution: integer
+  sides: integer - the number of sides, over all loops
+  vertices, triangles: integers - the size of the surface mesh
+  handles: integer - the number of control points that can be moved
+  hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
+  deformParameters, deformValue, deformPerSide: as patch.set takes them
+  deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
+  spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
+  depth, templateType, interior: as patch.set takes them (the types with a template only, as the next three)
+  netPoints: integer - control points of the template net
+  interiorPoints: integer - those of them that can be placed
+  placedPoints: integer - those placed by hand
+  constrainedSides: integer - sides whose ribbon is scaled or sheared (patch.constraints)
+  deficiency: [min, max] - of the weight deficiency while its iso-lines are shown, else nothing
+  isolines: object - the number of iso-line segments drawn at the moment, for h, s, sideBlend, controlBlend and deficiency
+  seconds: number - how long the last evaluation took
+  warning: string - what the libraries noted on this patch, empty if nothing)",
       [this](const af::Json&, const af::Arrays&) {
         requirePatch();
         af::Reply reply;
@@ -191,14 +212,33 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.set",
-      "Set any of {type, domain, parameterization, resolution, baseRefinedMu, displacement, mergeSmoothCorners, "
-      "deformParameters, deformValue (0 ... 1; the deformation of the local parameters, off by default), "
-      "deformPerSide, deformValues: [value per side, ...] (0 ... 1 each, 0.5 leaves a side as it is), "
-      "hWidths: off|automatic|manual, hWidthAngle, hWidthRatio, hWidthValues: [[previous, next], ...]}; for the "
-      "types with a template also {depth: 4 ... 10, templateType: auto|bezier|bspline, interior: smoothing|"
-      "elevation|gbsGuide|biharmonicGuide, resetInterior: true (forget the interior control points placed by "
-      "hand)}; for constrained ribbons {constraintForm: exact|approximate, ng1Tolerance: degrees, "
-      "ng1Refinements: 0 ... 6, ng1KeepEndDerivatives: bool}.",
+      R"(Change the type of the patch and how it is computed. Only what is given changes; if the patch cannot be evaluated with it, it is an error and nothing changes.
+Arguments (all optional):
+  type: string - one of patch.info's types: "sideBased", "generalizedCoons", "midpoint", "compositeRibbon", "c0Coons", "elastic", "harmonic", "generalizedBezier", "hybridGB", "sPatch", "biharmonicSPatch", "curvedDomainGBS", "templateGBS", "hybridGBS", "biharmonic"
+  resolution: integer, 1 to 1000 - how finely the surface is meshed
+  domain: "regular", "circular" or "angular" - the polygon of the types over a polygonal domain
+  parameterization: "bilinear", "barycentric", "meanValue", "interconnected", "parallel" or "constrainedBarycentric" - as far as the type has it
+  mergeSmoothCorners: true or false - curved domain: treat sides that join smoothly as one
+  hWidths: "off", "automatic" or "manual" - curved domain: how far a side's h reaches along its neighbours
+  hWidthAngle: number, 15 to 90 - for "automatic": the turning angle in degrees
+  hWidthRatio: number, 0.25 to 3 - for "automatic": the length ratio
+  hWidthValues: list of [previous, next] - for "manual": two numbers from 0.05 to 1 per side
+  deformParameters: true or false - curved domain: deform the local parameters (default false)
+  deformValue: number from 0 to 1 - how: 0.5 changes nothing, 0 is the library's own value
+  deformPerSide: true or false - use deformValues instead of the one value
+  deformValues: list of numbers from 0 to 1 - one per side; 0.5 leaves a side as it is
+  baseRefinedMu: true or false - GBS blends: base-refined weights instead of the corner-based ones
+  displacement: true or false - GBS blends: displacement evaluation
+  depth: integer, 4 to 10 - the types with a template: the depth of the template
+  templateType: "auto", "bezier" or "bspline" - the kind of template
+  interior: "smoothing", "elevation", "gbsGuide" or "biharmonicGuide" - how its interior control points are computed
+  resetInterior: true - forget the interior control points placed by hand
+  constraintForm: "exact" or "approximate" - how constrained ribbons are represented
+  ng1Tolerance: number, above 0 up to 90 - "approximate": the angle allowed, in degrees
+  ng1Refinements: integer, 0 to 6 - "approximate": how often the knots may be refined
+  ng1KeepEndDerivatives: true or false - "approximate": keep the derivatives at the ends of the second row
+Example: {"type": "biharmonic", "resolution": 40}
+Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5, 0.2]})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         // Read everything first: a bad request must change nothing.
@@ -253,14 +293,26 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.show",
-      "Switch what is drawn: any of {ribbonNets, ribbonSurfaces, ribbonLength, boundaryCurves, template3d, template2d, "
-      "templateDepth, templateOverlay: none|mat|previousDepth|base, domainWindow, domainWireframe, domainIsolines, "
-      "spatchNet (the control net of a biharmonic S-patch), "
-      "surfaceIsolines, "
-      "controlVectors, pinnedEnds: 0|1|2, tangentPlanes, inputRibbons (the control vectors of constrained "
-      "ribbons; how many of them stay put at each end of a side; the planes the vectors are confined to; the "
-      "ribbons as given of the sides that are blended from a constrained ribbon, with their control points as "
-      "handles), messages (the Messages window), tab: patch|ribbons|inspect|view (of the sidebar)}.",
+      R"(Switch what is drawn. Only what is given changes.
+Arguments (all optional):
+  ribbonNets: true or false - the inner rows of the control nets (false: the boundary control polygons only)
+  ribbonSurfaces: true or false - the ribbons as surface strips
+  ribbonLength: number, above 0 up to 1 - how far those strips reach
+  boundaryCurves: true or false
+  inputRibbons: true or false - the ribbons as given of the sides that are blended from a constrained ribbon
+  controlVectors: true or false - the control vectors of constrained ribbons
+  tangentPlanes: true or false - the planes those vectors are confined to
+  pinnedEnds: 0, 1 or 2 - how many control vectors stay put at each end of a side when one is dragged
+  spatchNet: true or false - the S-patch net of a biharmonic S-patch
+  template3d, template2d: true or false - the medial template on the surface, and in the domain
+  templateDepth: integer, 2 to 8 - of the template shown for a patch that has none of its own
+  templateOverlay: "none", "mat", "previousDepth" or "base" - what is drawn over the template in the domain
+  domainWindow: true or false - the Domain window
+  domainWireframe: true or false - the mesh of the domain
+  domainIsolines, surfaceIsolines: true or false - where iso-lines are drawn (patch.inspect chooses them)
+  messages: true or false - the Messages window
+  tab: "patch", "ribbons", "inspect" or "view" - the tab of the sidebar
+Example: {"ribbonSurfaces": true, "ribbonLength": 0.5, "tab": "view"})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         const int depth = args.value("templateDepth", templateDepth_);
@@ -333,9 +385,15 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.inspect",
-      "Choose the iso-lines: {side, h, s, sideBlend: true | [selected, previous, next, all], controlBlend, "
-      "deficiency: bool, levels: {h, s, blend, deficiency: count | [values]}, height: none|h|s|sideBlend|"
-      "controlBlend|deficiency}.",
+      R"(Choose the iso-lines to draw, on the surface and in the domain. Only what is given changes.
+Arguments (all optional):
+  side: integer - the selected side, counted from 0 over all loops
+  h, s, sideBlend: true, false, or a list of "selected", "previous", "next", "all" - the sides whose distance parameter, side parameter and blend function are shown
+  controlBlend: true or false - the blend function of the selected control point
+  deficiency: true or false - the deficiency of the sum of the blends
+  levels: object - the iso-line levels of "h", "s", "blend" and "deficiency": each a number of lines (0 to 30) or a list of values
+  height: "none", "h", "s", "sideBlend", "controlBlend" or "deficiency" - the field the domain is lifted by (a level surface)
+Example: {"side": 1, "h": true, "s": ["selected", "next"], "levels": {"h": 12, "s": [0.25, 0.5, 0.75]}})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         Inspector next = inspector_;  // all or nothing
@@ -367,10 +425,17 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.net",
-      "Get the control net of a patch with a template: arrays points (N x 3), edges (M x 2), classes (0 corner, "
-      "1 outer, 2 interior, 3 middle), interior and placed (0 / 1 per point), places (N x 3: side, row, column); "
-      "result {firstHandle, vertices}: the interior point vertices[k] is handle firstHandle + k of object "
-      "\"control points\" (object.moveHandle places it).",
+      R"(Get the control net of a patch with a template. The types templateGBS and hybridGBS have one; it is an error for the others.
+Returns:
+  firstHandle: integer - the handle of the first interior control point in the object "control points"
+  vertices: list of integers - the points that can be placed: point vertices[k] is handle firstHandle + k (patch.move places it)
+Returns arrays:
+  points: N x 3 numbers - the control points
+  edges: M x 2 integers - the points each edge joins, counted from 0
+  classes: N integers - 0 corner, 1 outer, 2 interior, 3 middle
+  interior: N integers - 1 for a point that can be placed, else 0
+  placed: N integers - 1 for a point placed by hand, else 0
+  places: N x 3 integers - side, row and column of each point in the template)",
       [this](const af::Json&, const af::Arrays&) {
         requirePatch();
         if (!evaluation_->templateNet) throw af::Error("this patch type has no template");
@@ -398,10 +463,11 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.move",
-      "Move a handle of object \"control points\": {handle: index, position: [x, y, z]} - a control point, an "
-      "interior control point of the template net (patch.net) or the tip of a control vector "
-      "(patch.constraints). As object.moveHandle, but the patch is evaluated in full at once, and if the handle "
-      "cannot be moved there or the patch cannot be evaluated, nothing has changed and the command fails.",
+      R"(Move a control point of the patch and evaluate it. If the point cannot go there, or the patch cannot be evaluated then, it is an error and nothing has changed.
+Arguments:
+  handle: integer - which handle of the object "control points", counted from 0 as in object.handles: a control point, an interior point of a template net (patch.net) or the tip of a control vector (patch.constraints)
+  position: [x, y, z] - where it goes
+Example: {"handle": 0, "position": [0, 0, 10]})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         const std::int64_t handle = args.at("handle").get<std::int64_t>();
@@ -428,8 +494,13 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.recent",
-      "The recent files (File > Recent), most recent first: returns {files: [{name, sample, bytes}]}. {open: index} "
-      "opens one of them again, {clear: true} empties the list.",
+      R"(Get the recent files (File > Recent). Optionally open one, or empty the list.
+Arguments:
+  open: integer, optional - open that file of the list again, counted from 0
+  clear: true or false, optional - empty the list
+Returns:
+  files: a list, most recent first, with for each file its name, sample (true for a bundled sample) and bytes (its size)
+Example: {"open": 0})",
       [this](const af::Json& args, const af::Arrays&) {
         if (args.contains("open")) {
           const std::int64_t index = args["open"].get<std::int64_t>();
@@ -450,8 +521,13 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.messages",
-      "Get the list of the Messages window: {messages: [{time (seconds since start), text, count (times in a row)}], "
-      "notes (those on the patch as it is now, as in patch.info's warning)}; {clear: true} empties the list.",
+      R"(Get the list of the Messages window. Optionally empty it.
+Arguments:
+  clear: true or false, optional - empty the list first
+Returns:
+  messages: a list with, for each message, time (seconds since the applet started), text and count (how many times in a row)
+  notes: string - the notes on the patch as it is now (patch.info's warning)
+Example: {"clear": true})",
       [this](const af::Json& args, const af::Arrays&) {
         if (args.value("clear", false)) messages_.clear();
         af::Reply reply;
@@ -465,13 +541,13 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.constraints",
-      "Get the constrained ribbons: {form, sides: [{loop, side, ribbon, unavailable (why the side cannot be "
-      "constrained, or \"\"), given, constrained, alpha: [min, max], beta: [min, max], degree, knots, "
-      "alphaCoefficients, betaCoefficients, periodic (the scalar functions), crossDegree, built, exact, maxAngle, "
-      "meanAngle, refinements, withinTolerance, endDerivativesKept, ribbons (the sides of the model the side "
-        "consists of), ribbonDegree, ribbonColumns, vectors: [{s, base, tip, alpha, beta, "
-      "corner}]}], firstHandle, handles: [[side, vector], ...]}: handles[k] is handle firstHandle + k of object "
-      "\"control points\" (shown with patch.show {controlVectors: true}; object.moveHandle moves its tip).",
+      R"(Get the constrained ribbons of a patch over the curved domain. For every side: the scalar functions alpha (scaling) and beta (shearing) of its cross-derivative, and the control vectors that show them.
+Returns:
+  form: "exact" or "approximate"
+  sides: a list with one object per side, described below
+  firstHandle: integer - the handle of the first control vector's tip in the object "control points" (they are shown with patch.show {"controlVectors": true})
+  handles: list of [side, vector] - handles[k] is handle firstHandle + k
+A side has: loop, side (where it is in the patch) and ribbons (the sides of the file it consists of); unavailable (why it cannot be constrained, or empty); given and constrained (true or false: it came with scalar functions; it is scaled or sheared now); alpha, beta ([min, max] of the functions); degree, knots, alphaCoefficients, betaCoefficients, periodic (the functions as B-splines); crossDegree, ribbonDegree, ribbonColumns (the ribbon the patch is blended from); built, exact, withinTolerance, endDerivativesKept (true or false), maxAngle, meanAngle (degrees) and refinements (how the constrained ribbon came out); vectors: a list with s, base, tip, alpha, beta, corner and fromEnd for each control vector.)",
       [this](const af::Json&, const af::Arrays&) {
         requirePatch();
         af::Reply reply;
@@ -481,13 +557,24 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.constrain",
-      "Edit the constrained ribbons with one of: {vector: [side, index], tip: [x, y, z]} (move a control vector; "
-      "it stays in the tangent plane), {side, s, alpha, beta} (the values of the scalars at s), {constant: [alpha, "
-      "beta]} (on all sides), {place: alphaBeta|alpha} (initial placement), {elevate: side}, {refine: side} (more "
-      "freedom, the same functions), {reset: true}. pinnedEnds: 0, 1 or 2 - what an edit or the placement leaves "
-      "alone at the ends of a side: nothing, the vectors at the corners, those and the twists (default: as set in "
-      "the Ribbons tab). Returns what patch.constraints returns, and for place also placement: [{placed, samples, extended, "
-      "fitError, meanAlpha, minAlpha, maxAlpha, note}].",
+      R"(Edit the constrained ribbons, in one of seven ways. For patches over the curved domain whose ribbons have exactly two rows. If the patch cannot be evaluated with the result, it is an error and nothing has changed.
+Arguments (one of vector, side, constant, place, elevate, refine, reset):
+  vector: [side, index] - move a control vector, with tip; it stays in its tangent plane
+  tip: [x, y, z] - where the tip of that vector goes
+  side: integer - set the scalars of this side at a parameter, with s, alpha and beta
+  s: number from 0 to 1 - the parameter along the side
+  alpha, beta: numbers - the scaling and the shearing there
+  constant: [alpha, beta] - the same scaling and shearing everywhere, on all sides
+  place: "alphaBeta" or "alpha" - the initial placement of the ribbons, setting both functions or alpha only
+  elevate: integer - raise the degree of the functions of this side (more freedom, the same functions)
+  refine: integer - halve their knot spans likewise
+  reset: true - back to the ribbons as given
+  pinnedEnds: 0, 1 or 2, optional - what an edit or the placement leaves alone at the ends of a side: nothing, the vectors at the corners, those and the twists (default: as set in the Ribbons tab)
+Returns: what patch.constraints returns, after the edit; for place also
+  placement: a list with one object per side: placed, samples, extended, fitError, meanAlpha, minAlpha, maxAlpha, note
+Example: {"constant": [1.5, 0]}
+Example: {"side": 0, "s": 0.5, "alpha": 2, "beta": 0.1, "pinnedEnds": 1}
+Example: {"reset": true})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         if (evaluation_->constraints.empty()) throw af::Error("this patch type has no constrained ribbons");
@@ -566,11 +653,28 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.examine",
-      "Pick & Examine. Set any of {on: bool, snap: bool} and pick a point with one of {vertex: index}, "
-      "{triangle: index, weights: [a, b, c]}, {domain: [u, v]}, or {clear: true}; returns {on, snap, picked} and "
-      "for a picked point {vertex | null, triangle, weights, domain, position, sides: [{s, h, blend, "
-      "blendNormalized, plain, plainNormalized}], blendTotal, plainTotal, deficiency, controlBlend}. plain is the "
-      "side's blend sum without the weights mu, blend the one with them; null where the patch type has none.",
+      R"(Pick a point of the patch and examine it (Pick & Examine). Returns its local parameters and blends; without a point, the state as it is.
+Arguments (all optional; at most one of vertex, triangle, domain, clear):
+  on: true or false - switch picking with the mouse on or off
+  snap: true or false - picks snap to the nearest vertex
+  vertex: integer - pick a vertex of the mesh "patch", counted from 0
+  triangle: integer - pick a point inside this triangle, with weights
+  weights: [a, b, c] - its weights on the corners of the triangle (not negative, not all zero)
+  domain: [u, v] - pick the point at this position of the domain
+  clear: true - drop the picked point
+Returns:
+  on, snap, picked: true or false
+  vertex: integer or nothing - the vertex, if the point is one (this and what follows only for a picked point)
+  triangle: integer - the triangle it is in
+  weights: [a, b, c] - its weights there
+  domain: [u, v] - its position in the domain
+  position: [x, y, z] - on the surface
+  sides: a list with, per side, s and h (its local parameters), blend and blendNormalized (the side's blend sum with the weights mu, and its share of all sides), plain and plainNormalized (the same without the weights); nothing where the patch type has none
+  blendTotal, plainTotal: numbers or nothing - the sums over the sides
+  deficiency: number or nothing - of the blend sum
+  controlBlend: number or nothing - the blend of the selected control point
+Example: {"on": true, "vertex": 30}
+Example: {"domain": [0.2, 0.1]})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         const patch::Evaluation& e = *evaluation_;
@@ -617,8 +721,13 @@ void Multisided::addCommands() {
 
   af::commands().add(
       "patch.field",
-      "Get a field: {field: h|s|sideBlend|controlBlend|deficiency, side?}; returns array values (one per vertex of "
-      "mesh \"patch\"). side defaults to the selected side; controlBlend is that of the selected control point.",
+      R"(Get a field of the patch as numbers per vertex. An error if the patch type has no such field.
+Arguments:
+  field: "h", "s", "sideBlend", "controlBlend" or "deficiency" - the distance and the side parameter of a side, its blend function, the blend function of the selected control point, the deficiency of the blend sum
+  side: integer, optional - the side, counted from 0 (default: the selected one, see patch.inspect)
+Returns arrays:
+  values: N numbers - one per vertex of the mesh "patch"
+Example: {"field": "h", "side": 0})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         const patch::Evaluation& e = *evaluation_;
