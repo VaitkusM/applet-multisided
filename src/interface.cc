@@ -707,6 +707,7 @@ void Multisided::inspectTab() {
 
   const int sides = sideCount(e);
   changed |= ImGui::SliderInt("Side", &inspector_.side, 0, std::max(sides - 1, 0), "%d", ImGuiSliderFlags_AlwaysClamp);
+  ImGui::SetItemTooltip("The side whose parameters and blends are shown\n(Shift+Left / Shift+Right: the previous / the next one)");
 
   // Per-side fields: which sides, relative to the selected one.
   if (ImGui::BeginTable("scopes", 5, ImGuiTableFlags_SizingFixedFit)) {

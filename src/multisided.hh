@@ -524,6 +524,19 @@ private:
   // Throws if the file cannot be shown; the framework reports the message.
   void onFile(af::File file) override { load(file); }
 
+  // Shift+Left / Shift+Right: the selected side of the Inspect tab, around the patch.
+  void onKey(ImGuiKey key) override {
+    const ImGuiIO& io = ImGui::GetIO();
+    if ((key != ImGuiKey_LeftArrow && key != ImGuiKey_RightArrow) || !io.KeyShift || io.KeyCtrl || io.KeySuper ||
+        io.KeyAlt || !hasPatch_ || !evaluation_)
+      return;
+    const int sides = sideCount(*evaluation_);
+    if (sides < 1) return;
+    inspector_.side = (inspector_.side + (key == ImGuiKey_RightArrow ? 1 : sides - 1)) % sides;
+    inspectorChanged();
+    status("Side " + std::to_string(inspector_.side));
+  }
+
   void onEdit(af::Object& object, std::size_t) override {
     if (&object != controls_.get()) return;
     if (const auto moved = controls_->takeChange()) edited(moved->change, moved->constraintsOnly);

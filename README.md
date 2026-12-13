@@ -165,7 +165,8 @@ selected control point or control vector with its coordinates.
 - **Inspects the construction.** The *Domain* window shows the parametric
   domain, in white, and its mesh on request (*Wireframe*). In the *Inspect* tab, tick what to see as iso-lines, on the
   surface and in the domain at once: the distance parameter `h` and the side
-  parameter `s` of the selected side, of its two neighbours, or of all sides;
+  parameter `s` of the selected side (*Side*, or Shift+Left / Shift+Right to
+  go round the patch), of its two neighbours, or of all sides;
   the blend functions of sides and of the selected control point; the
   deficiency of the blend sum — whatever the patch type has. The levels are
   evenly spaced or listed explicitly (`0.1 0.25 0.5`). h-lines are blue,
