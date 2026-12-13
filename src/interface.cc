@@ -312,9 +312,34 @@ void Multisided::patchTab() {
                           "control points than their degree plus one, h leaves the boundary slower or faster in the\n"
                           "middle of the side, and as before at its ends. Off: the harmonic parameters as they are.");
     if (settings_.deformParameters) {
+      const bool wasPerSide = settings_.deformPerSide;
+      ImGui::BeginDisabled(settings_.deformPerSide);
       changed |= slider("Deformation", settings_.deformValue, kMinDeformValue, kMaxDeformValue);
+      ImGui::EndDisabled();
       ImGui::SetItemTooltip("0: h leaves the middle of a side at half the speed (libcdgbs's default)\n"
                             "0.5: no change\n1: at one and a half times the speed");
+      changed |= ImGui::Checkbox("Per side", &settings_.deformPerSide);
+      ImGui::SetItemTooltip("A value for every side; then any side can be deformed, whatever its ribbon\n"
+                            "(0.5 leaves a side as it is). A closed side is never deformed.");
+      // The values per side start from the ones in effect.
+      if (settings_.deformPerSide && !wasPerSide && evaluation_) settings_.deformValues = evaluation_->deformValues;
+      if (settings_.deformPerSide && evaluation_) {
+        // Sides without a value of their own (the number of sides can change,
+        // e.g. with "Merge smooth corners") take the value in effect.
+        for (std::size_t i = settings_.deformValues.size(); i < evaluation_->deformValues.size(); ++i)
+          settings_.deformValues.push_back(evaluation_->deformValues[i]);
+        settings_.deformValues.resize(evaluation_->deformValues.size());
+        ImGui::PushID("deformation per side");
+        for (std::size_t i = 0; i < settings_.deformValues.size(); ++i) {
+          const std::string label = "Side " + std::to_string(i);
+          changed |= slider(label.c_str(), settings_.deformValues[i], kMinDeformValue, kMaxDeformValue);
+        }
+        if (ImGui::Button("Set all to the value above")) {
+          std::fill(settings_.deformValues.begin(), settings_.deformValues.end(), settings_.deformValue);
+          changed = true;
+        }
+        ImGui::PopID();
+      }
     }
     if (changed) evaluate(patch::Change::Everything);
     hWidthControls();

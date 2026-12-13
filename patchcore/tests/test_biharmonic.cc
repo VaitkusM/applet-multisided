@@ -341,3 +341,79 @@ TEST_CASE("the deformation of the parameters is a setting, off by default") {
   CHECK(ratio / double(count) > 0.45);
   CHECK(ratio / double(count) < 0.65);
 }
+
+TEST_CASE("the deformation of the parameters, side by side") {
+  const PatchModel model = samples::load("DoubleVB.gbs");  // 8 sides, all with more than degree + 1 control points
+  const PatchModel bezier = samples::load("patch-1.mgbs");  // 4 Bezier sides
+  for (const PatchType type : {kBiharmonic, PatchType::CurvedDomainGBS}) {
+    CAPTURE(int(type));
+    Settings off = samples::settingsFor(type, 10), on = off;
+    on.deformParameters = true;
+    const auto plain = Evaluator().evaluate(model, off), deformed = Evaluator().evaluate(model, on);
+    const double size = plain->surface.bounds().diagonal();
+    // The values in effect: 1/2 everywhere when off, the common value on the sides the library deforms.
+    CHECK(plain->deformValues == std::vector<double>(8, 0.5));
+    CHECK(deformed->deformValues == std::vector<double>(8, 0.0));
+    CHECK(Evaluator().evaluate(bezier, on)->deformValues == std::vector<double>(4, 0.5));
+
+    // Per side without values of its own: nothing changes.
+    Settings perSide = on;
+    perSide.deformPerSide = true;
+    CHECK(samples::distance(Evaluator().evaluate(model, perSide)->surface.points, deformed->surface.points) < 1e-12 * size);
+    // The same value on every side is the common value.
+    perSide.deformValues.assign(8, 0.0);
+    CHECK(samples::distance(Evaluator().evaluate(model, perSide)->surface.points, deformed->surface.points) < 1e-12 * size);
+    perSide.deformValues.assign(8, 0.5);
+    CHECK(samples::distance(Evaluator().evaluate(model, perSide)->surface.points, plain->surface.points) < 1e-12 * size);
+    // One side deformed, the others not: between the two, and reported.
+    perSide.deformValues = {0.5, 0.2, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5};
+    const auto one = Evaluator().evaluate(model, perSide);
+    CHECK(one->deformValues == perSide.deformValues);
+    CHECK(samples::distance(one->surface.points, plain->surface.points) > 1e-4 * size);
+    CHECK(samples::distance(one->surface.points, deformed->surface.points) > 1e-4 * size);
+    // A shorter list: the other sides as without it (here: the common value 0);
+    // a longer one: the rest is ignored; out of range: clamped.
+    perSide.deformValues = {0.5, 0.2};
+    const auto few = Evaluator().evaluate(model, perSide);
+    CHECK(few->deformValues == std::vector<double>{0.5, 0.2, 0, 0, 0, 0, 0, 0});
+    perSide.deformValues = {0.5, 0.2, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.9, 0.9};
+    CHECK(samples::distance(Evaluator().evaluate(model, perSide)->surface.points, one->surface.points) == 0);
+    perSide.deformValues = {0.5, 0.2, 0.5, 0.5, 0.5, 0.5, 0.5, 7.0};
+    CHECK(Evaluator().evaluate(model, perSide)->deformValues.back() == 1.0);
+    perSide.deformValues = {0.5, std::nan("")};
+    CHECK_THROWS_AS(Evaluator().evaluate(model, perSide), af::Error);
+    // The values do not count while either switch is off.
+    Settings unused = off;
+    unused.deformPerSide = true;
+    unused.deformValues.assign(8, 0.9);
+    CHECK(samples::distance(Evaluator().evaluate(model, unused)->surface.points, plain->surface.points) == 0);
+    unused = on;
+    unused.deformValues.assign(8, 0.9);
+    CHECK(samples::distance(Evaluator().evaluate(model, unused)->surface.points, deformed->surface.points) == 0);
+
+    // With values per side a Bezier side is deformed too.
+    Settings bz = on;
+    const auto bezierPlain = Evaluator().evaluate(bezier, bz);
+    bz.deformPerSide = true;
+    bz.deformValues = {0.5, 0.0, 0.5, 0.5};
+    const auto bezierOne = Evaluator().evaluate(bezier, bz);
+    CHECK(bezierOne->deformValues == bz.deformValues);
+    CHECK(samples::distance(bezierOne->surface.points, bezierPlain->surface.points) >
+          1e-4 * bezierPlain->surface.bounds().diagonal());
+  }
+  // A closed side is never deformed, whatever is asked for it.
+  const PatchModel hole = samples::load("VShape_hole.mgbs");
+  Settings settings = samples::settingsFor(kBiharmonic, 10);
+  settings.deformParameters = settings.deformPerSide = true;
+  const std::size_t sides = Evaluator().evaluate(hole, settings)->deformValues.size();
+  settings.deformValues.assign(sides, 0.5);
+  const auto before = Evaluator().evaluate(hole, settings);
+  settings.deformValues.back() = 0.0;  // the hole
+  const auto after = Evaluator().evaluate(hole, settings);
+  CHECK(after->deformValues.back() == 0.5);
+  CHECK(samples::distance(after->surface.points, before->surface.points) == 0);
+  CHECK(after->warning == before->warning);
+
+  // The other types have no such values.
+  CHECK(Evaluator().evaluate(samples::load("cagd86.lop"), samples::settingsFor(PatchType::Midpoint, 8))->deformValues.empty());
+}

@@ -218,6 +218,13 @@ Frame makeFrame(const SurfGBS& surf, const PatchModel& model) {
   // (A closed loop is one side for the library as for the frame.)
   for (const auto& loop : surf.h_widths)
     for (const auto& widths : loop) frame.hWidths.push_back(surf.use_h_widths ? widths : std::array{1.0, 1.0});
+  // The deformation of each side's parameters: the h of the centre of its
+  // deformation spline (libcdgbs puts it into control point (1, 1), h first);
+  // 1/2 is the identity.
+  for (std::size_t loop = 0; loop < surf.side_deformed.size(); ++loop)
+    for (std::size_t side = 0; side < surf.side_deformed[loop].size(); ++side)
+      frame.deformValues.push_back(surf.side_deformed[loop][side] ? surf.deform_splines[loop][side].controlPoint(1, 1)[0]
+                                                                  : 0.5);
   return frame;
 }
 
@@ -324,6 +331,7 @@ public:
       result.templateOverlay = templateOverlay(result, settings.templateOverlay, depth, type, notes);
     }
     result.hWidths = frame_->hWidths;
+    result.deformValues = frame_->deformValues;
     ConstrainedSides constrained = describeConstraints(model, settings, result, notes);
     result.warning = notes.str() + quiet.messages();
     while (!result.warning.empty() && result.warning.back() == '\n') result.warning.pop_back();
@@ -416,12 +424,36 @@ private:
         for (Eigen::Vector3d& p : side) p = p.cast<float>().cast<double>();
     surf->compute_domain_mesh();  // Triangle; throws std::runtime_error when it gives up
     if (surf->meshDomain.n_faces() == 0) throw af::Error("the domain of the patch could not be meshed");
+    setDeformation(*surf, settings);
     if (!surf->compute_local_parameters())
       throw af::Error("the local parameters of the patch could not be computed");
     // (The blend functions follow in constrain(), once the ribbons are final.)
     frame_ = std::make_shared<Frame>(makeFrame(*surf, model));
     surf_ = std::move(surf);
     ofDomain_ = {};  // all that was built for the previous domain
+  }
+
+  // The deformation of the parameters side by side, which
+  // compute_local_parameters() applies: a centre (s, h) per side for the
+  // library, (1/2, 1/2) being the identity.  Without values per side the
+  // library's own rule stands (InputParams::deform_value, see rebuild()).
+  static void setDeformation(SurfGBS& surf, const Settings& settings) {
+    if (!settings.deformParameters || !settings.deformPerSide) return;
+    const double common = std::clamp(settings.deformValue, 0.0, 1.0);
+    auto value = settings.deformValues.begin();
+    surf.deform_centers.assign(surf.num_loops, {});
+    for (std::size_t loop = 0; loop < surf.num_loops; ++loop)
+      for (std::size_t side = 0; side < surf.num_sides[loop]; ++side) {
+        // A side without a value of its own: as the library deforms it by
+        // default — if its ribbon, as loaded, has more control points along
+        // it than its degree plus one.
+        const auto& loaded = surf.direction_ribbon(loop, side);
+        double h = loaded.numControlPoints()[0] > loaded.basisU().degree() + 1 ? common : 0.5;
+        if (value != settings.deformValues.end()) h = std::clamp(*value++, 0.0, 1.0);
+        // (A closed side is never deformed, and the library says so if asked to.)
+        if (surf.periodic[loop]) h = 0.5;
+        surf.deform_centers[loop].push_back({0.5, h});
+      }
   }
 
   // The h-widths, which compute_local_parameters() reads (and nothing else

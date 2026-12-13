@@ -94,6 +94,17 @@ struct Settings {
   /// deformValue is clamped to [0, 1]; not-a-number is an error.
   bool deformParameters = false;
   double deformValue = 0.0;
+  /// A deformation value of its own for every side (with deformParameters):
+  /// one per side of the EVALUATED patch, in the running order of
+  /// Evaluation::outline, each clamped to [0, 1]; not-a-number is an error.
+  /// Here any side with corners can be deformed, whatever its ribbon; 1/2
+  /// leaves a side as it is.  Sides without an entry (the vector is shorter)
+  /// are deformed as without this setting — by deformValue, if their ribbon
+  /// has more control points than its degree plus one; entries beyond the
+  /// last side are ignored.  A closed side is never deformed: its entry has
+  /// no effect.  Evaluation::deformValues has the values in effect.
+  bool deformPerSide = false;
+  std::vector<double> deformValues;
   // (The fields of libcdgbs::SurfGBS::InputParams of the same names.)
   bool baseRefinedMu = true;       ///< corner weights refined from the base patch (false: on the ribbon's own columns)
   bool displacement = false;       ///< Displacement GBS: base patch plus the displacements of the ribbons
@@ -337,6 +348,11 @@ struct Evaluation {
   /// (last) part: there the window is the smaller of the width and 1 / n,
   /// which these values do not show.
   std::vector<std::array<double, 2>> hWidths;
+  /// The types overCurvedDomain(): the deformation of the local parameters in
+  /// effect (see Settings::deformParameters), one value per evaluated side in
+  /// the order of `outline`; 1/2 for a side that is not deformed.  Empty for
+  /// the other types.
+  std::vector<double> deformValues;
 
   /// A control vector of a constrained ribbon: the cross-derivative
   /// R_h = alpha D + beta R_s of the side at parameter `s`, drawn from the

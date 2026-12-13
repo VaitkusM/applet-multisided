@@ -37,6 +37,7 @@ struct Frame {
   std::vector<std::pair<std::size_t, std::size_t>> outerSides;
   /// Evaluation::hWidths.
   std::vector<std::array<double, 2>> hWidths;
+  std::vector<double> deformValues;  // Evaluation::deformValues
 };
 
 // The constrained ribbons of an evaluation, as far as its source shows them.

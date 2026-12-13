@@ -141,6 +141,7 @@ void Multisided::addCommands() {
       "patch.info",
       "Get {file, type, category (of the type: polygonalRibbons|polygonalControlPoints|curvedRibbons|"
       "curvedControlPoints), domain, parameterization, resolution, types, sides, vertices, triangles, handles, hWidths, "
+      "deformParameters, deformValue, deformPerSide, deformValues (in effect, one per side; 0.5: not deformed), "
       "depth, templateType, interior, netPoints, interiorPoints, placedPoints (the types with a template), "
       "constrainedSides, deficiency: [min, max] | null, "
       "isolines, seconds, warning}.",
@@ -163,6 +164,8 @@ void Multisided::addCommands() {
         r["hWidths"] = evaluation_->hWidths;
         r["deformParameters"] = settings_.deformParameters;
         r["deformValue"] = settings_.deformValue;
+        r["deformPerSide"] = settings_.deformPerSide;
+        r["deformValues"] = evaluation_->deformValues;  // in effect, per side (0.5: not deformed)
         // A patch evaluated from a net made of the model's: the size of that net.
         if (const auto& net = evaluation_->derivedNet) r["spatchNet"] = {{"depth", net->depth}, {"points", net->points.size()}};
         // A patch with a template: its settings and the size of its control net.
@@ -190,6 +193,7 @@ void Multisided::addCommands() {
       "patch.set",
       "Set any of {type, domain, parameterization, resolution, baseRefinedMu, displacement, mergeSmoothCorners, "
       "deformParameters, deformValue (0 ... 1; the deformation of the local parameters, off by default), "
+      "deformPerSide, deformValues: [value per side, ...] (0 ... 1 each, 0.5 leaves a side as it is), "
       "hWidths: off|automatic|manual, hWidthAngle, hWidthRatio, hWidthValues: [[previous, next], ...]}; for the "
       "types with a template also {depth: 4 ... 10, templateType: auto|bezier|bspline, interior: smoothing|"
       "elevation|gbsGuide|biharmonicGuide, resetInterior: true (forget the interior control points placed by "
@@ -209,6 +213,11 @@ void Multisided::addCommands() {
         next.mergeSmoothCorners = args.value("mergeSmoothCorners", next.mergeSmoothCorners);
         next.deformParameters = args.value("deformParameters", next.deformParameters);
         next.deformValue = std::clamp(args.value("deformValue", next.deformValue), kMinDeformValue, kMaxDeformValue);
+        next.deformPerSide = args.value("deformPerSide", next.deformPerSide);
+        if (args.contains("deformValues")) {
+          next.deformValues = args["deformValues"].get<std::vector<double>>();
+          for (double& value : next.deformValues) value = std::clamp(value, kMinDeformValue, kMaxDeformValue);
+        }
         if (args.contains("hWidths")) next.hWidths = parse<patch::HWidths>(args["hWidths"], kHWidthNames, "h-width mode");
         next.hWidthAngle = std::clamp(args.value("hWidthAngle", next.hWidthAngle), kMinHWidthAngle, kMaxHWidthAngle);
         next.hWidthRatio = std::clamp(args.value("hWidthRatio", next.hWidthRatio), kMinHWidthRatio, kMaxHWidthRatio);
