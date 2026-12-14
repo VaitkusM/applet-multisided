@@ -133,6 +133,7 @@ private:
   // too, fainter, and can be edited.
   bool showInputRibbons_ = false;
   bool showDerivedNet_ = true;  // the S-patch net of a biharmonic S-patch
+  bool showTemplateNet_ = true;  // the control net of a patch with a template
   // The control vector whose plane is emphasized, to notice when the selection changes.
   std::optional<std::pair<int, std::size_t>> lastControlVector_;
   bool placeAlphaOnly_ = false;   // the initial placement sets alpha only
@@ -456,6 +457,14 @@ private:
   // those of a side that is blended from a constrained ribbon, unless the
   // input ribbons are asked for.  A selection stays with its handle.
   void showInputRibbons();
+  // The control net of a patch with a template, if it is to be shown
+  // (showTemplateNet_): drawn, with its interior points as handles.
+  void showTemplateNet();
+  // What the "Control nets" choice of the View tab says: 0 hidden, 1 the
+  // boundary control polygons, 2 the full nets (as far as the type has inner
+  // rows) — and the setting of it, which leaves the other nets alone.
+  int controlNetLevel() const;
+  void setControlNetLevel(int level);
 
   // The control vectors of the constrained ribbons, if they are switched on.
   // `selected`: the one that was selected before the handles changed, if any.

@@ -217,6 +217,12 @@ inline constexpr int kCurveSamples = 96;
 inline constexpr int kRibbonAlong = 48, kRibbonAcross = 6;
 
 // Limits of the h-width controls.
+// How much of the control nets is shown (patch.show {controlNets}).
+inline constexpr std::array kControlNetNames{
+    Name{"Hidden", "none"},
+    Name{"Boundary control polygons", "boundary"},
+    Name{"Full", "full"},
+};
 inline constexpr double kMinHWidth = 0.05, kMaxHWidth = 1.0;
 inline constexpr double kMinHWidthAngle = 15.0, kMaxHWidthAngle = 90.0;
 inline constexpr double kMinHWidthRatio = 0.25, kMaxHWidthRatio = 3.0;
@@ -304,6 +310,9 @@ inline constexpr const char* kHelp =
     "medial template, where the sides share points, the colour tells the "
     "role: corner blocks red, the outer two rows green, the interior yellow, "
     "the middle row blue. Sizes and colours can be changed in the View tab.\n\n"
+    "Control nets (View tab): hidden, the boundary control polygons only, or "
+    "the full nets; under that choice, a switch for every other net of the "
+    "patch (template net, S-patch net, control vectors, input ribbons).\n\n"
     "Files: curve loops (.lop), Generalized Bezier nets (.gbp), S-patch nets (.sp), ribbon files "
     "(.mgbs .gbs .ngbs .cgb .mlp); meshes (.obj .ply .stl .off) and Bezier surfaces "
     "(.bzr) are shown as in a plain viewer. Drop a file onto the page or use "

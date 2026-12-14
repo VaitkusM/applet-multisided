@@ -153,6 +153,7 @@ Returns:
   sides: integer - the number of sides, over all loops
   vertices, triangles: integers - the size of the surface mesh
   handles: integer - the number of control points that can be moved
+  controlNets: "none", "boundary" or "full" - how much of the control nets is shown, as patch.show takes it
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
@@ -182,6 +183,7 @@ Returns:
         r["vertices"] = evaluation_->surface.points.size();
         r["triangles"] = evaluation_->surface.triangles.size();
         r["handles"] = controls_->patchHandles().size();
+        r["controlNets"] = kControlNetNames[std::size_t(controlNetLevel())].key;
         r["hWidths"] = evaluation_->hWidths;
         r["deformParameters"] = settings_.deformParameters;
         r["deformValue"] = settings_.deformValue;
@@ -295,7 +297,9 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
       "patch.show",
       R"(Switch what is drawn. Only what is given changes.
 Arguments (all optional):
-  ribbonNets: true or false - the inner rows of the control nets (false: the boundary control polygons only)
+  controlNets: "none", "boundary" or "full" - the control points and nets of the patch: hidden (with the other nets below), the boundary control polygons only, or all rows
+  ribbonNets: true or false - the inner rows of the control nets alone, as "full" and "boundary" set them
+  templateNet: true or false - the control net of a patch with a template
   ribbonSurfaces: true or false - the ribbons as surface strips
   ribbonLength: number, above 0 up to 1 - how far those strips reach
   boundaryCurves: true or false
@@ -312,7 +316,7 @@ Arguments (all optional):
   domainIsolines, surfaceIsolines: true or false - where iso-lines are drawn (patch.inspect chooses them)
   messages: true or false - the Messages window
   tab: "patch", "ribbons", "inspect" or "view" - the tab of the sidebar
-Example: {"ribbonSurfaces": true, "ribbonLength": 0.5, "tab": "view"})",
+Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5, "tab": "view"})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         const int depth = args.value("templateDepth", templateDepth_);
@@ -334,7 +338,16 @@ Example: {"ribbonSurfaces": true, "ribbonLength": 0.5, "tab": "view"})",
         const bool derivedNet = args.value("spatchNet", showDerivedNet_);
         const std::optional<Tab> tabWanted =
             args.contains("tab") ? std::optional<Tab>(parse<Tab>(args["tab"], kTabNames, "tab")) : std::nullopt;
-        const bool nets = args.value("ribbonNets", showRibbonNets_);
+        // How much of the control nets: by the one choice of the View tab, or
+        // (as before it) by the inner rows alone.
+        bool nets = args.value("ribbonNets", showRibbonNets_);
+        int level = controlNetLevel();
+        const bool levelGiven = args.contains("controlNets");
+        if (levelGiven) {
+          level = parse<int>(args["controlNets"], kControlNetNames, "choice of control nets");
+          if (level > 0) nets = level == 2;
+        }
+        const bool templateNet = args.value("templateNet", showTemplateNet_);
         const bool surfaces = args.value("ribbonSurfaces", showRibbonSurfaces_);
         const bool curves = args.value("boundaryCurves", showCurves_);
         const bool template3d = args.value("template3d", showSurfaceTemplate_);
@@ -375,6 +388,11 @@ Example: {"ribbonSurfaces": true, "ribbonLength": 0.5, "tab": "view"})",
           showRibbons();
         }
         if (tabWanted) wantedTab_ = tabWanted;
+        if (levelGiven) style.handles = level > 0;
+        if (templateNet != showTemplateNet_) {
+          showTemplateNet_ = templateNet;
+          showTemplateNet();
+        }
         showDerivedNet_ = derivedNet;
         controls_->setDerivedNet(evaluation_.get(), showDerivedNet_);
         showInputRibbons();

@@ -206,6 +206,13 @@ selected control point or control vector with its coordinates.
   its neighbours) can be switched off, computed automatically from a turning
   angle and a length ratio, or set by hand per side, towards the previous and
   the next side.
+- **Control structure in one place.** The *View* tab has one choice for the
+  control points and nets of the patch — *Control nets*: hidden, the
+  *boundary control polygons* only (the boundary stays editable, the picture
+  clear), or the full nets — and under it a switch for every other net the
+  patch at hand has: the template net, the S-patch net, the control vectors
+  and the input ribbons of constrained sides. The switches in the Patch and
+  Ribbons tabs are the same ones.
 - **Deformation of the parameters** (*Deform parameters*, off by default):
   libcdgbs can make a side's `h` leave the boundary slower or faster in the
   middle of the side — on sides whose ribbons have more control points than

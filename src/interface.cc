@@ -628,22 +628,58 @@ void Multisided::hWidthControls() {
 }
 
 void Multisided::showSection() {
+  // Everything that is control points and nets, in one place: how much of
+  // the nets of the patch, then the other nets this patch has.  (Those have
+  // their switches where they are worked with, too: these are the same.)
+  ImGui::SeparatorText("Control structure");
+  ImGui::PushID("control structure");
+  {
+    static constexpr const char* kLevels[] = {"Hidden", "Boundary control polygons", "Full"};
+    // (Inner rows exist unless the type works from the boundary curves alone.)
+    const int levels = patch::fromBoundaryCurves(settings_.type) ? 2 : 3;
+    const int level = controlNetLevel();
+    if (ImGui::BeginCombo("Control nets", kLevels[level])) {
+      for (int i = 0; i < levels; ++i)
+        if (ImGui::Selectable(kLevels[i], i == level) && i != level) setControlNetLevel(i);
+      ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("The control points and control nets of the patch:\n"
+                          "none of them; the control polygons of the boundary curves only, which keeps the\n"
+                          "boundary editable and the picture clear; or all rows.\n"
+                          "\"Hidden\" hides the other nets below as well.");
+
+    // The other nets are drawn with the control points.
+    ImGui::BeginDisabled(!style.handles);
+    const patch::Evaluation* e = hasPatch_ ? evaluation_.get() : nullptr;
+    if (e && e->templateNet) {
+      if (ImGui::Checkbox("Template net", &showTemplateNet_)) showTemplateNet();
+      ImGui::SetItemTooltip("The control net of the template, whose interior points can be dragged");
+    }
+    if (e && e->derivedNet) {
+      if (ImGui::Checkbox("S-patch net", &showDerivedNet_)) {
+        controls_->setDerivedNet(e, showDerivedNet_);
+        requestRedraw();
+      }
+      ImGui::SetItemTooltip("The control net of the S-patch that follows from the control points (also in the Patch tab)");
+    }
+    const bool constrainable = e && std::any_of(e->constraints.begin(), e->constraints.end(),
+                                                [](const patch::Evaluation::Constraint& c) { return c.unavailable.empty(); });
+    if (constrainable) {
+      const auto selected = selectedControlVector();
+      if (ImGui::Checkbox("Control vectors", &showVectors_)) showControlVectors(selected);
+      ImGui::SetItemTooltip("The control vectors of constrained ribbons (also in the Ribbons tab, with their settings)");
+      ImGui::BeginDisabled(std::none_of(e->constraints.begin(), e->constraints.end(),
+                                        [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
+      if (ImGui::Checkbox("Input ribbons", &showInputRibbons_)) showInputRibbons();
+      ImGui::EndDisabled();
+      ImGui::SetItemTooltip("The ribbons as given of the sides that are scaled or sheared (also in the Ribbons tab)");
+    }
+    ImGui::EndDisabled();
+  }
+  ImGui::PopID();
+
   ImGui::SeparatorText("Show");
   ImGui::PushID("show");
-  ImGui::Checkbox("Control points and nets", &style.handles);
-
-  // Inner rows exist unless the type works from the boundary curves alone.
-  ImGui::BeginDisabled(patch::fromBoundaryCurves(settings_.type));
-  // (The inner rows of the control structure; of an S-patch, the points off its boundary curves.)
-  if (ImGui::Checkbox(settings_.type == patch::PatchType::SPatch ? "Inner control points" : "Ribbon nets", &showRibbonNets_)) {
-    controls_->innerRows = showRibbonNets_;
-    controls_->refresh(settings_.type);
-    showConstrainedNets();
-    editor.clear();  // the handles are different ones now
-    showFields();    // ... so no control point is selected any more
-  }
-  ImGui::SetItemTooltip("The inner rows of the control nets");
-  ImGui::EndDisabled();
 
   // (A Generalized Bezier net has no ribbons of its own, and some patches
   // take the boundary curves alone.)
@@ -792,7 +828,8 @@ void Multisided::inspectTab() {
 
 void Multisided::displaySection() {
   ImGui::SeparatorText("Surface");
-  af::panels::display(style);
+  // (Without the panel's "Control net" checkbox: "Control structure" below has that.)
+  af::panels::display(style, {}, false);
 }
 
 void Multisided::appearanceSection() {

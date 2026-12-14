@@ -89,6 +89,39 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   messages_.notes(evaluation_->warning);
 }
 
+void Multisided::showTemplateNet() {
+  // (All of the net where it is what controls the patch; of a Hybrid GBS
+  // patch its interior.)
+  const bool wasSelected = editor.selectedObject() == controls_ &&
+                           controls_->templateVertex(editor.selectedHandle()).has_value();
+  const bool changed = controls_->setTemplateNet(showTemplateNet_ ? evaluation_ : nullptr,
+                                                 shown_.type == patch::PatchType::TemplateGBS);
+  if (changed && (wasSelected || controls_->templateVertex(editor.selectedHandle())))
+    editor.clear();  // the selected control point of the net is no more, or the numbers have moved
+  requestRedraw();
+}
+
+int Multisided::controlNetLevel() const {
+  if (!style.handles) return 0;
+  return showRibbonNets_ && !patch::fromBoundaryCurves(settings_.type) ? 2 : 1;
+}
+
+void Multisided::setControlNetLevel(int level) {
+  style.handles = level > 0;
+  // (The inner rows stay as they were chosen while nothing is shown, and for
+  // the types that have none.)
+  const bool inner = level == 2;
+  if (level > 0 && !patch::fromBoundaryCurves(settings_.type) && inner != showRibbonNets_) {
+    showRibbonNets_ = inner;
+    controls_->innerRows = showRibbonNets_;
+    controls_->refresh(settings_.type);
+    showConstrainedNets();
+    editor.clear();  // the handles are different ones now
+    showFields();    // ... so no control point is selected any more
+  }
+  requestRedraw();
+}
+
 void Multisided::showEvaluation() {
   const patch::Evaluation& e = *evaluation_;
   // Moving the vertices of an unchanged triangulation is much cheaper than
@@ -97,9 +130,7 @@ void Multisided::showEvaluation() {
   // what controls the patch.
   const auto selectedVector = selectedControlVector();  // (its handle comes after those of the net)
   showInputRibbons();
-  if (controls_->setTemplateNet(evaluation_, shown_.type == patch::PatchType::TemplateGBS) &&
-      controls_->templateVertex(editor.selectedHandle()))
-    editor.clear();  // the selected control point of the net is no more
+  showTemplateNet();
   controls_->setDerivedNet(evaluation_.get(), showDerivedNet_);
   showControlVectors(selectedVector);
   showConstrainedNets();
