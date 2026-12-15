@@ -435,6 +435,7 @@ void Multisided::inspectorChanged() {
 }
 
 void Multisided::update() {
+  applyTransparency();
   if (!hasPatch_) return;
   // A drag has ended: replace the quick approximation by the real thing.
   if (refineAfterDrag_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {

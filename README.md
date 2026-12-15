@@ -234,8 +234,18 @@ selected control point or control vector with its coordinates.
   colour shows the role of a point: corner blocks red, the outer two rows
   green, the interior yellow, the middle row blue; an edge takes the colour
   of its higher-ranking end (red < green < yellow < blue). Sizes, all of
-  these colours, and the opacity of the surface and of the control structure
-  can be changed in the *View* tab (*Appearance*).
+  these colours, and the opacity of the control structure can be changed in
+  the *View* tab (*Appearance*); *Transparent* (`T`), with its opacity, makes
+  the surface see-through.
+
+**Keys**, as in the other applets of the framework: `P` plain shading, `M`
+mean and `G` Gauss curvature, `L` slicing (`+` `-` denser and sparser, `*`
+along the view), `I` isophotes, `E` environment; `S` solid, `W` wireframe,
+`C` control nets (hidden, boundary control polygons, full), `T` transparent
+surface (`+` `-` then change its opacity), `H` white background, `O`
+orthographic view, `X` `Y` `Z` look along an axis (with Shift from the other
+side), `F` fit the view, `?` help, `Ctrl+O` open a file, and `Shift+Left` /
+`Shift+Right` for the selected side.
 
 **Mouse:** drag rotates, right-drag pans, the wheel zooms — in the main view
 and in the Domain window. **Editing:** Shift-click a control point, then

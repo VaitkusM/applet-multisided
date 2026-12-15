@@ -118,12 +118,108 @@ void Multisided::examinedValues(const Examined& x) {
   }
 }
 
+void Multisided::openDialog() {
+  af::platform::openFile(std::string(kPatchFiles) + "," + kOtherFiles, [this](af::File file) { open(file); });
+}
+
+void Multisided::onKey(ImGuiKey key) {
+  const ImGuiIO& io = ImGui::GetIO();
+  if (io.KeyCtrl || io.KeySuper) {
+    if (key == ImGuiKey_O && !io.KeyShift && !io.KeyAlt) {
+      if (af::platform::hasFileDialog()) openDialog();
+      else status("No file dialog here: drop a file onto the window");
+    }
+    return;
+  }
+  if (io.KeyAlt) return;
+  if (io.KeyShift && (key == ImGuiKey_LeftArrow || key == ImGuiKey_RightArrow)) {
+    if (!hasPatch_ || !evaluation_) return;
+    const int sides = sideCount(*evaluation_);
+    if (sides < 1) return;
+    inspector_.side = (inspector_.side + (key == ImGuiKey_RightArrow ? 1 : sides - 1)) % sides;
+    inspectorChanged();
+    status("Side " + std::to_string(inspector_.side));
+    return;
+  }
+  const auto field = [this](const char* name) {
+    style.shading = af::Shading::Field;
+    style.field = name;
+  };
+  const auto lookAlong = [this](const af::Vec3& direction, const af::Vec3& up) {
+    view.camera.lookAlong(direction, up);
+    fitView();
+  };
+  const double sign = io.KeyShift ? -1.0 : 1.0;  // Shift + X / Y / Z: from the other side
+  applyTransparency();
+  switch (key) {
+    case ImGuiKey_P: style.shading = af::Shading::Plain; break;
+    case ImGuiKey_M: field("mean"); break;
+    case ImGuiKey_G: field("gauss"); break;
+    case ImGuiKey_L: style.shading = af::Shading::Slicing; break;
+    case ImGuiKey_I: style.shading = af::Shading::Isophotes; break;
+    case ImGuiKey_E: style.shading = af::Shading::Environment; break;
+    case ImGuiKey_S: style.solid = !style.solid; break;
+    case ImGuiKey_W: style.wireframe = !style.wireframe; break;
+    case ImGuiKey_O: view.camera.orthographic = !view.camera.orthographic; break;
+    case ImGuiKey_X: lookAlong({sign, 0, 0}, {0, 1, 0}); break;
+    case ImGuiKey_Y: lookAlong({0, sign, 0}, {0, 0, 1}); break;
+    case ImGuiKey_Z: lookAlong({0, 0, sign}, {1, 0, 0}); break;
+    case ImGuiKey_F:
+      fitView();
+      fitDomain_ = true;
+      break;
+    case ImGuiKey_C:
+      // The control nets: hidden, the boundary control polygons, full.
+      if (hasPatch_) {
+        static constexpr const char* kLevels[] = {"Control nets hidden", "Boundary control polygons", "Full control nets"};
+        const int levels = patch::fromBoundaryCurves(settings_.type) ? 2 : 3;
+        const int next = (controlNetLevel() + 1) % levels;
+        setControlNetLevel(next);
+        status(kLevels[next]);
+      } else {
+        style.handles = !style.handles;
+      }
+      break;
+    case ImGuiKey_T:
+      transparent_ = !transparent_;
+      status(transparent_ ? "Transparent surface" : "Opaque surface");
+      break;
+    case ImGuiKey_H:
+      if (backgroundBefore_ && config.background == af::Vec3(1.0, 1.0, 1.0)) {
+        config.background = *std::exchange(backgroundBefore_, std::nullopt);
+      } else {
+        backgroundBefore_ = config.background;
+        config.background = af::Vec3(1.0, 1.0, 1.0);
+      }
+      break;
+    case ImGuiKey_Slash:
+      if (io.KeyShift) showHelp_ = !showHelp_;
+      break;
+    // + and - change the opacity while the surface is transparent, the
+    // density of the slices otherwise; the main-row keys act like the keypad.
+    case ImGuiKey_KeypadAdd:
+    case ImGuiKey_Equal:
+      if (transparent_) opacity_ = std::clamp(opacity_ - 0.1, 0.0, 1.0);
+      else style.slicingScale *= 2;
+      break;
+    case ImGuiKey_KeypadSubtract:
+    case ImGuiKey_Minus:
+      if (transparent_) opacity_ = std::clamp(opacity_ + 0.1, 0.0, 1.0);
+      else style.slicingScale /= 2;
+      break;
+    case ImGuiKey_KeypadMultiply:
+    case ImGuiKey_8: style.slicingDirection = view.camera.forward(); break;
+    default: return;
+  }
+  applyTransparency();
+  requestRedraw();
+}
+
 void Multisided::menuBar() {
   if (!ImGui::BeginMainMenuBar()) return;
   if (ImGui::BeginMenu("File")) {
     const bool dialog = af::platform::hasFileDialog();
-    if (ImGui::MenuItem("Open...", nullptr, false, dialog))
-      af::platform::openFile(std::string(kPatchFiles) + "," + kOtherFiles, [this](af::File file) { open(file); });
+    if (ImGui::MenuItem("Open...", "Ctrl+O", false, dialog)) openDialog();
     if (!dialog) ImGui::TextDisabled("(drop files onto the window)");
     if (ImGui::BeginMenu("Samples")) {
       for (const char* sample : kSamples)
@@ -152,11 +248,11 @@ void Multisided::menuBar() {
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("View")) {
-    if (ImGui::MenuItem("Fit")) {
+    if (ImGui::MenuItem("Fit", "F")) {
       fitView();
       fitDomain_ = true;
     }
-    ImGui::MenuItem("Orthographic", nullptr, &view.camera.orthographic);
+    ImGui::MenuItem("Orthographic", "O", &view.camera.orthographic);
     ImGui::MenuItem("Domain window", nullptr, &showDomain_, hasPatch_);
     ImGui::MenuItem("Messages", nullptr, &messages_.shown);
     ImGui::EndMenu();
@@ -884,13 +980,20 @@ void Multisided::displaySection() {
   ImGui::SeparatorText("Surface");
   // (Without the panel's "Control net" checkbox: "Control structure" below has that.)
   af::panels::display(style, {}, false);
+  applyTransparency();
+  ImGui::Checkbox("Transparent (T)", &transparent_);
+  ImGui::SetItemTooltip("See through the surface, to what is behind and inside it");
+  if (transparent_) {
+    af::panels::opacity("Opacity", opacity_);
+    ImGui::SetItemTooltip("Opacity of the surface while it is transparent");
+  }
+  applyTransparency();
 }
 
 void Multisided::appearanceSection() {
   ImGui::SeparatorText("Appearance");
   ImGui::PushID("appearance");
   af::panels::markers(style);
-  af::panels::opacity("Surface opacity", style.surfaceOpacity);
   af::panels::color("Surface", style.color);
   ImGui::SameLine();
   af::panels::color("Background", config.background);

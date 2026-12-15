@@ -96,6 +96,19 @@ private:
   bool showRibbonSurfaces_ = false;
   double ribbonLength_ = 1.0;        // of the ribbon surfaces; see Evaluation::ribbonSurfaces()
   bool showCurves_ = true;           // boundary curves
+  // The surface is transparent (T), with the opacity it has while it is.
+  // What counts is style.surfaceOpacity, which scripts set as well:
+  // applyTransparency() keeps the three in step.
+  bool transparent_ = false;
+  double opacity_ = 0.5;
+  double appliedOpacity_ = 1.0;  // style.surfaceOpacity as set from the two
+  void applyTransparency() {
+    if (style.surfaceOpacity != appliedOpacity_) {  // set from outside (style.set)
+      transparent_ = style.surfaceOpacity < 1.0;
+      if (transparent_) opacity_ = style.surfaceOpacity;
+    }
+    style.surfaceOpacity = appliedOpacity_ = transparent_ ? opacity_ : 1.0;
+  }
   bool showSurfaceTemplate_ = false, showDomainTemplate_ = false;
   int templateDepth_ = 4;
   // A patch with a template shows the one it is built on, not templateDepth_.
@@ -553,18 +566,12 @@ private:
   // Throws if the file cannot be shown; the framework reports the message.
   void onFile(af::File file) override { load(file); }
 
+  // The keys of the other applets of the framework (see kHelp), and
   // Shift+Left / Shift+Right: the selected side of the Inspect tab, around the patch.
-  void onKey(ImGuiKey key) override {
-    const ImGuiIO& io = ImGui::GetIO();
-    if ((key != ImGuiKey_LeftArrow && key != ImGuiKey_RightArrow) || !io.KeyShift || io.KeyCtrl || io.KeySuper ||
-        io.KeyAlt || !hasPatch_ || !evaluation_)
-      return;
-    const int sides = sideCount(*evaluation_);
-    if (sides < 1) return;
-    inspector_.side = (inspector_.side + (key == ImGuiKey_RightArrow ? 1 : sides - 1)) % sides;
-    inspectorChanged();
-    status("Side " + std::to_string(inspector_.side));
-  }
+  void onKey(ImGuiKey key) override;
+  void openDialog();
+  // H: a white background, and back to the colour it had.
+  std::optional<af::Vec3> backgroundBefore_;
 
   void onEdit(af::Object& object, std::size_t) override {
     if (&object != controls_.get()) return;

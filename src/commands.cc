@@ -153,6 +153,7 @@ Returns:
   sides: integer - the number of sides, over all loops
   vertices, triangles: integers - the size of the surface mesh
   handles: integer - the number of control points that can be moved
+  transparent: true or false - the surface is transparent (patch.show)
   controlNets: "none", "boundary" or "full" - how much of the control nets is shown, as patch.show takes it
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
   deformParameters, deformValue, deformPerSide: as patch.set takes them
@@ -186,6 +187,7 @@ Returns:
         r["triangles"] = evaluation_->surface.triangles.size();
         r["handles"] = controls_->patchHandles().size();
         r["controlNets"] = kControlNetNames[std::size_t(controlNetLevel())].key;
+        r["transparent"] = style.surfaceOpacity < 1.0;
         r["hWidths"] = evaluation_->hWidths;
         r["deformParameters"] = settings_.deformParameters;
         r["deformValue"] = settings_.deformValue;
@@ -329,6 +331,7 @@ Arguments (all optional):
   tangentPlanes: true or false - the planes those vectors are confined to
   pinnedEnds: 0, 1 or 2 - how many control vectors stay put at each end of a side when one is dragged
   spatchNet: true or false - the S-patch net of a biharmonic S-patch
+  transparent: true or false - the surface is transparent (its opacity then: style.set {surfaceOpacity}, below 1)
   template3d, template2d: true or false - the medial template on the surface, and in the domain
   axis3d, axis2d, previous3d, previous2d, base3d, base2d: true or false - to compare it with, each on its own and whether the template is shown or not: the parametric medial axis, the template of the previous depth, the base template of depth 2
   templateDepth: integer, 2 to 8 - the depth of the template shown (a patch with a template: while templateOfPatch is false)
@@ -371,6 +374,8 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         const bool inputRibbons = args.value("inputRibbons", showInputRibbons_);
         const bool messages = args.value("messages", messages_.shown);
         const bool derivedNet = args.value("spatchNet", showDerivedNet_);
+        applyTransparency();
+        const bool transparent = args.value("transparent", transparent_);
         const std::optional<Tab> tabWanted =
             args.contains("tab") ? std::optional<Tab>(parse<Tab>(args["tab"], kTabNames, "tab")) : std::nullopt;
         // How much of the control nets: by the one choice of the View tab, or
@@ -439,6 +444,8 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
           showTemplateNet();
         }
         showDerivedNet_ = derivedNet;
+        transparent_ = transparent;
+        applyTransparency();
         controls_->setDerivedNet(evaluation_.get(), showDerivedNet_);
         showInputRibbons();
         showControlVectors(selectedVector);
