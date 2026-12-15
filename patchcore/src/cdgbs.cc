@@ -336,6 +336,15 @@ public:
         result.templateOverlays.previousDepth = medialTemplate(result, depth - 1, type, notes);
       if (under.base) result.templateOverlays.base = medialTemplate(result, 2, type, notes);
       if (under.medialAxis) result.templateOverlays.medialAxis = medialAxis(result, notes);
+      if (under.atMaxima) {
+        if (ofPatch) {
+          const TemplateStage& stage = *ofDomain_.stage;
+          if (!ofDomain_.stageMaxima) ofDomain_.stageMaxima = blendMaxima(stage.tpl, stage.blends, frame_->domain);
+          result.templateOverlays.atMaxima = liftedTemplate(stage.tpl, stage.classes, result, &*ofDomain_.stageMaxima);
+        } else {
+          result.templateOverlays.atMaxima = templateAtMaxima(result, depth, type, notes);
+        }
+      }
     }
     result.hWidths = frame_->hWidths;
     result.deformValues = frame_->deformValues;
@@ -714,8 +723,13 @@ private:
     std::optional<libcdgbs::MedialTemplate> tpl;
     std::string error;  // why there is none
     std::vector<NetClass> classes;
+    // Its vertices at the maxima of their blending functions, once asked
+    // for (see templateAtMaxima), or why there are none.
+    std::optional<std::vector<Geometry::Point2D>> maxima;
+    std::string maximaError;
+    bool maximaTried = false;
   };
-  const BuiltTemplate& builtTemplate(const Evaluation& patch, int depth, TemplateKind type) {
+  BuiltTemplate& builtTemplate(const Evaluation& patch, int depth, TemplateKind type) {
     const std::pair<int, int> key{depth, int(type)};
     const auto found = ofDomain_.templates.find(key);
     if (found != ofDomain_.templates.end()) return found->second;
@@ -742,10 +756,76 @@ private:
     return liftedTemplate(*built.tpl, built.classes, patch);
   }
 
+  // Where the vertices of a template are taken to be by the smoothing of the
+  // interior control points with its weights "at the maxima": an interior
+  // vertex at the maximum of its blending function — the mean, weighted by
+  // the function, of the domain vertices where it is within 5% of its
+  // maximum —, the others at their places.  This is the rule of
+  // libcdgbs::placeTemplateInterior (TemplateInteriorOptions::at_maxima),
+  // repeated here because the library does not give the positions out.
+  static std::vector<Geometry::Point2D> blendMaxima(const libcdgbs::MedialTemplate& tpl,
+                                                    const libcdgbs::TemplateBlendFunctions& blends,
+                                                    const libcdgbs::TemplateDomain& domain) {
+    std::vector<Geometry::Point2D> at;
+    for (std::size_t v = 0; v < tpl.vertices.size(); ++v) {
+      at.push_back(tpl.vertices[v].uv);
+      if (v >= blends.interior.size()) continue;
+      const std::vector<double>& f = blends.interior[v];
+      if (f.empty() || f.size() != domain.points.size()) continue;
+      const double top = *std::max_element(f.begin(), f.end());
+      if (!(top > 0.0)) continue;
+      Geometry::Point2D sum(0, 0);
+      double weight = 0;
+      for (std::size_t p = 0; p < f.size(); ++p)
+        if (f[p] >= 0.95 * top) {
+          sum += domain.points[p] * f[p];
+          weight += f[p];
+        }
+      at.back() = sum / weight;
+    }
+    return at;
+  }
+
+  // The template of the domain at `depth` with its vertices at the maxima
+  // of their blending functions (Evaluation::TemplateOverlays::atMaxima),
+  // for a patch that is not built on it: with the blending functions a
+  // template patch on it would have.  A failure is a note.
+  std::optional<Evaluation::Template> templateAtMaxima(const Evaluation& patch, int depth, TemplateKind type,
+                                                       std::ostream& notes) {
+    BuiltTemplate& built = builtTemplate(patch, depth, type);
+    if (!built.tpl) {
+      notes << "No medial template of depth " << depth << ": " << built.error << "\n";
+      return std::nullopt;
+    }
+    if (!built.maximaTried) {
+      built.maximaTried = true;
+      const libcdgbs::TemplateDomain& domain = frame_->domain;
+      if (depth < 4) {  // no interior vertices, and no blending functions
+        built.maxima.emplace();
+        for (const auto& vertex : built.tpl->vertices) built.maxima->push_back(vertex.uv);
+      } else if (const auto layers = libcdgbs::templateLayers(*built.tpl, domain, &built.maximaError)) {
+        // As for the template of a patch (templatePatch).
+        const libcdgbs::TemplatePatchOptions defaults;
+        libcdgbs::TemplateBlendOptions options;
+        options.type = type;
+        options.mu = defaults.mu;
+        options.interior_mu = defaults.interior_mu;
+        if (const auto blends = libcdgbs::templateBlendFunctions(*built.tpl, *layers, domain, options, &built.maximaError))
+          built.maxima = blendMaxima(*built.tpl, *blends, domain);
+      }
+    }
+    if (!built.maxima) {
+      notes << "No template of depth " << depth << " at the blend maxima: " << built.maximaError << "\n";
+      return std::nullopt;
+    }
+    return liftedTemplate(*built.tpl, built.classes, patch, &*built.maxima);
+  }
+
   // A template of the domain with the classes of its vertices, as it lies
-  // on the patch.
+  // on the patch.  `at`: other positions for its vertices in the domain (one
+  // each); an edge keeps its shape and is moved along with its two ends.
   Evaluation::Template liftedTemplate(const libcdgbs::MedialTemplate& tpl, const std::vector<NetClass>& classes,
-                                      const Evaluation& patch) const {
+                                      const Evaluation& patch, const std::vector<Geometry::Point2D>* at = nullptr) const {
     const libcdgbs::TemplateDomain& domain = frame_->domain;
     Geometry::PointVector world;
     for (const af::Vec3& p : patch.surface.points) world.push_back(toGeom(p));
@@ -753,12 +833,29 @@ private:
     result.depth = tpl.depth;
     const libcdgbs::DomainLocator locator(domain.points, domain.tris);
     result.vertexClasses = classes;
-    for (const auto& vertex : tpl.vertices) {
-      result.domainVertices.push_back(fromGeom(vertex.uv));
-      result.surfaceVertices.push_back(fromGeom(locator.lift(world, vertex.uv)));
+    for (std::size_t v = 0; v < tpl.vertices.size(); ++v) {
+      const Geometry::Point2D& uv = at ? (*at)[v] : tpl.vertices[v].uv;
+      result.domainVertices.push_back(fromGeom(uv));
+      result.surfaceVertices.push_back(fromGeom(locator.lift(world, uv)));
     }
-    for (const auto& edge : tpl.edges)
-      addPolyline(result, edge.polyline, edgeClass(classes[edge.a], classes[edge.b]), locator, world);
+    for (const auto& edge : tpl.edges) {
+      std::vector<Geometry::Point2D> polyline = edge.polyline;
+      const Geometry::Point2D moveA = at ? (*at)[edge.a] - tpl.vertices[edge.a].uv : Geometry::Point2D(0, 0);
+      const Geometry::Point2D moveB = at ? (*at)[edge.b] - tpl.vertices[edge.b].uv : Geometry::Point2D(0, 0);
+      if (polyline.size() >= 2 && (moveA.norm() > 0 || moveB.norm() > 0)) {
+        // Each point moves by the moves of the two ends, shared out by its
+        // place along the edge (by length); an edge between vertices that
+        // stay is left as it is.
+        std::vector<double> along(polyline.size(), 0.0);
+        for (std::size_t i = 1; i < polyline.size(); ++i) along[i] = along[i - 1] + (polyline[i] - polyline[i - 1]).norm();
+        const double length = along.back();
+        for (std::size_t i = 0; i < polyline.size(); ++i) {
+          const double t = length > 0 ? along[i] / length : double(i) / double(polyline.size() - 1);
+          polyline[i] = edge.polyline[i] + moveA * (1.0 - t) + moveB * t;
+        }
+      }
+      addPolyline(result, polyline, edgeClass(classes[edge.a], classes[edge.b]), locator, world);
+    }
     return result;
   }
 
@@ -819,6 +916,7 @@ private:
       stage->structure = structureOf(*stage);
       ofDomain_.stage = std::move(stage);
       ofDomain_.base.reset();
+      ofDomain_.stageMaxima.reset();
     }
     const TemplateStage& stage = *ofDomain_.stage;
     const std::size_t count = stage.tpl.vertices.size();
@@ -972,6 +1070,8 @@ private:
     // and its depth-2 base once a depth elevation has asked for it.
     std::shared_ptr<const TemplateStage> stage;
     std::optional<libcdgbs::MedialTemplate> base;
+    // ... and its vertices at the maxima of their blending functions, once asked for.
+    std::optional<std::vector<Geometry::Point2D>> stageMaxima;
   } ofDomain_;
 };
 

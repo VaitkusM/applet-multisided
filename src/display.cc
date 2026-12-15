@@ -61,6 +61,7 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   for (std::size_t i = 0; i < 3; ++i)
     surfaceOverlays_[i] = scene.add<GroupedLinesObject>(kOverlayObjects[i], overlayColor(kSurfaceAxisColor));
   surfaceTemplate_ = scene.add<GroupedLinesObject>("medial template", classColor);
+  surfaceMaxima_ = scene.add<GroupedLinesObject>("template at the blend maxima", classColor);
   controls_ = scene.add<ControlsObject>(model_, look_);
   constrainedNets_ = scene.add<GroupedLinesObject>("constrained ribbon nets", [this](int group) {
     return look_.color(patch::Grouping::Ribbon, group, kNeutralColor);
@@ -79,6 +80,7 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   for (std::size_t i = 0; i < 3; ++i)
     domainOverlays_[i] = domainScene_.add<GroupedLinesObject>(kOverlayObjects[i], overlayColor(kDomainAxisColor));
   domainTemplate_ = domainScene_.add<GroupedLinesObject>("medial template", classColor);
+  domainMaxima_ = domainScene_.add<GroupedLinesObject>("template at the blend maxima", classColor);
   domainMark_ = domainScene_.add<af::PointsObject>("picked point");
   surfaceMark_->color = domainMark_->color = kPickColor;
   surfaceMark_->visible = domainMark_->visible = false;
@@ -178,22 +180,27 @@ void Multisided::showEvaluation() {
   for (std::size_t i = 0; i < e.outline.size(); ++i)
     outline_->markers.addPolyline(bySide ? int(i) : -1, flat(e.outline[i]));
 
-  // The medial template in its class colours.
-  surfaceTemplate_->markers.clear();
-  domainTemplate_->markers.clear();
-  if (const auto& t = e.medialTemplate) {
+  // The medial template in its class colours, and the one with its vertices
+  // at the blend maxima likewise.
+  const auto drawTemplate = [](const std::optional<patch::Evaluation::Template>& t, GroupedLinesObject& surface,
+                               GroupedLinesObject& domain) {
+    surface.markers.clear();
+    domain.markers.clear();
+    if (!t) return;
     const std::vector<af::Vec3> segments = flat(t->domainSegments);
     for (std::size_t i = 0; i < t->segmentClasses.size(); ++i) {
       const int group = int(t->segmentClasses[i]);
-      surfaceTemplate_->markers.addSegment(group, t->surfaceSegments[2 * i], t->surfaceSegments[2 * i + 1]);
-      domainTemplate_->markers.addSegment(group, segments[2 * i], segments[2 * i + 1]);
+      surface.markers.addSegment(group, t->surfaceSegments[2 * i], t->surfaceSegments[2 * i + 1]);
+      domain.markers.addSegment(group, segments[2 * i], segments[2 * i + 1]);
     }
     const std::vector<af::Vec3> vertices = flat(t->domainVertices);
     for (std::size_t i = 0; i < t->vertexClasses.size(); ++i) {
-      surfaceTemplate_->markers.addPoint(int(t->vertexClasses[i]), t->surfaceVertices[i]);
-      domainTemplate_->markers.addPoint(int(t->vertexClasses[i]), vertices[i]);
+      surface.markers.addPoint(int(t->vertexClasses[i]), t->surfaceVertices[i]);
+      domain.markers.addPoint(int(t->vertexClasses[i]), vertices[i]);
     }
-  }
+  };
+  drawTemplate(e.medialTemplate, *surfaceTemplate_, *domainTemplate_);
+  drawTemplate(e.templateOverlays.atMaxima, *surfaceMaxima_, *domainMaxima_);
   // What is shown under it: another template in its classes, or the
   // medial axis, which has none.
   const std::array<const std::optional<patch::Evaluation::Template>*, 3> under{
@@ -478,7 +485,9 @@ void Multisided::update() {
     domainOverlays_[k]->visible = wanted(overlays2d_);
     surfaceOverlays_[k]->width = domainOverlays_[k]->width = (k == 0 ? 0.4f : 0.6f) * look_.templateWidth;
   }
-  for (const auto& t : {surfaceTemplate_, domainTemplate_}) {
+  surfaceMaxima_->visible = overlays3d_.atMaxima;
+  domainMaxima_->visible = overlays2d_.atMaxima;
+  for (const auto& t : {surfaceTemplate_, domainTemplate_, surfaceMaxima_, domainMaxima_}) {
     t->width = look_.templateWidth;
     t->pointSize = 0.75f * style.pointSize;
   }

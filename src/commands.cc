@@ -160,7 +160,7 @@ Returns:
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
   medialTemplate: object with depth, ofPatch, views, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, where it is drawn (a list of "3d", "2d"), and how much is drawn
-  templateOverlays: object - what is drawn to compare the template with: for each of "mat", "previousDepth" and "base" that is, the list of views ("3d", "2d") it is drawn in
+  templateOverlays: object - what is drawn to compare the template with: for each of "mat", "previousDepth", "base" and "maxima" that is, the list of views ("3d", "2d") it is drawn in
   depth, templateType, interior, smoothingOrder, smoothingAt: as patch.set takes them (the types with a template only, as the next three)
   netPoints: integer - control points of the template net
   interiorPoints: integer - those of them that can be placed
@@ -213,6 +213,7 @@ Returns:
         if (with.previousDepth)
           r["templateOverlays"]["previousDepth"] = views(overlays3d_.previousDepth, overlays2d_.previousDepth);
         if (with.base) r["templateOverlays"]["base"] = views(overlays3d_.base, overlays2d_.base);
+        if (with.atMaxima) r["templateOverlays"]["maxima"] = views(overlays3d_.atMaxima, overlays2d_.atMaxima);
         if (const auto& net = evaluation_->derivedNet) r["spatchNet"] = {{"depth", net->depth}, {"points", net->points.size()}};
         // A patch with a template: its settings and the size of its control net.
         if (const auto& net = evaluation_->templateNet) {
@@ -342,11 +343,11 @@ Arguments (all optional):
   spatchNet: true or false - the S-patch net of a biharmonic S-patch
   transparent: true or false - the surface is transparent (its opacity then: style.set {surfaceOpacity}, below 1)
   template3d, template2d: true or false - the medial template on the surface, and in the domain
-  axis3d, axis2d, previous3d, previous2d, base3d, base2d: true or false - to compare it with, each on its own and whether the template is shown or not: the parametric medial axis, the template of the previous depth, the base template of depth 2
+  axis3d, axis2d, previous3d, previous2d, base3d, base2d, maxima3d, maxima2d: true or false - to compare it with, each on its own and whether the template is shown or not: the parametric medial axis, the template of the previous depth, the base template of depth 2, the template with its interior vertices at the maxima of their blending functions
   templateDepth: integer, 2 to 8 - the depth of the template shown (a patch with a template: while templateOfPatch is false)
   templateOfPatch: true or false - a patch with a template: show the template it is built on, whatever templateDepth is
-  templateAxis, templatePrevious, templateBase: true or false - short for both of axis3d and axis2d, and so on
-  templateOverlay: "none", "mat", "previousDepth" or "base" - short for exactly one of those three in both views, or none of them
+  templateAxis, templatePrevious, templateBase, templateMaxima: true or false - short for both of axis3d and axis2d, and so on
+  templateOverlay: "none", "mat", "previousDepth", "base" or "maxima" - short for exactly one of those four in both views, or none of them
   domainWindow: true or false - the Domain window
   domainWireframe: true or false - the mesh of the domain
   domainIsolines, surfaceIsolines: true or false - where iso-lines are drawn (patch.inspect chooses them)
@@ -363,7 +364,7 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         auto on3d = overlays3d_, on2d = overlays2d_;
         if (args.contains("templateOverlay")) {
           const int one = parse<int>(args["templateOverlay"], kOverlayNames, "template overlay");
-          on3d = on2d = {one == 1, one == 2, one == 3};
+          on3d = on2d = {one == 1, one == 2, one == 3, one == 4};
         }
         const auto read = [&args](const char* both, const char* in3d, const char* in2d, bool& value3d, bool& value2d) {
           if (args.contains(both)) value3d = value2d = args[both].get<bool>();
@@ -373,6 +374,7 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         read("templateAxis", "axis3d", "axis2d", on3d.medialAxis, on2d.medialAxis);
         read("templatePrevious", "previous3d", "previous2d", on3d.previousDepth, on2d.previousDepth);
         read("templateBase", "base3d", "base2d", on3d.base, on2d.base);
+        read("templateMaxima", "maxima3d", "maxima2d", on3d.atMaxima, on2d.atMaxima);
         if (!(length > 0 && length <= 1)) throw af::Error("ribbonLength must be in (0, 1]");
         const bool vectors = args.value("controlVectors", showVectors_);
         // (freeCorners is the former name of pinnedEnds 0, as against 1.)

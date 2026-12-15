@@ -808,6 +808,94 @@ TEST_CASE("the medial template shown for a patch with a template: its own, or of
   }
 }
 
+TEST_CASE("the medial template with its vertices at the blend maxima") {
+  const PatchModel model = samples::load("DoubleVB.gbs");
+  for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS, PatchType::CurvedDomainGBS}) {
+    CAPTURE(int(type));
+    Settings settings = samples::settingsFor(type);
+    settings.patchDepth = 6;
+    settings.templateDepth = 6;
+    Evaluator evaluator;
+    CHECK_FALSE(evaluator.evaluate(model, settings)->templateOverlays.atMaxima);
+    settings.templateOverlays.atMaxima = true;
+    const auto e = evaluator.evaluate(model, settings);
+    CHECK(e->warning.find("maxima") == std::string::npos);
+    REQUIRE(e->medialTemplate);
+    REQUIRE(e->templateOverlays.atMaxima);
+    const auto& plain = *e->medialTemplate;
+    const auto& moved = *e->templateOverlays.atMaxima;
+    // The same template: vertices, classes and segments, one for one.
+    CHECK(moved.depth == 6);
+    REQUIRE(moved.domainVertices.size() == plain.domainVertices.size());
+    CHECK(moved.vertexClasses == plain.vertexClasses);
+    CHECK(moved.segmentClasses == plain.segmentClasses);
+    REQUIRE(moved.domainSegments.size() == plain.domainSegments.size());
+    CHECK(moved.surfaceSegments.size() == moved.domainSegments.size());
+    CHECK(moved.surfaceVertices.size() == moved.domainVertices.size());
+    for (const af::Vec3& p : moved.surfaceSegments) REQUIRE(p.allFinite());
+    for (const af::Vec3& p : moved.surfaceVertices) REQUIRE(p.allFinite());
+    af::Box3 box;
+    for (const af::Vec2& p : e->domain) box.extend({p.x(), p.y(), 0.0});
+    const double size = box.diagonal();
+    // Corner and outer vertices (rows 0 and 1) stay; interior ones move,
+    // inside the domain's bounds.
+    std::size_t movedCount = 0, interior = 0;
+    for (std::size_t v = 0; v < plain.domainVertices.size(); ++v) {
+      const double by = (moved.domainVertices[v] - plain.domainVertices[v]).norm();
+      const bool exterior = plain.vertexClasses[v] == NetClass::Corner || plain.vertexClasses[v] == NetClass::Outer;
+      if (exterior) {
+        CHECK(by == 0);
+      } else {
+        ++interior;
+        if (by > 1e-6 * size) ++movedCount;
+        CHECK(by < 0.2 * size);
+        CHECK(moved.domainVertices[v].x() >= box.min.x());
+        CHECK(moved.domainVertices[v].x() <= box.max.x());
+        CHECK(moved.domainVertices[v].y() >= box.min.y());
+        CHECK(moved.domainVertices[v].y() <= box.max.y());
+      }
+    }
+    CHECK(interior > 0);
+    CHECK(movedCount > interior / 2);
+    // The edges move with their ends: no point of one by more than a vertex
+    // does, and most segments are where they were (the exterior ones).
+    double farthestVertex = 0, farthestPoint = 0;
+    for (std::size_t v = 0; v < plain.domainVertices.size(); ++v)
+      farthestVertex = std::max(farthestVertex, (moved.domainVertices[v] - plain.domainVertices[v]).norm());
+    std::size_t same = 0;
+    for (std::size_t i = 0; i < plain.domainSegments.size(); ++i) {
+      const double by = (moved.domainSegments[i] - plain.domainSegments[i]).norm();
+      farthestPoint = std::max(farthestPoint, by);
+      if (by == 0) ++same;
+    }
+    CHECK(farthestPoint <= farthestVertex * (1 + 1e-12));
+    CHECK(farthestPoint > 0.5 * farthestVertex);
+    CHECK(same > 0);
+    CHECK(same < plain.domainSegments.size());
+
+    // Without the template itself, and at a depth with no interior vertex.
+    settings.templateShown = false;
+    const auto alone = evaluator.evaluate(model, settings);
+    CHECK_FALSE(alone->medialTemplate);
+    REQUIRE(alone->templateOverlays.atMaxima);
+    CHECK(alone->templateOverlays.atMaxima->domainVertices == moved.domainVertices);
+    settings.templateShown = true;
+    settings.templateOfPatch = false;
+    settings.templateDepth = 3;
+    const auto shallow = evaluator.evaluate(model, settings);
+    REQUIRE(shallow->medialTemplate);
+    REQUIRE(shallow->templateOverlays.atMaxima);
+    CHECK(shallow->templateOverlays.atMaxima->domainVertices == shallow->medialTemplate->domainVertices);
+    CHECK(shallow->templateOverlays.atMaxima->domainSegments == shallow->medialTemplate->domainSegments);
+    // Another depth than the patch's: of that depth.
+    settings.templateDepth = 5;
+    const auto other = evaluator.evaluate(model, settings);
+    REQUIRE(other->templateOverlays.atMaxima);
+    CHECK(other->templateOverlays.atMaxima->depth == 5);
+    CHECK(other->templateOverlays.atMaxima->domainVertices.size() == other->medialTemplate->domainVertices.size());
+  }
+}
+
 TEST_CASE("what is shown under the medial template") {
   const PatchModel model = samples::load("cagd86.gbp");
   Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);

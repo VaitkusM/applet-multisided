@@ -182,6 +182,7 @@ inline constexpr std::array kOverlayNames{
     Name{"Parametric MAT", "mat"},
     Name{"Previous depth", "previousDepth"},
     Name{"Base (depth 2)", "base"},
+    Name{"At blend maxima", "maxima"},
 };
 // Indexed by patch::Settings::ConstraintForm.
 inline constexpr std::array kFormNames{

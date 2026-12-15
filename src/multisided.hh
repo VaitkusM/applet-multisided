@@ -73,6 +73,8 @@ private:
   // What is drawn with the template (see overlays3d_, overlays2d_): the base
   // template, the template of the previous depth, the medial axis.
   std::array<std::shared_ptr<GroupedLinesObject>, 3> surfaceOverlays_, domainOverlays_;
+  // The template with its vertices at the blend maxima: drawn like the template.
+  std::shared_ptr<GroupedLinesObject> surfaceMaxima_, domainMaxima_;
   std::shared_ptr<ControlsObject> controls_;
   std::shared_ptr<RibbonsObject> ribbons_;
   std::shared_ptr<TangentPlanesObject> planes_;  // of the control vectors
@@ -452,7 +454,9 @@ private:
   // The template depth to evaluate with: the chosen one while a template is
   // shown somewhere, none otherwise (building it takes time).
   int wantedTemplateDepth() const {
-    const auto any = [](const patch::Settings::TemplateOverlays& o) { return o.medialAxis || o.previousDepth || o.base; };
+    const auto any = [](const patch::Settings::TemplateOverlays& o) {
+      return o.medialAxis || o.previousDepth || o.base || o.atMaxima;
+    };
     return showSurfaceTemplate_ || showDomainTemplate_ || any(overlays3d_) || any(overlays2d_) ? templateDepth_ : 0;
   }
   // The template, and what goes with it, as the interface has them.
@@ -462,7 +466,8 @@ private:
     settings.templateShown = showSurfaceTemplate_ || showDomainTemplate_;
     settings.templateOverlays = {overlays3d_.medialAxis || overlays2d_.medialAxis,
                                  overlays3d_.previousDepth || overlays2d_.previousDepth,
-                                 overlays3d_.base || overlays2d_.base};
+                                 overlays3d_.base || overlays2d_.base,
+                                 overlays3d_.atMaxima || overlays2d_.atMaxima};
   }
 
   // --- From the evaluation to the scenes ---------------------------------------------------------

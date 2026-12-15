@@ -159,6 +159,7 @@ struct Settings {
     bool medialAxis = false;     ///< the parametric medial axis the template is built on, as traced
     bool previousDepth = false;  ///< the template of the depth before the one given
     bool base = false;           ///< the template of depth 2, which the deeper ones refine
+    bool atMaxima = false;       ///< the template with its interior vertices at the maxima of their blending functions
     bool operator==(const TemplateOverlays&) const = default;
   };
   TemplateOverlays templateOverlays;
@@ -359,8 +360,15 @@ struct Evaluation {
   ///    spurs included, before it is simplified into the skeleton of the
   ///    template.  Segments only, all of class NetClass::Middle (the middle
   ///    row of a template follows the axis); no vertices.
+  ///  - atMaxima: the template (the one `medialTemplate` is or would be) with
+  ///    every interior vertex — two or more rows from every side — moved to
+  ///    the maximum of its blending function in a template patch, which is
+  ///    where the smoothing of the interior control points takes it to be
+  ///    with Settings::templateWeightsAtMaxima; the edges follow.  The same
+  ///    vertices in the same order.  A template of depth 2 or 3 has no
+  ///    interior vertex: it is given as it is.
   struct TemplateOverlays {
-    std::optional<Template> medialAxis, previousDepth, base;
+    std::optional<Template> medialAxis, previousDepth, base, atMaxima;
   };
   TemplateOverlays templateOverlays;
   /// The types overCurvedDomain(): the h-widths in effect (see HWidths), {towards the

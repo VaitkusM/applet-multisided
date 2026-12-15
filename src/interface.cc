@@ -880,6 +880,10 @@ void Multisided::showSection() {
     ImGui::EndDisabled();
     row("Base (depth 2)", "The template of depth 2, which the deeper ones refine: fainter and thinner",
         overlays3d_.base, overlays2d_.base);
+    row("At blend maxima", "The template with every interior vertex moved to the maximum of its blending\n"
+                           "function in a template patch: where the smoothing of the interior control points\n"
+                           "takes it to be (Patch tab, \"Weights at\"). Drawn like the template.",
+        overlays3d_.atMaxima, overlays2d_.atMaxima);
     ImGui::EndTable();
   }
   if (wantedTemplateDepth() > 0) {
