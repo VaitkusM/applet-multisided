@@ -460,8 +460,11 @@ void Multisided::update() {
   domainTemplate_->visible = showDomainTemplate_;
   // The base template thinner than the previous depth's, to tell them apart.
   for (std::size_t k = 0; k < 3; ++k) {
-    surfaceOverlays_[k]->visible = showSurfaceTemplate_;
-    domainOverlays_[k]->visible = showDomainTemplate_;
+    const auto wanted = [k](const patch::Settings::TemplateOverlays& o) {
+      return k == 0 ? o.base : k == 1 ? o.previousDepth : o.medialAxis;
+    };
+    surfaceOverlays_[k]->visible = wanted(overlays3d_);
+    domainOverlays_[k]->visible = wanted(overlays2d_);
     surfaceOverlays_[k]->width = domainOverlays_[k]->width = (k == 0 ? 0.4f : 0.6f) * look_.templateWidth;
   }
   for (const auto& t : {surfaceTemplate_, domainTemplate_}) {

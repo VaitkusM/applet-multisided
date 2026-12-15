@@ -328,12 +328,13 @@ public:
       const bool ofPatch = withTemplate && settings.templateOfPatch;
       const auto type = withTemplate ? ofDomain_.stage->type : libcdgbs::templateTypeFor(*surf_);
       const int depth = ofPatch ? ofDomain_.stage->depth : settings.templateDepth;
-      result.medialTemplate = ofPatch ? liftedTemplate(ofDomain_.stage->tpl, ofDomain_.stage->classes, result)
-                                      : medialTemplate(result, depth, type, notes);
+      if (settings.templateShown)
+        result.medialTemplate = ofPatch ? liftedTemplate(ofDomain_.stage->tpl, ofDomain_.stage->classes, result)
+                                        : medialTemplate(result, depth, type, notes);
       const auto& under = settings.templateOverlays;
       if (under.previousDepth && depth > 2)
         result.templateOverlays.previousDepth = medialTemplate(result, depth - 1, type, notes);
-      if (under.base && depth > 2) result.templateOverlays.base = medialTemplate(result, 2, type, notes);
+      if (under.base) result.templateOverlays.base = medialTemplate(result, 2, type, notes);
       if (under.medialAxis) result.templateOverlays.medialAxis = medialAxis(result, notes);
     }
     result.hWidths = frame_->hWidths;

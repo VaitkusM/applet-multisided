@@ -139,8 +139,12 @@ struct Settings {
   /// the template of depth templateDepth, of the type of the patch's, as for
   /// the other types.
   bool templateOfPatch = true;
-  /// With a template (templateDepth > 0): what to build along with it, to be
-  /// shown under it for comparison — any of them, independently.
+  /// With templateDepth > 0: give that template.  Off: only what
+  /// templateOverlays asks for (the previous depth is then the one before
+  /// the template that would be given).
+  bool templateShown = true;
+  /// With templateDepth > 0: what to build for comparison with the template
+  /// — any of them, independently of each other and of templateShown.
   struct TemplateOverlays {
     bool medialAxis = false;     ///< the parametric medial axis the template is built on, as traced
     bool previousDepth = false;  ///< the template of the depth before the one given
@@ -323,7 +327,7 @@ struct Evaluation {
     std::vector<std::array<af::Index, 2>> edges;
   };
   std::optional<DerivedNet> derivedNet;
-  /// The medial-axis template (see Settings::templateDepth) in the domain
+  /// The medial-axis template (see Settings::templateDepth, templateShown) in the domain
   /// and lifted to the patch: its edges as line segments (two points each)
   /// and its vertices, each with the class it is customarily coloured by.
   struct Template {
@@ -338,8 +342,8 @@ struct Evaluation {
   std::optional<Template> medialTemplate;
   /// What Settings::templateOverlays asks for, each if it exists.
   ///  - previousDepth, base: that template, like `medialTemplate`.  A template
-  ///    of depth 2 has no previous depth and is its own base: nothing then.
-  ///    (Under a template of depth 3 the two are the same template.)
+  ///    of depth 2 has no previous depth (nothing then) and is its own base;
+  ///    for a template of depth 3 the two are the same template.
   ///  - medialAxis: the parametric medial axis of the domain — where the two
   ///    smallest h of the sides are equal — as libcdgbs traces it, corner
   ///    spurs included, before it is simplified into the skeleton of the

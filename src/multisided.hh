@@ -70,7 +70,7 @@ private:
   std::shared_ptr<af::MeshObject> surface_;
   std::shared_ptr<GroupedLinesObject> curves_;  // the boundary curve of every side
   std::shared_ptr<GroupedLinesObject> surfaceTemplate_, surfaceIso_;
-  // What is drawn under the template (see templateOverlays_): the base
+  // What is drawn with the template (see overlays3d_, overlays2d_): the base
   // template, the template of the previous depth, the medial axis.
   std::array<std::shared_ptr<GroupedLinesObject>, 3> surfaceOverlays_, domainOverlays_;
   std::shared_ptr<ControlsObject> controls_;
@@ -98,7 +98,7 @@ private:
   // A patch with a template shows the one it is built on, not templateDepth_.
   bool templateOfPatch_ = true;
   // What is drawn under the template, fainter, to compare it with.
-  patch::Settings::TemplateOverlays templateOverlays_;
+  patch::Settings::TemplateOverlays overlays3d_, overlays2d_;  // on the surface, in the domain
   bool showDomainMesh_ = false;      // the triangles of the domain, as wireframe
   bool showDomainIso_ = true;        // the iso-lines in the domain
   bool showSurfaceIso_ = true;       // the iso-lines on the surface
@@ -434,12 +434,18 @@ private:
 
   // The template depth to evaluate with: the chosen one while a template is
   // shown somewhere, none otherwise (building it takes time).
-  int wantedTemplateDepth() const { return showSurfaceTemplate_ || showDomainTemplate_ ? templateDepth_ : 0; }
+  int wantedTemplateDepth() const {
+    const auto any = [](const patch::Settings::TemplateOverlays& o) { return o.medialAxis || o.previousDepth || o.base; };
+    return showSurfaceTemplate_ || showDomainTemplate_ || any(overlays3d_) || any(overlays2d_) ? templateDepth_ : 0;
+  }
   // The template, and what goes with it, as the interface has them.
   void setTemplateSettings(patch::Settings& settings) const {
     settings.templateDepth = wantedTemplateDepth();
     settings.templateOfPatch = templateOfPatch_;
-    settings.templateOverlays = templateOverlays_;
+    settings.templateShown = showSurfaceTemplate_ || showDomainTemplate_;
+    settings.templateOverlays = {overlays3d_.medialAxis || overlays2d_.medialAxis,
+                                 overlays3d_.previousDepth || overlays2d_.previousDepth,
+                                 overlays3d_.base || overlays2d_.base};
   }
 
   // --- From the evaluation to the scenes ---------------------------------------------------------

@@ -855,7 +855,8 @@ TEST_CASE("what is shown under the medial template") {
       CHECK(e->medialTemplate->domainSegments == plain[std::size_t(depth)].domainSegments);
       if (depth == 2) {  // no previous depth, and its own base
         CHECK_FALSE(e->templateOverlays.previousDepth);
-        CHECK_FALSE(e->templateOverlays.base);
+        CHECK(e->templateOverlays.base.has_value() == (both || base));
+        if (e->templateOverlays.base) CHECK(e->templateOverlays.base->domainSegments == plain[2].domainSegments);
         continue;
       }
       const auto& given = base ? e->templateOverlays.base : e->templateOverlays.previousDepth;
@@ -921,6 +922,22 @@ TEST_CASE("what is shown under the medial template") {
   CHECK(all->templateOverlays.medialAxis->domainSegments == axis.domainSegments);
   CHECK(all->templateOverlays.previousDepth->depth == 3);
   CHECK(all->templateOverlays.base->depth == 2);
+
+  // Without the template itself: the same three, and no template.
+  settings.templateShown = false;
+  const auto alone = evaluator.evaluate(model, settings);
+  CHECK_FALSE(alone->medialTemplate);
+  REQUIRE(alone->templateOverlays.medialAxis);
+  REQUIRE(alone->templateOverlays.previousDepth);
+  REQUIRE(alone->templateOverlays.base);
+  CHECK(alone->templateOverlays.medialAxis->domainSegments == axis.domainSegments);
+  CHECK(alone->templateOverlays.previousDepth->domainSegments == all->templateOverlays.previousDepth->domainSegments);
+  CHECK(alone->templateOverlays.base->domainSegments == all->templateOverlays.base->domainSegments);
+  CHECK(alone->surface.points == all->surface.points);
+  settings.templateOverlays = {};
+  const auto nothing = evaluator.evaluate(model, settings);
+  CHECK_FALSE(nothing->medialTemplate);
+  CHECK_FALSE(nothing->templateOverlays.base);
 }
 
 TEST_CASE("defaults") {
