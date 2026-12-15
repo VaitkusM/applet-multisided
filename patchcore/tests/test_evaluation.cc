@@ -745,6 +745,70 @@ TEST_CASE("the medial template") {
   CHECK(samples::distance(updated->medialTemplate->surfaceSegments, medial.surfaceSegments) > 0.1);
 }
 
+TEST_CASE("the medial template shown for a patch with a template: its own, or of another depth") {
+  using Overlay = Settings::TemplateOverlay;
+  const PatchModel model = samples::load("cagd86.gbp");
+  for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS}) {
+    CAPTURE(int(type));
+    Settings settings = samples::settingsFor(type);
+    settings.patchDepth = 5;
+    Evaluator evaluator;
+    const auto plain = evaluator.evaluate(model, settings);
+    CHECK_FALSE(plain->medialTemplate);
+
+    // Its own: of the depth of the patch, whatever depth is asked for.
+    settings.templateDepth = 2;
+    const auto own = evaluator.evaluate(model, settings);
+    REQUIRE(own->medialTemplate);
+    CHECK(own->medialTemplate->depth == 5);
+    REQUIRE(own->templateNet);
+    CHECK(own->medialTemplate->domainVertices.size() == own->templateNet->points.size());
+
+    // Of the depth asked for, from 2: fewer vertices the shallower it is,
+    // and the patch is not affected.
+    settings.templateOfPatch = false;
+    std::size_t before = 0;
+    for (int depth = 2; depth <= 6; ++depth) {
+      CAPTURE(depth);
+      settings.templateDepth = depth;
+      const auto e = evaluator.evaluate(model, settings);
+      REQUIRE(e->medialTemplate);
+      const auto& shown = *e->medialTemplate;
+      CHECK(shown.depth == depth);
+      CHECK(shown.domainVertices.size() > before);
+      before = shown.domainVertices.size();
+      CHECK(shown.surfaceSegments.size() == shown.domainSegments.size());
+      CHECK(shown.segmentClasses.size() == shown.domainSegments.size() / 2);
+      for (const af::Vec3& p : shown.surfaceSegments) REQUIRE(p.allFinite());
+      CHECK(e->surface.points == plain->surface.points);
+      REQUIRE(e->templateNet);
+      CHECK(e->templateNet->points == own->templateNet->points);
+      if (depth == 5) {  // the same template as the patch's
+        CHECK(shown.domainVertices.size() == own->medialTemplate->domainVertices.size());
+        CHECK(shown.domainSegments.size() == own->medialTemplate->domainSegments.size());
+      }
+    }
+
+    // What is drawn under it goes by the depth shown.
+    settings.templateDepth = 3;
+    settings.templateOverlay = Overlay::PreviousDepth;
+    const auto under = evaluator.evaluate(model, settings);
+    REQUIRE(under->templateOverlay);
+    CHECK(under->templateOverlay->depth == 2);
+    settings.templateDepth = 2;
+    CHECK_FALSE(evaluator.evaluate(model, settings)->templateOverlay);
+    settings.templateOfPatch = true;
+    const auto underOwn = evaluator.evaluate(model, settings);
+    REQUIRE(underOwn->templateOverlay);
+    CHECK(underOwn->templateOverlay->depth == 4);
+
+    // With the template off nothing is given, whichever is chosen.
+    settings.templateDepth = 0;
+    settings.templateOfPatch = false;
+    CHECK_FALSE(evaluator.evaluate(model, settings)->medialTemplate);
+  }
+}
+
 TEST_CASE("what is shown under the medial template") {
   using Overlay = Settings::TemplateOverlay;
   const PatchModel model = samples::load("cagd86.gbp");

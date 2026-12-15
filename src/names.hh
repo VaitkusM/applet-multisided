@@ -144,7 +144,7 @@ inline constexpr std::array kInteriorNames{
 inline constexpr int kMinPatchDepth = 4, kMaxPatchDepth = 8;  // of a template patch, in the interface
 // ... and from scripts, which may go as deep as patchcore does (slow, and crowded on screen).
 inline constexpr int kMaxScriptedDepth = 10;
-inline constexpr int kMinShownDepth = 2, kMaxShownDepth = 8;  // of the medial template shown for a patch without one
+inline constexpr int kMinShownDepth = 2, kMaxShownDepth = 8;  // of the medial template that is shown
 inline constexpr int kMinResolution = 4, kMaxResolution = 80;  // of the interface
 inline constexpr std::array kDomainNames{
     Name{"Regular polygon", "regular"},

@@ -131,16 +131,20 @@ struct Settings {
   enum class TemplateInterior { Smoothing, Elevation, GuideGBS, GuideBiharmonic };
   TemplateInterior templateInterior = TemplateInterior::Smoothing;
 
-  /// > 0: also give libcdgbs's medial-axis template for display — of this
-  /// depth for CurvedDomainGBS; for TemplateGBS and HybridGBS the template
-  /// of the patch itself (of depth patchDepth, whatever the value here).
+  /// > 0: also give libcdgbs's medial-axis template for display, of this
+  /// depth (2 or more) — unless templateOfPatch says otherwise.
   int templateDepth = 0;
+  /// TemplateGBS and HybridGBS, with templateDepth > 0: give the template the
+  /// patch is built on (of depth patchDepth), whatever the value there.  Off:
+  /// the template of depth templateDepth, of the type of the patch's, as for
+  /// the other types.
+  bool templateOfPatch = true;
   /// With a template (templateDepth > 0): what to build along with it, to be
   /// shown under it for comparison.
   enum class TemplateOverlay {
     None,
     MedialAxis,     ///< the parametric medial axis the template is built on, as traced
-    PreviousDepth,  ///< the template of depth templateDepth - 1
+    PreviousDepth,  ///< the template of the depth before the one given
     Base,           ///< the template of depth 2, which the deeper ones refine
   };
   TemplateOverlay templateOverlay = TemplateOverlay::None;
@@ -323,6 +327,7 @@ struct Evaluation {
   /// and lifted to the patch: its edges as line segments (two points each)
   /// and its vertices, each with the class it is customarily coloured by.
   struct Template {
+    int depth = 0;  ///< of the template; 0 for the medial axis, which has none
     std::vector<af::Vec2> domainSegments;
     std::vector<af::Vec3> surfaceSegments;
     std::vector<NetClass> segmentClasses;  ///< one per segment: edgeClass() of the edge's ends

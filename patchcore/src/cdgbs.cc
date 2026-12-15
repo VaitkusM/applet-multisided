@@ -323,11 +323,13 @@ public:
     }
 
     if (settings.templateDepth > 0) {
-      // For display: the template of the patch if it has one, else the one asked for.
+      // For display: the template of the patch if it has one and that is
+      // wanted, else the one of the depth asked for (of the patch's type).
+      const bool ofPatch = withTemplate && settings.templateOfPatch;
       const auto type = withTemplate ? ofDomain_.stage->type : libcdgbs::templateTypeFor(*surf_);
-      const int depth = withTemplate ? ofDomain_.stage->depth : settings.templateDepth;
-      result.medialTemplate = withTemplate ? liftedTemplate(ofDomain_.stage->tpl, ofDomain_.stage->classes, result)
-                                           : medialTemplate(result, depth, type, notes);
+      const int depth = ofPatch ? ofDomain_.stage->depth : settings.templateDepth;
+      result.medialTemplate = ofPatch ? liftedTemplate(ofDomain_.stage->tpl, ofDomain_.stage->classes, result)
+                                      : medialTemplate(result, depth, type, notes);
       result.templateOverlay = templateOverlay(result, settings.templateOverlay, depth, type, notes);
     }
     result.hWidths = frame_->hWidths;
@@ -743,6 +745,7 @@ private:
     Geometry::PointVector world;
     for (const af::Vec3& p : patch.surface.points) world.push_back(toGeom(p));
     Evaluation::Template result;
+    result.depth = tpl.depth;
     const libcdgbs::DomainLocator locator(domain.points, domain.tris);
     result.vertexClasses = classes;
     for (const auto& vertex : tpl.vertices) {

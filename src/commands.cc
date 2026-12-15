@@ -158,6 +158,7 @@ Returns:
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
+  medialTemplate: object with depth, ofPatch, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, and how much is drawn
   depth, templateType, interior: as patch.set takes them (the types with a template only, as the next three)
   netPoints: integer - control points of the template net
   interiorPoints: integer - those of them that can be placed
@@ -190,6 +191,11 @@ Returns:
         r["deformPerSide"] = settings_.deformPerSide;
         r["deformValues"] = evaluation_->deformValues;  // in effect, per side (0.5: not deformed)
         // A patch evaluated from a net made of the model's: the size of that net.
+        if (const auto& shown = evaluation_->medialTemplate)
+          r["medialTemplate"] = {{"depth", shown->depth},
+                                 {"ofPatch", hasTemplateNet() && shown_.templateOfPatch},
+                                 {"vertices", shown->domainVertices.size()},
+                                 {"segments", shown->domainSegments.size() / 2}};
         if (const auto& net = evaluation_->derivedNet) r["spatchNet"] = {{"depth", net->depth}, {"points", net->points.size()}};
         // A patch with a template: its settings and the size of its control net.
         if (const auto& net = evaluation_->templateNet) {
@@ -309,7 +315,8 @@ Arguments (all optional):
   pinnedEnds: 0, 1 or 2 - how many control vectors stay put at each end of a side when one is dragged
   spatchNet: true or false - the S-patch net of a biharmonic S-patch
   template3d, template2d: true or false - the medial template on the surface, and in the domain
-  templateDepth: integer, 2 to 8 - of the template shown for a patch that has none of its own
+  templateDepth: integer, 2 to 8 - the depth of the template shown (a patch with a template: while templateOfPatch is false)
+  templateOfPatch: true or false - a patch with a template: show the template it is built on, whatever templateDepth is
   templateOverlay: "none", "mat", "previousDepth" or "base" - what is drawn over the template in the domain
   domainWindow: true or false - the Domain window
   domainWireframe: true or false - the mesh of the domain
@@ -320,6 +327,7 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         const int depth = args.value("templateDepth", templateDepth_);
+        const bool ofPatch = args.value("templateOfPatch", templateOfPatch_);
         const double length = args.value("ribbonLength", ribbonLength_);
         if (depth < kMinShownDepth || depth > kMaxShownDepth) throw af::Error("templateDepth must be 2 ... 8");
         const auto overlay = args.contains("templateOverlay")
@@ -361,17 +369,17 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         // that a template asked for may need, and then all of it is undone.
         const auto all = [this] {
           return std::tie(showRibbonNets_, showRibbonSurfaces_, ribbonLength_, showCurves_, showSurfaceTemplate_,
-                          showDomainTemplate_, templateDepth_, templateOverlay_, showDomain_, showDomainMesh_,
+                          showDomainTemplate_, templateDepth_, templateOfPatch_, templateOverlay_, showDomain_, showDomainMesh_,
                           showDomainIso_, showSurfaceIso_, showVectors_, pinnedEnds_, showPlanes_,
                           showInputRibbons_, messages_.shown);
         };
         const auto before = std::make_tuple(showRibbonNets_, showRibbonSurfaces_, ribbonLength_, showCurves_,
                                             showSurfaceTemplate_, showDomainTemplate_, templateDepth_,
-                                            templateOverlay_, showDomain_, showDomainMesh_, showDomainIso_,
+                                            templateOfPatch_, templateOverlay_, showDomain_, showDomainMesh_, showDomainIso_,
                                             showSurfaceIso_, showVectors_, pinnedEnds_, showPlanes_,
                                             showInputRibbons_, messages_.shown);
         const auto selectedVector = selectedControlVector();
-        all() = std::make_tuple(nets, surfaces, length, curves, template3d, template2d, depth, overlay, domain,
+        all() = std::make_tuple(nets, surfaces, length, curves, template3d, template2d, depth, ofPatch, overlay, domain,
                                 domainMesh, domainIso, surfaceIso, vectors, pinned, planes, inputRibbons, messages);
 
         setTemplateSettings(settings_);

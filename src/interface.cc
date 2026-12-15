@@ -695,7 +695,7 @@ void Multisided::showSection() {
   // The medial template belongs to the curved domain.
   ImGui::BeginDisabled(!isCurvedDomain());
   const auto templatesBefore =
-      std::make_tuple(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOverlay_);
+      std::make_tuple(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOfPatch_, templateOverlay_);
   ImGui::TextUnformatted("Medial template:");
   ImGui::SameLine();
   bool templates = ImGui::Checkbox("3D", &showSurfaceTemplate_);
@@ -704,10 +704,20 @@ void Multisided::showSection() {
   templates |= ImGui::Checkbox("2D", &showDomainTemplate_);
   ImGui::SetItemTooltip("In the domain");
   if (wantedTemplateDepth() > 0) {
-    // (A patch with a template shows its own, of the depth chosen above.)
-    if (!hasTemplateNet())
-      templates |= ImGui::SliderInt("Template depth", &templateDepth_, kMinShownDepth, kMaxShownDepth, "%d",
+    // A patch with a template shows the one it is built on, unless another
+    // depth is asked for.
+    if (hasTemplateNet()) {
+      templates |= ImGui::Checkbox("Template of the patch", &templateOfPatch_);
+      ImGui::SetItemTooltip("On: the template the patch is built on (\"Template depth\" in the Patch tab).\n"
+                            "Off: the template of the depth chosen below, from 2, to look at;\n"
+                            "the patch stays as it is.");
+    }
+    if (!hasTemplateNet() || !templateOfPatch_) {
+      templates |= ImGui::SliderInt("Shown depth", &templateDepth_, kMinShownDepth, kMaxShownDepth, "%d",
                                     ImGuiSliderFlags_AlwaysClamp);
+      ImGui::SetItemTooltip("Depth of the medial template that is drawn: 2 is the base template,\n"
+                            "which the deeper ones refine");
+    }
     int overlay = int(templateOverlay_);
     if (ImGui::BeginCombo("Overlay", kOverlayNames[std::size_t(overlay)].label)) {
       for (int i = 0; i < int(kOverlayNames.size()); ++i)
@@ -726,7 +736,8 @@ void Multisided::showSection() {
     setTemplateSettings(settings_);
     // A template that cannot be built: the switches go back to what is shown.
     if (isCurvedDomain() && !evaluate(patch::Change::Everything)) {
-      std::tie(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOverlay_) = templatesBefore;
+      std::tie(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOfPatch_, templateOverlay_) =
+          templatesBefore;
       setTemplateSettings(settings_);
     }
   }

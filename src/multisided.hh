@@ -93,6 +93,8 @@ private:
   bool showCurves_ = true;           // boundary curves
   bool showSurfaceTemplate_ = false, showDomainTemplate_ = false;
   int templateDepth_ = 4;
+  // A patch with a template shows the one it is built on, not templateDepth_.
+  bool templateOfPatch_ = true;
   // What is drawn under the template, fainter, to compare it with.
   patch::Settings::TemplateOverlay templateOverlay_ = patch::Settings::TemplateOverlay::None;
   bool showDomainMesh_ = false;      // the triangles of the domain, as wireframe
@@ -434,6 +436,7 @@ private:
   // The template, and what goes with it, as the interface has them.
   void setTemplateSettings(patch::Settings& settings) const {
     settings.templateDepth = wantedTemplateDepth();
+    settings.templateOfPatch = templateOfPatch_;
     settings.templateOverlay = templateOverlay_;
   }
 
