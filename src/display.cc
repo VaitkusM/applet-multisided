@@ -56,7 +56,10 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   surface_ = scene.add<af::MeshObject>("patch");
   curves_ = scene.add<GroupedLinesObject>("boundary curves", sideColor);
   surfaceIso_ = scene.add<GroupedLinesObject>("iso-lines", isoColor);
-  surfaceOverlay_ = scene.add<GroupedLinesObject>("template overlay", overlayColor(kSurfaceAxisColor));  // before the template: under it
+  // Before the template: under it.
+  static constexpr std::array kOverlayObjects{"base template", "previous template", "medial axis"};
+  for (std::size_t i = 0; i < 3; ++i)
+    surfaceOverlays_[i] = scene.add<GroupedLinesObject>(kOverlayObjects[i], overlayColor(kSurfaceAxisColor));
   surfaceTemplate_ = scene.add<GroupedLinesObject>("medial template", classColor);
   controls_ = scene.add<ControlsObject>(model_, look_);
   constrainedNets_ = scene.add<GroupedLinesObject>("constrained ribbon nets", [this](int group) {
@@ -73,7 +76,8 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   sideMark_->color = kSideColor;
   sideMark_->width = 6.0f;
   domainIso_ = domainScene_.add<GroupedLinesObject>("iso-lines", isoColor);
-  domainOverlay_ = domainScene_.add<GroupedLinesObject>("template overlay", overlayColor(kDomainAxisColor));
+  for (std::size_t i = 0; i < 3; ++i)
+    domainOverlays_[i] = domainScene_.add<GroupedLinesObject>(kOverlayObjects[i], overlayColor(kDomainAxisColor));
   domainTemplate_ = domainScene_.add<GroupedLinesObject>("medial template", classColor);
   domainMark_ = domainScene_.add<af::PointsObject>("picked point");
   surfaceMark_->color = domainMark_->color = kPickColor;
@@ -182,15 +186,19 @@ void Multisided::showEvaluation() {
   }
   // What is shown under it: another template in its classes, or the
   // medial axis, which has none.
-  surfaceOverlay_->markers.clear();
-  domainOverlay_->markers.clear();
-  if (const auto& t = e.templateOverlay) {
-    const bool axis = shown_.templateOverlay == patch::Settings::TemplateOverlay::MedialAxis;
+  const std::array<const std::optional<patch::Evaluation::Template>*, 3> under{
+      &e.templateOverlays.base, &e.templateOverlays.previousDepth, &e.templateOverlays.medialAxis};
+  for (std::size_t k = 0; k < 3; ++k) {
+    surfaceOverlays_[k]->markers.clear();
+    domainOverlays_[k]->markers.clear();
+    const auto& t = *under[k];
+    if (!t) continue;
+    const bool axis = k == 2;
     const std::vector<af::Vec3> segments = flat(t->domainSegments);
     for (std::size_t i = 0; i < t->segmentClasses.size(); ++i) {
       const int group = axis ? -1 : int(t->segmentClasses[i]);
-      surfaceOverlay_->markers.addSegment(group, t->surfaceSegments[2 * i], t->surfaceSegments[2 * i + 1]);
-      domainOverlay_->markers.addSegment(group, segments[2 * i], segments[2 * i + 1]);
+      surfaceOverlays_[k]->markers.addSegment(group, t->surfaceSegments[2 * i], t->surfaceSegments[2 * i + 1]);
+      domainOverlays_[k]->markers.addSegment(group, segments[2 * i], segments[2 * i + 1]);
     }
   }
   showRibbons();
@@ -450,9 +458,12 @@ void Multisided::update() {
   outline_->width = 2.5f;
   surfaceTemplate_->visible = showSurfaceTemplate_;
   domainTemplate_->visible = showDomainTemplate_;
-  surfaceOverlay_->visible = showSurfaceTemplate_;
-  domainOverlay_->visible = showDomainTemplate_;
-  surfaceOverlay_->width = domainOverlay_->width = 0.6f * look_.templateWidth;
+  // The base template thinner than the previous depth's, to tell them apart.
+  for (std::size_t k = 0; k < 3; ++k) {
+    surfaceOverlays_[k]->visible = showSurfaceTemplate_;
+    domainOverlays_[k]->visible = showDomainTemplate_;
+    surfaceOverlays_[k]->width = domainOverlays_[k]->width = (k == 0 ? 0.4f : 0.6f) * look_.templateWidth;
+  }
   for (const auto& t : {surfaceTemplate_, domainTemplate_}) {
     t->width = look_.templateWidth;
     t->pointSize = 0.75f * style.pointSize;

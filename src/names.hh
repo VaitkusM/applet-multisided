@@ -164,7 +164,8 @@ inline constexpr std::array kHWidthNames{
     Name{"Automatic", "automatic"},
     Name{"Manual", "manual"},
 };
-// Indexed by patch::Settings::TemplateOverlay.
+// What can be drawn under the medial template; patch.show's templateOverlay
+// takes one of these keys ("none": nothing).
 inline constexpr std::array kOverlayNames{
     Name{"None", "none"},
     Name{"Parametric MAT", "mat"},

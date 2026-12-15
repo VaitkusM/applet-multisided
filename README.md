@@ -195,7 +195,7 @@ selected control point or control vector with its coordinates.
   patches — the medial-axis template on the surface (3D) and in the domain
   (2D), of the depth you choose from 2 to 8 (*Shown depth*; a Template GBS
   or Hybrid GBS patch shows the template it is built on until *Template of
-  the patch* is switched off, which leaves the patch as it is), optionally with a fainter *Overlay* under it to compare with: the
+  the patch* is switched off, which leaves the patch as it is), optionally with any of three things drawn fainter under it to compare with (*Under it*): the
   parametric medial axis (MAT) as traced, the template of the previous
   depth, or the base template of depth 2. The Domain window has its own switches for its wireframe and its
   iso-lines.

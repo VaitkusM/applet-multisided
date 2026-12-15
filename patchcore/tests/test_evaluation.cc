@@ -746,7 +746,6 @@ TEST_CASE("the medial template") {
 }
 
 TEST_CASE("the medial template shown for a patch with a template: its own, or of another depth") {
-  using Overlay = Settings::TemplateOverlay;
   const PatchModel model = samples::load("cagd86.gbp");
   for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS}) {
     CAPTURE(int(type));
@@ -791,16 +790,16 @@ TEST_CASE("the medial template shown for a patch with a template: its own, or of
 
     // What is drawn under it goes by the depth shown.
     settings.templateDepth = 3;
-    settings.templateOverlay = Overlay::PreviousDepth;
+    settings.templateOverlays.previousDepth = true;
     const auto under = evaluator.evaluate(model, settings);
-    REQUIRE(under->templateOverlay);
-    CHECK(under->templateOverlay->depth == 2);
+    REQUIRE(under->templateOverlays.previousDepth);
+    CHECK(under->templateOverlays.previousDepth->depth == 2);
     settings.templateDepth = 2;
-    CHECK_FALSE(evaluator.evaluate(model, settings)->templateOverlay);
+    CHECK_FALSE(evaluator.evaluate(model, settings)->templateOverlays.previousDepth);
     settings.templateOfPatch = true;
     const auto underOwn = evaluator.evaluate(model, settings);
-    REQUIRE(underOwn->templateOverlay);
-    CHECK(underOwn->templateOverlay->depth == 4);
+    REQUIRE(underOwn->templateOverlays.previousDepth);
+    CHECK(underOwn->templateOverlays.previousDepth->depth == 4);
 
     // With the template off nothing is given, whichever is chosen.
     settings.templateDepth = 0;
@@ -810,7 +809,6 @@ TEST_CASE("the medial template shown for a patch with a template: its own, or of
 }
 
 TEST_CASE("what is shown under the medial template") {
-  using Overlay = Settings::TemplateOverlay;
   const PatchModel model = samples::load("cagd86.gbp");
   Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
   Evaluator evaluator;
@@ -825,56 +823,70 @@ TEST_CASE("what is shown under the medial template") {
   };
 
   // Nothing without a template, whatever is asked for.
-  settings.templateOverlay = Overlay::Base;
-  CHECK_FALSE(evaluator.evaluate(model, settings)->templateOverlay);
+  settings.templateOverlays = {true, true, true};
+  const auto without = evaluator.evaluate(model, settings);
+  CHECK_FALSE(without->templateOverlays.medialAxis);
+  CHECK_FALSE(without->templateOverlays.previousDepth);
+  CHECK_FALSE(without->templateOverlays.base);
 
   // The templates of depths 2 ... 5 on their own, to compare with.
   std::vector<Evaluation::Template> plain(6);
-  settings.templateOverlay = Overlay::None;
+  settings.templateOverlays = {};
   for (int depth = 2; depth <= 5; ++depth) {
     settings.templateDepth = depth;
     const auto e = evaluator.evaluate(model, settings);
     REQUIRE(e->medialTemplate);
-    CHECK_FALSE(e->templateOverlay);
+    CHECK_FALSE(e->templateOverlays.medialAxis);
+    CHECK_FALSE(e->templateOverlays.previousDepth);
+    CHECK_FALSE(e->templateOverlays.base);
     plain[std::size_t(depth)] = *e->medialTemplate;
   }
 
   for (int depth = 2; depth <= 5; ++depth) {
     CAPTURE(depth);
     settings.templateDepth = depth;
-    for (Overlay overlay : {Overlay::PreviousDepth, Overlay::Base}) {
-      settings.templateOverlay = overlay;
+    // Each on its own, and the two together (which changes neither).
+    for (int choice = 0; choice < 4; ++choice) {
+      const bool base = choice % 2 == 1, both = choice >= 2;
+      settings.templateOverlays = {false, both || !base, both || base};
       const auto e = evaluator.evaluate(model, settings);
       // The template itself is not affected.
       REQUIRE(e->medialTemplate);
       CHECK(e->medialTemplate->domainSegments == plain[std::size_t(depth)].domainSegments);
       if (depth == 2) {  // no previous depth, and its own base
-        CHECK_FALSE(e->templateOverlay);
+        CHECK_FALSE(e->templateOverlays.previousDepth);
+        CHECK_FALSE(e->templateOverlays.base);
         continue;
       }
-      REQUIRE(e->templateOverlay);
-      wellFormed(*e->templateOverlay);
-      const auto& expected = plain[std::size_t(overlay == Overlay::Base ? 2 : depth - 1)];
-      CHECK(e->templateOverlay->domainSegments == expected.domainSegments);
-      CHECK(e->templateOverlay->surfaceSegments == expected.surfaceSegments);
-      CHECK(e->templateOverlay->segmentClasses == expected.segmentClasses);
-      CHECK(e->templateOverlay->domainVertices == expected.domainVertices);
-      CHECK(e->templateOverlay->vertexClasses == expected.vertexClasses);
+      const auto& given = base ? e->templateOverlays.base : e->templateOverlays.previousDepth;
+      const auto& other = base ? e->templateOverlays.previousDepth : e->templateOverlays.base;
+      CHECK(other.has_value() == both);
+      CHECK_FALSE(e->templateOverlays.medialAxis);
+      REQUIRE(given);
+      wellFormed(*given);
+      CHECK(given->depth == (base ? 2 : depth - 1));
+      const auto& expected = plain[std::size_t(base ? 2 : depth - 1)];
+      CHECK(given->domainSegments == expected.domainSegments);
+      CHECK(given->surfaceSegments == expected.surfaceSegments);
+      CHECK(given->segmentClasses == expected.segmentClasses);
+      CHECK(given->domainVertices == expected.domainVertices);
+      CHECK(given->vertexClasses == expected.vertexClasses);
     }
   }
 
   // The medial axis: lines only, in the domain, the same at every depth.
-  settings.templateOverlay = Overlay::MedialAxis;
+  settings.templateOverlays = {true, false, false};
   settings.templateDepth = 2;
   const auto shallow = evaluator.evaluate(model, settings);
   settings.templateDepth = 4;
   const auto e = evaluator.evaluate(model, settings);
-  REQUIRE(shallow->templateOverlay);
-  REQUIRE(e->templateOverlay);
-  const auto& axis = *e->templateOverlay;
+  REQUIRE(shallow->templateOverlays.medialAxis);
+  REQUIRE(e->templateOverlays.medialAxis);
+  CHECK_FALSE(e->templateOverlays.base);
+  const auto& axis = *e->templateOverlays.medialAxis;
   wellFormed(axis);
   CHECK(axis.domainVertices.empty());
-  CHECK(axis.domainSegments == shallow->templateOverlay->domainSegments);
+  CHECK(axis.domainSegments == shallow->templateOverlays.medialAxis->domainSegments);
   for (NetClass c : axis.segmentClasses) REQUIRE(c == NetClass::Middle);
   // It lies within the domain's box ...
   af::Box3 box;
@@ -896,9 +908,19 @@ TEST_CASE("what is shown under the medial template") {
   const Handle inner{Handle::Control, 0, 0, 2, 2};
   move(edited, inner, position(edited, inner) + af::Vec3(0, 0, 20));
   const auto updated = evaluator.evaluate(edited, settings, Change::Interior);
-  REQUIRE(updated->templateOverlay);
-  CHECK(updated->templateOverlay->domainSegments == axis.domainSegments);
-  CHECK(samples::distance(updated->templateOverlay->surfaceSegments, axis.surfaceSegments) > 0.1);
+  REQUIRE(updated->templateOverlays.medialAxis);
+  CHECK(updated->templateOverlays.medialAxis->domainSegments == axis.domainSegments);
+  CHECK(samples::distance(updated->templateOverlays.medialAxis->surfaceSegments, axis.surfaceSegments) > 0.1);
+
+  // All three at once: the axis is the same with the templates beside it.
+  settings.templateOverlays = {true, true, true};
+  const auto all = evaluator.evaluate(model, settings);
+  REQUIRE(all->templateOverlays.medialAxis);
+  REQUIRE(all->templateOverlays.previousDepth);
+  REQUIRE(all->templateOverlays.base);
+  CHECK(all->templateOverlays.medialAxis->domainSegments == axis.domainSegments);
+  CHECK(all->templateOverlays.previousDepth->depth == 3);
+  CHECK(all->templateOverlays.base->depth == 2);
 }
 
 TEST_CASE("defaults") {

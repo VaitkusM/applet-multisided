@@ -695,7 +695,7 @@ void Multisided::showSection() {
   // The medial template belongs to the curved domain.
   ImGui::BeginDisabled(!isCurvedDomain());
   const auto templatesBefore =
-      std::make_tuple(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOfPatch_, templateOverlay_);
+      std::make_tuple(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOfPatch_, templateOverlays_);
   ImGui::TextUnformatted("Medial template:");
   ImGui::SameLine();
   bool templates = ImGui::Checkbox("3D", &showSurfaceTemplate_);
@@ -718,25 +718,29 @@ void Multisided::showSection() {
       ImGui::SetItemTooltip("Depth of the medial template that is drawn: 2 is the base template,\n"
                             "which the deeper ones refine");
     }
-    int overlay = int(templateOverlay_);
-    if (ImGui::BeginCombo("Overlay", kOverlayNames[std::size_t(overlay)].label)) {
-      for (int i = 0; i < int(kOverlayNames.size()); ++i)
-        if (ImGui::Selectable(kOverlayNames[std::size_t(i)].label, i == overlay) && i != overlay) {
-          templateOverlay_ = patch::Settings::TemplateOverlay(i);
-          templates = true;
-        }
-      ImGui::EndCombo();
-    }
-    ImGui::SetItemTooltip("Drawn fainter under the template: the parametric medial axis as traced,\n"
-                          "the template of the depth before, or the depth-2 template that all refine.\n"
-                          "(A template of depth 2 has no previous depth and is its own base.)");
+    // Drawn fainter under the template, each on its own.
+    ImGui::TextUnformatted("Under it:");
+    ImGui::SameLine();
+    templates |= ImGui::Checkbox("MAT", &templateOverlays_.medialAxis);
+    ImGui::SetItemTooltip("The parametric medial axis of the domain as traced, which the template is built on");
+    // (A template of depth 2 has no previous depth and is its own base.)
+    const int shownDepth = hasTemplateNet() && templateOfPatch_ ? settings_.patchDepth : templateDepth_;
+    ImGui::BeginDisabled(shownDepth <= 2);
+    ImGui::SameLine();
+    templates |= ImGui::Checkbox("Previous", &templateOverlays_.previousDepth);
+    ImGui::SetItemTooltip("The template of the depth before the one shown, fainter\n(a template of depth 2 has none)");
+    ImGui::SameLine();
+    templates |= ImGui::Checkbox("Base", &templateOverlays_.base);
+    ImGui::SetItemTooltip("The template of depth 2, which the deeper ones refine: fainter and thinner\n"
+                          "(a template of depth 2 is its own base)");
+    ImGui::EndDisabled();
   }
   ImGui::EndDisabled();
   if (templates) {
     setTemplateSettings(settings_);
     // A template that cannot be built: the switches go back to what is shown.
     if (isCurvedDomain() && !evaluate(patch::Change::Everything)) {
-      std::tie(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOfPatch_, templateOverlay_) =
+      std::tie(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOfPatch_, templateOverlays_) =
           templatesBefore;
       setTemplateSettings(settings_);
     }

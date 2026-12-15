@@ -70,7 +70,9 @@ private:
   std::shared_ptr<af::MeshObject> surface_;
   std::shared_ptr<GroupedLinesObject> curves_;  // the boundary curve of every side
   std::shared_ptr<GroupedLinesObject> surfaceTemplate_, surfaceIso_;
-  std::shared_ptr<GroupedLinesObject> surfaceOverlay_, domainOverlay_;  // see templateOverlay_
+  // What is drawn under the template (see templateOverlays_): the base
+  // template, the template of the previous depth, the medial axis.
+  std::array<std::shared_ptr<GroupedLinesObject>, 3> surfaceOverlays_, domainOverlays_;
   std::shared_ptr<ControlsObject> controls_;
   std::shared_ptr<RibbonsObject> ribbons_;
   std::shared_ptr<TangentPlanesObject> planes_;  // of the control vectors
@@ -96,7 +98,7 @@ private:
   // A patch with a template shows the one it is built on, not templateDepth_.
   bool templateOfPatch_ = true;
   // What is drawn under the template, fainter, to compare it with.
-  patch::Settings::TemplateOverlay templateOverlay_ = patch::Settings::TemplateOverlay::None;
+  patch::Settings::TemplateOverlays templateOverlays_;
   bool showDomainMesh_ = false;      // the triangles of the domain, as wireframe
   bool showDomainIso_ = true;        // the iso-lines in the domain
   bool showSurfaceIso_ = true;       // the iso-lines on the surface
@@ -437,7 +439,7 @@ private:
   void setTemplateSettings(patch::Settings& settings) const {
     settings.templateDepth = wantedTemplateDepth();
     settings.templateOfPatch = templateOfPatch_;
-    settings.templateOverlay = templateOverlay_;
+    settings.templateOverlays = templateOverlays_;
   }
 
   // --- From the evaluation to the scenes ---------------------------------------------------------

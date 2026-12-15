@@ -140,14 +140,14 @@ struct Settings {
   /// the other types.
   bool templateOfPatch = true;
   /// With a template (templateDepth > 0): what to build along with it, to be
-  /// shown under it for comparison.
-  enum class TemplateOverlay {
-    None,
-    MedialAxis,     ///< the parametric medial axis the template is built on, as traced
-    PreviousDepth,  ///< the template of the depth before the one given
-    Base,           ///< the template of depth 2, which the deeper ones refine
+  /// shown under it for comparison — any of them, independently.
+  struct TemplateOverlays {
+    bool medialAxis = false;     ///< the parametric medial axis the template is built on, as traced
+    bool previousDepth = false;  ///< the template of the depth before the one given
+    bool base = false;           ///< the template of depth 2, which the deeper ones refine
+    bool operator==(const TemplateOverlays&) const = default;
   };
-  TemplateOverlay templateOverlay = TemplateOverlay::None;
+  TemplateOverlays templateOverlays;
 
   // Constrained ribbons (PatchModel::constraints; the fields of
   // libcdgbs::ConstrainedRibbonOptions).
@@ -336,15 +336,19 @@ struct Evaluation {
     std::vector<NetClass> vertexClasses;   ///< one per vertex
   };
   std::optional<Template> medialTemplate;
-  /// What Settings::templateOverlay asks for, if it exists.
-  ///  - PreviousDepth, Base: that template, like `medialTemplate`.  A template
+  /// What Settings::templateOverlays asks for, each if it exists.
+  ///  - previousDepth, base: that template, like `medialTemplate`.  A template
   ///    of depth 2 has no previous depth and is its own base: nothing then.
-  ///  - MedialAxis: the parametric medial axis of the domain — where the two
+  ///    (Under a template of depth 3 the two are the same template.)
+  ///  - medialAxis: the parametric medial axis of the domain — where the two
   ///    smallest h of the sides are equal — as libcdgbs traces it, corner
   ///    spurs included, before it is simplified into the skeleton of the
   ///    template.  Segments only, all of class NetClass::Middle (the middle
   ///    row of a template follows the axis); no vertices.
-  std::optional<Template> templateOverlay;
+  struct TemplateOverlays {
+    std::optional<Template> medialAxis, previousDepth, base;
+  };
+  TemplateOverlays templateOverlays;
   /// The types overCurvedDomain(): the h-widths in effect (see HWidths), {towards the
   /// previous side, towards the next side} per evaluated side in the order of
   /// `outline` ({1, 1} everywhere when they are off); empty for the other

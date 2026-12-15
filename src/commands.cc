@@ -158,7 +158,7 @@ Returns:
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
-  medialTemplate: object with depth, ofPatch, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, and how much is drawn
+  medialTemplate: object with depth, ofPatch, under, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, what is drawn under it (a list of "mat", "previousDepth", "base"), and how much is drawn
   depth, templateType, interior: as patch.set takes them (the types with a template only, as the next three)
   netPoints: integer - control points of the template net
   interiorPoints: integer - those of them that can be placed
@@ -191,9 +191,15 @@ Returns:
         r["deformPerSide"] = settings_.deformPerSide;
         r["deformValues"] = evaluation_->deformValues;  // in effect, per side (0.5: not deformed)
         // A patch evaluated from a net made of the model's: the size of that net.
+        // What is drawn under the template: what was asked for and exists.
+        af::Json under = af::Json::array();
+        if (evaluation_->templateOverlays.medialAxis) under.push_back("mat");
+        if (evaluation_->templateOverlays.previousDepth) under.push_back("previousDepth");
+        if (evaluation_->templateOverlays.base) under.push_back("base");
         if (const auto& shown = evaluation_->medialTemplate)
           r["medialTemplate"] = {{"depth", shown->depth},
                                  {"ofPatch", hasTemplateNet() && shown_.templateOfPatch},
+                                 {"under", under},
                                  {"vertices", shown->domainVertices.size()},
                                  {"segments", shown->domainSegments.size() / 2}};
         if (const auto& net = evaluation_->derivedNet) r["spatchNet"] = {{"depth", net->depth}, {"points", net->points.size()}};
@@ -317,7 +323,8 @@ Arguments (all optional):
   template3d, template2d: true or false - the medial template on the surface, and in the domain
   templateDepth: integer, 2 to 8 - the depth of the template shown (a patch with a template: while templateOfPatch is false)
   templateOfPatch: true or false - a patch with a template: show the template it is built on, whatever templateDepth is
-  templateOverlay: "none", "mat", "previousDepth" or "base" - what is drawn over the template in the domain
+  templateAxis, templatePrevious, templateBase: true or false - what is drawn under the template, each on its own: the parametric medial axis, the template of the previous depth, the base template of depth 2
+  templateOverlay: "none", "mat", "previousDepth" or "base" - short for exactly one of those three, or none of them
   domainWindow: true or false - the Domain window
   domainWireframe: true or false - the mesh of the domain
   domainIsolines, surfaceIsolines: true or false - where iso-lines are drawn (patch.inspect chooses them)
@@ -330,10 +337,15 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         const bool ofPatch = args.value("templateOfPatch", templateOfPatch_);
         const double length = args.value("ribbonLength", ribbonLength_);
         if (depth < kMinShownDepth || depth > kMaxShownDepth) throw af::Error("templateDepth must be 2 ... 8");
-        const auto overlay = args.contains("templateOverlay")
-                                 ? parse<patch::Settings::TemplateOverlay>(args["templateOverlay"], kOverlayNames,
-                                                                           "template overlay")
-                                 : templateOverlay_;
+        // One of them by name, then each as given.
+        auto overlay = templateOverlays_;
+        if (args.contains("templateOverlay")) {
+          const int one = parse<int>(args["templateOverlay"], kOverlayNames, "template overlay");
+          overlay = {one == 1, one == 2, one == 3};
+        }
+        overlay.medialAxis = args.value("templateAxis", overlay.medialAxis);
+        overlay.previousDepth = args.value("templatePrevious", overlay.previousDepth);
+        overlay.base = args.value("templateBase", overlay.base);
         if (!(length > 0 && length <= 1)) throw af::Error("ribbonLength must be in (0, 1]");
         const bool vectors = args.value("controlVectors", showVectors_);
         // (freeCorners is the former name of pinnedEnds 0, as against 1.)
@@ -369,13 +381,13 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         // that a template asked for may need, and then all of it is undone.
         const auto all = [this] {
           return std::tie(showRibbonNets_, showRibbonSurfaces_, ribbonLength_, showCurves_, showSurfaceTemplate_,
-                          showDomainTemplate_, templateDepth_, templateOfPatch_, templateOverlay_, showDomain_, showDomainMesh_,
+                          showDomainTemplate_, templateDepth_, templateOfPatch_, templateOverlays_, showDomain_, showDomainMesh_,
                           showDomainIso_, showSurfaceIso_, showVectors_, pinnedEnds_, showPlanes_,
                           showInputRibbons_, messages_.shown);
         };
         const auto before = std::make_tuple(showRibbonNets_, showRibbonSurfaces_, ribbonLength_, showCurves_,
                                             showSurfaceTemplate_, showDomainTemplate_, templateDepth_,
-                                            templateOfPatch_, templateOverlay_, showDomain_, showDomainMesh_, showDomainIso_,
+                                            templateOfPatch_, templateOverlays_, showDomain_, showDomainMesh_, showDomainIso_,
                                             showSurfaceIso_, showVectors_, pinnedEnds_, showPlanes_,
                                             showInputRibbons_, messages_.shown);
         const auto selectedVector = selectedControlVector();

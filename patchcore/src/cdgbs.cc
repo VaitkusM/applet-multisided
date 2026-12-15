@@ -330,7 +330,11 @@ public:
       const int depth = ofPatch ? ofDomain_.stage->depth : settings.templateDepth;
       result.medialTemplate = ofPatch ? liftedTemplate(ofDomain_.stage->tpl, ofDomain_.stage->classes, result)
                                       : medialTemplate(result, depth, type, notes);
-      result.templateOverlay = templateOverlay(result, settings.templateOverlay, depth, type, notes);
+      const auto& under = settings.templateOverlays;
+      if (under.previousDepth && depth > 2)
+        result.templateOverlays.previousDepth = medialTemplate(result, depth - 1, type, notes);
+      if (under.base && depth > 2) result.templateOverlays.base = medialTemplate(result, 2, type, notes);
+      if (under.medialAxis) result.templateOverlays.medialAxis = medialAxis(result, notes);
     }
     result.hWidths = frame_->hWidths;
     result.deformValues = frame_->deformValues;
@@ -933,38 +937,24 @@ private:
     }
   }
 
-  // What Settings::templateOverlay asks for, under a template of the given
-  // depth and type (see Evaluation::templateOverlay).
-  std::optional<Evaluation::Template> templateOverlay(const Evaluation& patch, Settings::TemplateOverlay overlay,
-                                                      int depth, TemplateKind type, std::ostream& notes) {
-    using Overlay = Settings::TemplateOverlay;
-    switch (overlay) {
-      case Overlay::None: break;
-      case Overlay::PreviousDepth:
-        if (depth > 2) return medialTemplate(patch, depth - 1, type, notes);
-        break;
-      case Overlay::Base:
-        if (depth > 2) return medialTemplate(patch, 2, type, notes);
-        break;
-      case Overlay::MedialAxis: {
-        if (!ofDomain_.axis) {  // of the domain, like the templates: traced once per frame
-          ofDomain_.axisError.clear();
-          ofDomain_.axis = libcdgbs::buildMedialAxisDisplay(templateInput(patch), false, &ofDomain_.axisError);
-        }
-        if (!*ofDomain_.axis) {
-          notes << "No medial axis: " << ofDomain_.axisError << "\n";
-          break;
-        }
-        const libcdgbs::TemplateDomain& domain = frame_->domain;
-        Geometry::PointVector world;
-        for (const af::Vec3& p : patch.surface.points) world.push_back(toGeom(p));
-        const libcdgbs::DomainLocator locator(domain.points, domain.tris);
-        Evaluation::Template result;
-        for (const auto& edge : (*ofDomain_.axis)->edges) addPolyline(result, edge.polyline, NetClass::Middle, locator, world);
-        return result;
-      }
+  // The parametric medial axis of the domain on the patch as it is now
+  // (see Evaluation::templateOverlays).
+  std::optional<Evaluation::Template> medialAxis(const Evaluation& patch, std::ostream& notes) {
+    if (!ofDomain_.axis) {  // of the domain, like the templates: traced once per frame
+      ofDomain_.axisError.clear();
+      ofDomain_.axis = libcdgbs::buildMedialAxisDisplay(templateInput(patch), false, &ofDomain_.axisError);
     }
-    return std::nullopt;
+    if (!*ofDomain_.axis) {
+      notes << "No medial axis: " << ofDomain_.axisError << "\n";
+      return std::nullopt;
+    }
+    const libcdgbs::TemplateDomain& domain = frame_->domain;
+    Geometry::PointVector world;
+    for (const af::Vec3& p : patch.surface.points) world.push_back(toGeom(p));
+    const libcdgbs::DomainLocator locator(domain.points, domain.tris);
+    Evaluation::Template result;
+    for (const auto& edge : (*ofDomain_.axis)->edges) addPolyline(result, edge.polyline, NetClass::Middle, locator, world);
+    return result;
   }
 
   std::shared_ptr<SurfGBS> surf_;       // shared with the Evaluations made from it
