@@ -26,10 +26,18 @@ const char* const kUsage =
     "                       4, for hybrid the smallest that has room for the ribbons)\n"
     "  --smoothing <k>      template, hybrid: order of the smoothing of the interior\n"
     "                       control points, 1 ... 3 (default 3)\n"
-    "  --weights maxima|vertices|fit  ... and the layout its weights are computed in:\n"
+    "  --weights maxima|vertices|fit|nodes  ... and the layout its weights are computed in:\n"
     "                       the interior vertices at the maxima of the blending functions,\n"
-    "                       all at the template vertices, or the control net of the domain\n"
-    "                       in the basis of the template patch (default maxima)\n"
+    "                       all at the template vertices, the control net of the domain\n"
+    "                       in the basis of the template patch, or the nodes of the basis\n"
+    "                       functions (default maxima)\n"
+    "  --operator meanvalue|thinplate  ... and what sets the interior control points in\n"
+    "                       that layout: the mean value Laplacian or the thin-plate spline\n"
+    "                       (default meanvalue)\n"
+    "  --interior smoothing|elevation|gbs|biharmonic  template, hybrid: how the interior\n"
+    "                       control points are set (default smoothing)\n"
+    "  --guide-smooth <w>   the fits to a guide (gbs, biharmonic): hold the control net\n"
+    "                       smooth with this weight, instead of near the smoothing\n"
     "  --res <n>            resolution (default 30)\n"
     "  --template <depth>   cdgbs: also build the medial template\n"
     "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
@@ -93,7 +101,8 @@ void writeFile(const std::string& path, const std::string& data) {
 }
 
 int run(int argc, char** argv) {
-  std::string file, out, domainOut, field, type, hWidths = "auto", place, form = "g1", deform, weights = "maxima";
+  std::string file, out, domainOut, field, type, hWidths = "auto", place, form = "g1", deform, weights = "maxima", smoothingOperator = "meanvalue",
+              interiorKind = "smoothing", guideSmooth;
   int resolution = 30, repeat = 1, templateDepth = 0, patchDepth = 0, smoothing = 3;
   double alpha = 1.0, beta = 0.0;
   int pins = 0;  // of the placement: Evaluator::placeRibbons
@@ -110,6 +119,9 @@ int run(int argc, char** argv) {
     else if (arg == "--depth") patchDepth = std::atoi(value().c_str());
     else if (arg == "--smoothing") smoothing = std::atoi(value().c_str());
     else if (arg == "--weights") weights = value();
+    else if (arg == "--operator") smoothingOperator = value();
+    else if (arg == "--interior") interiorKind = value();
+    else if (arg == "--guide-smooth") guideSmooth = value();
     else if (arg == "--hwidths") hWidths = value();
     else if (arg == "--deform") deform = value();
     else if (arg == "--alpha" || arg == "--beta") {
@@ -150,11 +162,30 @@ int run(int argc, char** argv) {
   }
   settings.resolution = resolution;
   settings.templateSmoothingOrder = smoothing;
-  if (weights != "maxima" && weights != "vertices" && weights != "fit") throw af::Error("unknown --weights '" + weights + "'");
-  settings.templateWeights = weights == "maxima"     ? patch::Settings::TemplateWeights::Maxima
-                             : weights == "vertices" ? patch::Settings::TemplateWeights::Vertices
-                                                     : patch::Settings::TemplateWeights::DomainFit;
   settings.templateDepth = templateDepth;
+  {
+    using S = patch::Settings;
+    if (weights == "maxima") settings.templateWeights = S::TemplateWeights::Maxima;
+    else if (weights == "vertices") settings.templateWeights = S::TemplateWeights::Vertices;
+    else if (weights == "fit") settings.templateWeights = S::TemplateWeights::DomainFit;
+    else if (weights == "nodes") settings.templateWeights = S::TemplateWeights::Nodes;
+    else throw af::Error("unknown --weights '" + weights + "'");
+    if (smoothingOperator == "meanvalue") settings.templateOperator = S::TemplateOperator::MeanValue;
+    else if (smoothingOperator == "thinplate") settings.templateOperator = S::TemplateOperator::ThinPlate;
+    else throw af::Error("unknown --operator '" + smoothingOperator + "'");
+    if (interiorKind == "smoothing") settings.templateInterior = S::TemplateInterior::Smoothing;
+    else if (interiorKind == "elevation") settings.templateInterior = S::TemplateInterior::Elevation;
+    else if (interiorKind == "gbs") settings.templateInterior = S::TemplateInterior::GuideGBS;
+    else if (interiorKind == "biharmonic") settings.templateInterior = S::TemplateInterior::GuideBiharmonic;
+    else throw af::Error("unknown --interior '" + interiorKind + "'");
+    if (!guideSmooth.empty()) {
+      char* end = nullptr;
+      settings.templateGuideSmoothness = std::strtod(guideSmooth.c_str(), &end);
+      if (end == guideSmooth.c_str() || *end != 0 || !(settings.templateGuideSmoothness > 0))
+        throw af::Error("--guide-smooth takes a number above 0");
+      settings.templateGuideSmoothNet = true;
+    }
+  }
   if (patchDepth != 0) settings.patchDepth = patchDepth;
   else if (settings.type == patch::PatchType::HybridGBS) settings.patchDepth = patch::hybridDepth(model);
   if (hWidths != "off" && hWidths != "auto") throw af::Error("unknown h-widths '" + hWidths + "'");

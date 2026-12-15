@@ -152,7 +152,14 @@ inline constexpr std::array kSmoothingAtNames{
     Name{"Blend maxima", "maxima"},
     Name{"Template vertices", "vertices"},
     Name{"Fit to domain with template basis", "domainFit"},
+    Name{"Basis nodes", "nodes"},
 };
+// Indexed by Settings::TemplateOperator.
+inline constexpr std::array kSmoothingOperatorNames{
+    Name{"Mean value Laplacian", "meanValue"},
+    Name{"Thin-plate spline", "thinPlate"},
+};
+inline constexpr double kMinGuideSmoothness = 0.01, kMaxGuideSmoothness = 100.0;  // in the interface
 inline constexpr int kMinPatchDepth = 4, kMaxPatchDepth = 8;  // of a template patch, in the interface
 // ... and from scripts, which may go as deep as patchcore does (slow, and crowded on screen).
 inline constexpr int kMaxScriptedDepth = 10;
@@ -185,6 +192,7 @@ inline constexpr std::array kOverlayNames{
     Name{"Base (depth 2)", "base"},
     Name{"At blend maxima", "maxima"},
     Name{"Fitted to domain", "domainFit"},
+    Name{"At basis nodes", "nodes"},
 };
 // Indexed by patch::Settings::ConstraintForm.
 inline constexpr std::array kFormNames{
@@ -306,8 +314,9 @@ inline constexpr const char* kHelp =
     "(\"Template depth\" in the Patch tab). The Template patch has its own "
     "control net and approximates the ribbons; the Hybrid patch keeps the "
     "ribbons and interpolates them. The interior control points are computed "
-    "(Interior; for the smoothing, its order and the layout its weights "
-    "are computed in can be chosen) until you drag one: it then stays where you put it, shown in "
+    "(Interior; for the smoothing, its order, the layout its weights "
+    "are computed in and the operator can be chosen, and a fit to a guide "
+    "can hold the net smooth) until you drag one: it then stays where you put it, shown in "
     "white, and the others follow. \"Reset interior points\" forgets that.\n\n"
     "Constrained ribbons (patches over the curved domain, ribbons with two "
     "rows): a ribbon only fixes the tangent plane along its side. Within that "

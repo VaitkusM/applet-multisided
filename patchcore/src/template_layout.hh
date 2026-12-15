@@ -52,6 +52,19 @@ std::optional<Layout> domainFit(const libcdgbs::MedialTemplate& tpl, const libcd
                                 const libcdgbs::TemplateBlendFunctions& blends, const libcdgbs::TemplateDomain& domain,
                                 double regularization, std::string* why);
 
+/// Every vertex at the node of its basis function, found in the domain by
+/// the parameters (s, h) of the side it has its smallest row for (the mean
+/// over the sides if several):
+///  - along the side, the Greville abscissa of its column (the g_j with
+///    sum_j g_j N_j(s) = s; a closed side keeps the s of the vertex);
+///  - across, h = 1 / depth for row 1, the boundary for row 0; h = row / depth
+///    for the deeper rows of the Bezier type, while those of the B-spline type
+///    keep their h (their functions peak at the vertex by construction).
+/// It lies in the domain, along its parameter lines.  A vertex whose node
+/// the mesh has no point for stays where it is.
+Layout basisNodes(const libcdgbs::MedialTemplate& tpl, const libcdgbs::TemplateLayers& layers,
+                  const libcdgbs::TemplateBlendFunctions& blends, const libcdgbs::TemplateDomain& domain);
+
 struct SmoothingReport {
   /// Vertices whose ring of neighbours is no polygon around them in the
   /// layout that mean value coordinates exist for: they get equal weights of
@@ -71,5 +84,30 @@ struct SmoothingReport {
 bool smoothInterior(const libcdgbs::MedialTemplate& tpl, const libcdgbs::TemplateLayers& layers, const Layout& layout,
                     int order, const std::vector<std::pair<std::size_t, Geometry::Point3D>>& fixed,
                     libcdgbs::TemplateControlPoints& cps, std::string* why, SmoothingReport* report = nullptr);
+
+/// The interior control points by a thin-plate spline instead: the spline
+/// (r^2 log r with an affine part) that takes the place of every given
+/// control point in `layout` to that control point — the exterior ones and
+/// those in `fixed` — is evaluated at the places of the others.  It has
+/// linear precision in any layout, folded or not (there is no polygon of
+/// neighbours to be inside of), and is of the second order.
+bool splineInterior(const libcdgbs::MedialTemplate& tpl, const libcdgbs::TemplateLayers& layers, const Layout& layout,
+                    const std::vector<std::pair<std::size_t, Geometry::Point3D>>& fixed,
+                    libcdgbs::TemplateControlPoints& cps, std::string* why);
+
+/// Moves the interior control points of `cps` that are not flagged in
+/// `fixed` (one flag per template vertex) so that the patch with the given
+/// exterior part approximates `guide` (one point per vertex of the domain
+/// mesh) with a smooth control net: minimizes the mean squared deviation
+/// from the guide plus `smoothness` times the mean squared Laplacian of the
+/// control net (mean value weights in `layout`; over the vertices of rows 1
+/// and deeper, the exterior control points being given).  Unlike
+/// libcdgbs::fitHybridInteriorToGuide it does not hold the control points to
+/// where they are.
+bool fitInteriorSmooth(const libcdgbs::MedialTemplate& tpl, const libcdgbs::TemplateLayers& layers,
+                       const libcdgbs::TemplateBlendFunctions& blends, const Layout& layout,
+                       const libcdgbs::TemplateExteriorPart& exterior, const Geometry::PointVector& guide,
+                       double smoothness, const std::vector<char>& fixed, libcdgbs::TemplateControlPoints& cps,
+                       std::string* why, SmoothingReport* report = nullptr);
 
 }  // namespace patch::cdgbs

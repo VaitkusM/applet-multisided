@@ -344,52 +344,64 @@ std::optional<Layout> domainFit(const libcdgbs::MedialTemplate& tpl, const libcd
   return at;
 }
 
-bool smoothInterior(const libcdgbs::MedialTemplate& tpl, const libcdgbs::TemplateLayers& layers, const Layout& at,
-                    int order, const std::vector<std::pair<std::size_t, Point3D>>& fixed,
-                    libcdgbs::TemplateControlPoints& cps, std::string* why, SmoothingReport* report) {
-  const auto fail = [&](const std::string& reason) {
-    if (why) *why = reason;
-    return false;
-  };
-  const std::size_t nv = tpl.vertices.size();
-  if (at.size() != nv || layers.layer.size() != nv || layers.entries.size() != nv || cps.interior.size() != nv ||
-      cps.exterior.size() != layers.rows.size())
-    return fail("the control points do not belong to the template");
-  if (order < 1 || order > 3) return fail("the order of the smoothing is 1, 2 or 3");
+namespace {
 
-  // The fixed positions: the mean of a vertex's exterior control points.
-  std::vector<char> interior(nv, 0);
-  Eigen::MatrixXd position = Eigen::MatrixXd::Zero(long(nv), 3);
+// What a smoothing is given: per template vertex, whether its control point
+// is to be found (`unknown`), and the position of every other one — the mean
+// of a vertex's exterior control points, or the position in `fixed`
+// (`given`: those).
+struct Given {
+  std::vector<char> unknown, given;
+  Eigen::MatrixXd position;
+  void write(libcdgbs::TemplateControlPoints& cps) const {
+    for (std::size_t v = 0; v < given.size(); ++v)
+      if (given[v]) cps.interior[v] = Point3D(position(long(v), 0), position(long(v), 1), position(long(v), 2));
+  }
+};
+Given givenData(const libcdgbs::TemplateLayers& layers, const libcdgbs::TemplateControlPoints& cps,
+                const std::vector<std::pair<std::size_t, Point3D>>& fixed) {
+  const std::size_t nv = layers.layer.size();
+  Given out;
+  out.unknown.assign(nv, 0);
+  out.given.assign(nv, 0);
+  out.position = Eigen::MatrixXd::Zero(long(nv), 3);
   for (std::size_t v = 0; v < nv; ++v) {
-    interior[v] = layers.layer[v] >= 2 ? 1 : 0;
-    if (interior[v]) continue;
+    out.unknown[v] = layers.layer[v] >= 2 ? 1 : 0;
+    if (out.unknown[v]) continue;
     std::size_t count = 0;
     for (const auto& e : layers.entries[v])
       if (e.row <= 1) {
         const Point3D& p = cps.exterior[e.side][std::size_t(e.row)][std::size_t(e.col)];
-        for (int c = 0; c < 3; ++c) position(long(v), c) += p[c];
+        for (int c = 0; c < 3; ++c) out.position(long(v), c) += p[c];
         ++count;
       }
-    position.row(long(v)) /= double(std::max<std::size_t>(count, 1));
+    out.position.row(long(v)) /= double(std::max<std::size_t>(count, 1));
   }
   // Given interior control points are fixed data as well.
-  std::vector<char> given(nv, 0);
   for (const auto& entry : fixed) {
     const std::size_t v = entry.first;
     if (v >= nv || layers.layer[v] < 2) continue;
-    interior[v] = 0;
-    given[v] = 1;
-    for (int c = 0; c < 3; ++c) position(long(v), c) = entry.second[c];
+    out.unknown[v] = 0;
+    out.given[v] = 1;
+    for (int c = 0; c < 3; ++c) out.position(long(v), c) = entry.second[c];
   }
-  const auto writeGiven = [&]() {
-    for (std::size_t v = 0; v < nv; ++v)
-      if (given[v]) cps.interior[v] = Point3D(position(long(v), 0), position(long(v), 1), position(long(v), 2));
-  };
+  return out;
+}
 
-  // The Laplacian: row v is x_v - sum_u w_u x_u, with the mean value
-  // coordinates of the vertex in the polygon of the vertices of its faces.
-  // Vertices whose faces do not close up around them (those on the boundary)
-  // have no row.
+bool belong(const libcdgbs::MedialTemplate& tpl, const libcdgbs::TemplateLayers& layers, const Layout& at,
+            const libcdgbs::TemplateControlPoints& cps) {
+  const std::size_t nv = tpl.vertices.size();
+  return at.size() == nv && layers.layer.size() == nv && layers.entries.size() == nv && cps.interior.size() == nv &&
+         cps.exterior.size() == layers.rows.size();
+}
+
+// The Laplacian of the control net in a layout: row v is x_v - sum_u w_u x_u,
+// with the mean value coordinates of the vertex in the polygon of the
+// vertices of its faces.  Vertices whose faces do not close up around them
+// (those on the boundary) have no row.
+bool netLaplacian(const libcdgbs::MedialTemplate& tpl, const libcdgbs::TemplateLayers& layers, const Layout& at,
+                  Eigen::MatrixXd& laplacian, std::string* why, SmoothingReport* report) {
+  const std::size_t nv = tpl.vertices.size();
   std::vector<std::vector<std::size_t>> faces(nv), neighbours(nv);
   for (std::size_t f = 0; f < tpl.faces.size(); ++f)
     for (std::size_t v : tpl.faces[f].verts) faces[v].push_back(f);
@@ -397,7 +409,7 @@ bool smoothInterior(const libcdgbs::MedialTemplate& tpl, const libcdgbs::Templat
     neighbours[e.a].push_back(e.b);
     neighbours[e.b].push_back(e.a);
   }
-  Eigen::MatrixXd laplacian = Eigen::MatrixXd::Zero(long(nv), long(nv));
+  laplacian = Eigen::MatrixXd::Zero(long(nv), long(nv));
   for (std::size_t v = 0; v < nv; ++v) {
     if (layers.layer[v] == 0) continue;
     std::vector<std::size_t> around = ring(tpl, faces[v], v);
@@ -407,7 +419,10 @@ bool smoothInterior(const libcdgbs::MedialTemplate& tpl, const libcdgbs::Templat
     if (around.empty() || !meanValueCoordinates(at[v], polygon, weights)) {
       // No polygon, or the vertex lies on it: the edge neighbours, equally weighted.
       around = neighbours[v];
-      if (around.empty()) return fail("a template vertex has no neighbours");
+      if (around.empty()) {
+        if (why) *why = "a template vertex has no neighbours";
+        return false;
+      }
       weights.assign(around.size(), 1.0 / double(around.size()));
       if (report) ++report->fallbacks;
     } else if (report && *std::min_element(weights.begin(), weights.end()) < 0.0) {
@@ -416,6 +431,256 @@ bool smoothInterior(const libcdgbs::MedialTemplate& tpl, const libcdgbs::Templat
     laplacian(long(v), long(v)) = 1.0;
     for (std::size_t k = 0; k < around.size(); ++k) laplacian(long(v), long(around[k])) -= weights[k];
   }
+  return true;
+}
+
+// Greville abscissae of the basis along a side: g with sum_j g_j N_j(s) = s.
+std::vector<double> greville(const libcdgbs::TemplateBlendFunctions& blends, std::size_t side, std::size_t cols) {
+  const int samples = 400;
+  Eigen::MatrixXd basis(samples, long(cols));
+  Eigen::VectorXd target(samples);
+  for (int q = 0; q < samples; ++q) {
+    const double s = double(q) / double(samples - 1);
+    const std::vector<double> row = libcdgbs::templateSideBasis(blends, side, s);
+    for (std::size_t j = 0; j < cols; ++j) basis(q, long(j)) = j < row.size() ? row[j] : 0.0;
+    target[q] = s;
+  }
+  const Eigen::VectorXd g = basis.colPivHouseholderQr().solve(target);
+  return std::vector<double>(g.data(), g.data() + g.size());
+}
+
+// The point of the domain where a side has the parameters (s, h): of the
+// triangles of the mesh that have such a point, the one nearest to `near`.
+std::optional<Point2D> pointAt(const libcdgbs::TemplateDomain& domain, std::size_t side, double s, double h,
+                               bool periodic, const Point2D& near) {
+  std::optional<Point2D> best;
+  double nearest = INFINITY;
+  for (const auto& t : domain.tris) {
+    double ts[3], th[3];
+    for (int k = 0; k < 3; ++k) {
+      ts[k] = domain.s[side][t[std::size_t(k)]];
+      th[k] = domain.h[side][t[std::size_t(k)]];
+      if (periodic) ts[k] += std::round(s - ts[k]);
+    }
+    const double det = (ts[1] - ts[0]) * (th[2] - th[0]) - (ts[2] - ts[0]) * (th[1] - th[0]);
+    if (std::abs(det) < 1e-14) continue;
+    const double b1 = ((s - ts[0]) * (th[2] - th[0]) - (ts[2] - ts[0]) * (h - th[0])) / det;
+    const double b2 = ((ts[1] - ts[0]) * (h - th[0]) - (s - ts[0]) * (th[1] - th[0])) / det;
+    const double b0 = 1.0 - b1 - b2;
+    const double tolerance = 1e-9;
+    if (b0 < -tolerance || b1 < -tolerance || b2 < -tolerance) continue;
+    const Point2D p = domain.points[t[0]] * b0 + domain.points[t[1]] * b1 + domain.points[t[2]] * b2;
+    const double d = (p - near).normSqr();
+    if (d < nearest) {
+      nearest = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+}  // namespace
+
+Layout basisNodes(const libcdgbs::MedialTemplate& tpl, const libcdgbs::TemplateLayers& layers,
+                  const libcdgbs::TemplateBlendFunctions& blends, const libcdgbs::TemplateDomain& domain) {
+  const std::size_t nv = tpl.vertices.size();
+  Layout at = templateLayout(tpl);
+  if (layers.layer.size() != nv || layers.entries.size() != nv || blends.depth < 1) return at;
+  const libcdgbs::DomainLocator locator(domain.points, domain.tris);
+  const bool bspline = blends.type == libcdgbs::MedialTemplateOptions::Type::BSpline;
+  const double depth = double(blends.depth);
+  const auto periodicSide = [&](std::size_t side) { return side < blends.periodic.size() && blends.periodic[side] != 0; };
+  std::vector<std::vector<double>> nodes(layers.rows.size());
+  for (std::size_t i = 0; i < layers.rows.size(); ++i)
+    if (!periodicSide(i) && !layers.rows[i].empty()) nodes[i] = greville(blends, i, layers.rows[i][0].size());
+  for (std::size_t v = 0; v < nv; ++v) {
+    const int layer = layers.layer[v];
+    const Point2D uv = tpl.vertices[v].uv;
+    Point2D sum(0, 0);
+    int count = 0;
+    for (const auto& e : layers.entries[v]) {
+      if (e.row != layer || e.side >= domain.sides()) continue;
+      const bool periodic = periodicSide(e.side);
+      // The side's (s, h) at the vertex (s unwrapped within its triangle).
+      std::size_t triangle = 0;
+      double weights[3];
+      if (!locator.locate(uv, triangle, weights)) continue;
+      const auto& corners = domain.tris[triangle];
+      double s = 0, h = 0;
+      for (int k = 0; k < 3; ++k) {
+        double sk = domain.s[e.side][corners[std::size_t(k)]];
+        if (periodic) sk += std::round(domain.s[e.side][corners[0]] - sk);
+        s += weights[k] * sk;
+        h += weights[k] * domain.h[e.side][corners[std::size_t(k)]];
+      }
+      bool moved = false;
+      if (layer == 0) h = 0.0;
+      // Across: row 1 where its Bernstein polynomial has its node; so the
+      // deeper rows of the Bezier type (those of the B-spline type have their
+      // functions reparameterized to peak at the vertex as it is).
+      if (layer == 1 || (layer >= 2 && !bspline)) {
+        h = double(e.row) / depth;
+        moved = true;
+      }
+      // Along: the Greville abscissa of the column.
+      if (!nodes[e.side].empty() && std::size_t(e.col) < nodes[e.side].size()) {
+        s = nodes[e.side][std::size_t(e.col)];
+        moved = true;
+      }
+      Point2D target = uv;
+      if (moved)
+        if (const auto p = pointAt(domain, e.side, s, h, periodic, uv)) target = *p;
+      sum += target;
+      ++count;
+    }
+    if (count > 0) at[v] = sum / double(count);
+  }
+  return at;
+}
+
+bool splineInterior(const libcdgbs::MedialTemplate& tpl, const libcdgbs::TemplateLayers& layers, const Layout& at,
+                    const std::vector<std::pair<std::size_t, Point3D>>& fixed, libcdgbs::TemplateControlPoints& cps,
+                    std::string* why) {
+  const auto fail = [&](const std::string& reason) {
+    if (why) *why = reason;
+    return false;
+  };
+  if (!belong(tpl, layers, at, cps)) return fail("the control points do not belong to the template");
+  const std::size_t nv = tpl.vertices.size();
+  const Given data = givenData(layers, cps, fixed);
+  std::vector<std::size_t> sites;
+  for (std::size_t v = 0; v < nv; ++v)
+    if (!data.unknown[v]) sites.push_back(v);
+  if (sites.size() == nv) {
+    data.write(cps);
+    return true;
+  }
+  if (sites.size() < 3) return fail("the thin-plate spline needs three control points that are given");
+  // s(x) = sum_b c_b phi(|x - x_b|) + affine, phi(r) = r^2 log r, through
+  // the given control points over their places in the layout; lengths in
+  // units of the extent of the layout.
+  const long n = long(sites.size());
+  double scale = 0;
+  for (std::size_t a : sites) scale = std::max(scale, (at[a] - at[sites[0]]).norm());
+  if (!(scale > 0)) return fail("the layout has no extent");
+  const auto phi = [scale](double r) {
+    r /= scale;
+    return r > 0 ? r * r * std::log(r) : 0.0;
+  };
+  Eigen::MatrixXd system = Eigen::MatrixXd::Zero(n + 3, n + 3), values = Eigen::MatrixXd::Zero(n + 3, 3);
+  for (long a = 0; a < n; ++a) {
+    const Point2D& pa = at[sites[std::size_t(a)]];
+    for (long b = 0; b < n; ++b) system(a, b) = phi((pa - at[sites[std::size_t(b)]]).norm());
+    system(a, n) = system(n, a) = 1.0;
+    system(a, n + 1) = system(n + 1, a) = pa[0] / scale;
+    system(a, n + 2) = system(n + 2, a) = pa[1] / scale;
+    values.row(a) = data.position.row(long(sites[std::size_t(a)]));
+  }
+  // (Two given points at one place of the layout make the system singular:
+  // the solution of smallest residual is taken, and looked at.)
+  const Eigen::FullPivLU<Eigen::MatrixXd> lu(system);
+  const Eigen::MatrixXd coefficients = lu.solve(values);
+  if (!coefficients.allFinite()) return fail("the thin-plate spline of the control points failed");
+  if (!((system * coefficients - values).norm() <= 1e-6 * (values.norm() + 1e-300)))
+    return fail("the thin-plate spline of the control points is not determined (control points share a place in the layout)");
+  for (std::size_t v = 0; v < nv; ++v) {
+    if (!data.unknown[v]) continue;
+    Eigen::RowVector3d value = coefficients.row(n) + at[v][0] / scale * coefficients.row(n + 1) +
+                               at[v][1] / scale * coefficients.row(n + 2);
+    for (long b = 0; b < n; ++b) value += phi((at[v] - at[sites[std::size_t(b)]]).norm()) * coefficients.row(b);
+    cps.interior[v] = Point3D(value[0], value[1], value[2]);
+  }
+  data.write(cps);
+  return true;
+}
+
+bool fitInteriorSmooth(const libcdgbs::MedialTemplate& tpl, const libcdgbs::TemplateLayers& layers,
+                       const libcdgbs::TemplateBlendFunctions& blends, const Layout& at,
+                       const libcdgbs::TemplateExteriorPart& exterior, const Geometry::PointVector& guide,
+                       double smoothness, const std::vector<char>& fixed, libcdgbs::TemplateControlPoints& cps,
+                       std::string* why, SmoothingReport* report) {
+  const auto fail = [&](const std::string& reason) {
+    if (why) *why = reason;
+    return false;
+  };
+  const std::size_t nv = tpl.vertices.size(), np = guide.size();
+  if (!belong(tpl, layers, at, cps) || blends.interior.size() != nv || fixed.size() != nv || exterior.points.size() != np ||
+      exterior.sum.size() != np || blends.interior_sum.size() != np)
+    return fail("the control points do not belong to the template");
+  if (!(smoothness > 0) || !std::isfinite(smoothness)) return fail("the weight of the smoothness is to be positive");
+  // The control points that move, and all others as they are.
+  std::vector<std::pair<std::size_t, Point3D>> kept;
+  for (std::size_t v = 0; v < nv; ++v)
+    if (layers.layer[v] >= 2 && (fixed[v] || blends.interior[v].size() != np)) kept.emplace_back(v, cps.interior[v]);
+  const Given data = givenData(layers, cps, kept);
+  std::vector<long> unknown(nv, -1);
+  long count = 0;
+  for (std::size_t v = 0; v < nv; ++v)
+    if (data.unknown[v]) unknown[v] = count++;
+  if (count == 0) return true;
+
+  // The deviation from the guide: what is left for the moving control
+  // points beside the exterior part and the fixed ones.
+  Eigen::MatrixXd a = Eigen::MatrixXd::Zero(long(np), count), b(long(np), 3);
+  for (std::size_t p = 0; p < np; ++p) {
+    const double share = blends.interior_sum[p] > 1e-14 ? (1.0 - exterior.sum[p]) / blends.interior_sum[p] : 0.0;
+    for (int c = 0; c < 3; ++c) b(long(p), c) = guide[p][c] - exterior.points[p][c];
+    for (std::size_t v = 0; v < nv; ++v) {
+      if (layers.layer[v] < 2 || blends.interior[v].size() != np) continue;
+      const double f = blends.interior[v][p] * share;
+      if (unknown[v] >= 0) a(long(p), unknown[v]) = f;
+      else b.row(long(p)) -= f * data.position.row(long(v));
+    }
+  }
+  // The Laplacian of the net at every vertex that has one (rows 1 and deeper).
+  Eigen::MatrixXd laplacian;
+  if (!netLaplacian(tpl, layers, at, laplacian, why, report)) return false;
+  std::vector<std::size_t> rows;
+  for (std::size_t v = 0; v < nv; ++v)
+    if (layers.layer[v] >= 1) rows.push_back(v);
+  Eigen::MatrixXd lu = Eigen::MatrixXd::Zero(long(rows.size()), count), lr = Eigen::MatrixXd::Zero(long(rows.size()), 3);
+  for (std::size_t r = 0; r < rows.size(); ++r)
+    for (std::size_t u = 0; u < nv; ++u) {
+      const double w = laplacian(long(rows[r]), long(u));
+      if (w == 0.0) continue;
+      if (unknown[u] >= 0) lu(long(r), unknown[u]) = w;
+      else lr.row(long(r)) -= w * data.position.row(long(u));
+    }
+  // Mean squared deviation + smoothness * mean squared Laplacian (and a
+  // trace of staying put, for control points that neither term holds).
+  Eigen::MatrixXd normal = a.transpose() * a / double(np) + smoothness * lu.transpose() * lu / double(rows.size());
+  Eigen::MatrixXd rhs = a.transpose() * b / double(np) + smoothness * lu.transpose() * lr / double(rows.size());
+  const double trace = 1e-9 / double(count);
+  for (std::size_t v = 0; v < nv; ++v) {
+    if (unknown[v] < 0) continue;
+    normal(unknown[v], unknown[v]) += trace;
+    for (int c = 0; c < 3; ++c) rhs(unknown[v], c) += trace * cps.interior[v][c];
+  }
+  const Eigen::LDLT<Eigen::MatrixXd> ldlt(normal);
+  if (ldlt.info() != Eigen::Success) return fail("the fit to the guide surface failed");
+  const Eigen::MatrixXd x = ldlt.solve(rhs);
+  if (!x.allFinite()) return fail("the fit to the guide surface failed");
+  for (std::size_t v = 0; v < nv; ++v)
+    if (unknown[v] >= 0) cps.interior[v] = Point3D(x(unknown[v], 0), x(unknown[v], 1), x(unknown[v], 2));
+  return true;
+}
+
+bool smoothInterior(const libcdgbs::MedialTemplate& tpl, const libcdgbs::TemplateLayers& layers, const Layout& at,
+                    int order, const std::vector<std::pair<std::size_t, Point3D>>& fixed,
+                    libcdgbs::TemplateControlPoints& cps, std::string* why, SmoothingReport* report) {
+  const auto fail = [&](const std::string& reason) {
+    if (why) *why = reason;
+    return false;
+  };
+  const std::size_t nv = tpl.vertices.size();
+  if (!belong(tpl, layers, at, cps)) return fail("the control points do not belong to the template");
+  if (order < 1 || order > 3) return fail("the order of the smoothing is 1, 2 or 3");
+  const Given data = givenData(layers, cps, fixed);
+  const std::vector<char>& interior = data.unknown;
+  const Eigen::MatrixXd& position = data.position;
+  const auto writeGiven = [&]() { data.write(cps); };
+  Eigen::MatrixXd laplacian;
+  if (!netLaplacian(tpl, layers, at, laplacian, why, report)) return false;
   Eigen::MatrixXd power = laplacian;
   for (int k = 1; k < order; ++k) power = power * laplacian;
 

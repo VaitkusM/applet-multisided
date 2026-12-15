@@ -149,8 +149,29 @@ struct Settings {
   ///    and the interior fitted so that the patch is the identity map of the
   ///    domain.  Ribbons that are an affine image of the domain then have
   ///    exterior control points that are the same image of the layout.
-  enum class TemplateWeights { Maxima, Vertices, DomainFit };
+  ///  - Nodes: every vertex at the node of its basis function, found in the
+  ///    domain by the (s, h) of its side: along the side the Greville abscissa
+  ///    of its column, across h = 1 / depth for row 1 (h = row / depth for the
+  ///    deeper rows of a Bezier-type template).  Regular, and in the domain.
+  enum class TemplateWeights { Maxima, Vertices, DomainFit, Nodes };
   TemplateWeights templateWeights = TemplateWeights::Maxima;
+  /// What sets the interior control points from the exterior ones in that
+  /// layout:
+  ///  - MeanValue: the Laplacian above, to the power templateSmoothingOrder;
+  ///  - ThinPlate: the thin-plate spline of the layout through the exterior
+  ///    control points, evaluated at the places of the interior ones.  Of the
+  ///    second order (templateSmoothingOrder is not used); it has linear
+  ///    precision in a layout that folds, where mean value weights fail.
+  enum class TemplateOperator { MeanValue, ThinPlate };
+  TemplateOperator templateOperator = TemplateOperator::MeanValue;
+  /// GuideGBS, GuideBiharmonic: what goes with the deviation from the guide
+  /// in the fit.  Off: the displacement of the interior control points from
+  /// where the smoothing put them (libcdgbs's fit, with its weight).  On: the
+  /// Laplacian of the control net (mean value weights in the layout above),
+  /// with the weight templateGuideSmoothness (above 0; about 1 gives a net as
+  /// regular as the smoothing's, less follows the guide more closely).
+  bool templateGuideSmoothNet = false;
+  double templateGuideSmoothness = 1.0;
 
   /// > 0: also give libcdgbs's medial-axis template for display, of this
   /// depth (2 or more) — unless templateOfPatch says otherwise.
@@ -172,6 +193,7 @@ struct Settings {
     bool base = false;           ///< the template of depth 2, which the deeper ones refine
     bool atMaxima = false;       ///< the template with its interior vertices at the maxima of their blending functions
     bool atDomainFit = false;    ///< the template with its vertices where the control net of the domain has them
+    bool atNodes = false;        ///< the template with its vertices at the nodes of their basis functions
     bool operator==(const TemplateOverlays&) const = default;
   };
   TemplateOverlays templateOverlays;
@@ -384,8 +406,11 @@ struct Evaluation {
   ///    outside the domain: on the patch such a point is drawn where the
   ///    nearest triangle of the mesh, continued, takes it).  Needs a depth of
   ///    4 or more, as a template patch does.
+  ///  - atNodes: the same template in the layout Settings::TemplateWeights::
+  ///    Nodes.  A template of depth 2 or 3 has no blending functions: it is
+  ///    given as it is.
   struct TemplateOverlays {
-    std::optional<Template> medialAxis, previousDepth, base, atMaxima, atDomainFit;
+    std::optional<Template> medialAxis, previousDepth, base, atMaxima, atDomainFit, atNodes;
   };
   TemplateOverlays templateOverlays;
   /// The types overCurvedDomain(): the h-widths in effect (see HWidths), {towards the

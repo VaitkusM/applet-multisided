@@ -103,8 +103,17 @@ selected control point or control vector with its coordinates.
   domain with template basis*) the control net of the domain itself in the
   basis of the patch — rows 0 and 1 fitted to the sides of the domain and to
   its derivative with respect to h, as the exterior control points are fitted
-  to the ribbons, and the interior fitted to the identity map. Where that
-  layout folds (the notes say so) the result can be poor. The Template patch has its own control net, shown whole in the
+  to the ribbons, and the interior fitted to the identity map — or (*Basis
+  nodes*) every vertex at the node of its basis function: along its side the
+  Greville abscissa of its column, across h = 1 / depth for row 1. *Operator*
+  chooses what works in that layout: the mean value Laplacian, which needs
+  every vertex inside the polygon of its neighbours there (where the layout
+  folds, the notes say so and the result can be poor), or the thin-plate
+  spline through the control points of rows 0 and 1, which is of the second
+  order and at home in any layout. For the fits to a guide, *Smooth net*
+  weighs the Laplacian of the control net against the distance from the
+  guide (*Smoothness*; small values follow the guide, large ones give a more
+  regular net) instead of the distance from the smoothing's control points. The Template patch has its own control net, shown whole in the
   class colours, and only approximates the ribbons; the Hybrid patch keeps
   the ribbons, which it interpolates, and shows the interior points of the
   net. Drag an interior control point and it stays where you put it (shown
@@ -204,14 +213,14 @@ selected control point or control vector with its coordinates.
   patches — the medial-axis template on the surface (3D) and in the domain
   (2D), of the depth you choose from 2 to 8 (*Shown depth*; a Template GBS
   or Hybrid GBS patch shows the template it is built on until *Template of
-  the patch* is switched off, which leaves the patch as it is), and any of five things to compare it with, each switched on its own for the surface and for the domain, with the template or without it: the
+  the patch* is switched off, which leaves the patch as it is), and any of six things to compare it with, each switched on its own for the surface and for the domain, with the template or without it: the
   parametric medial axis (MAT) as traced, the template of the previous
   depth, the base template of depth 2, the template with its interior
   vertices moved to the maxima of their blending functions (where the
   smoothing of the interior control points takes them to be with *Weights
   at: Blend maxima*), and the template with its vertices where the control
   net of the domain has them (*Weights at: Fit to domain with template
-  basis*). The Domain window has its own switches for its wireframe and its
+  basis*), or at the nodes of their basis functions (*Basis nodes*). The Domain window has its own switches for its wireframe and its
   iso-lines.
 - **Keeps a list of messages** (*View > Messages*, or *Messages* in the *View* tab): the notes of the
   libraries on the patch — a tolerance that is not met, constraints that

@@ -280,7 +280,19 @@ void Multisided::templateControls() {
                         "or by a fit to the GBS or the biharmonic surface of the ribbons");
   // The smoothing, which the fits to a guide start from as well.
   if (settings_.templateInterior != Settings::TemplateInterior::Elevation) {
-    int order = settings_.templateSmoothingOrder - 1;
+    const bool thinPlate = settings_.templateOperator == Settings::TemplateOperator::ThinPlate;
+    changed |= combo("Operator", settings_.templateOperator,
+                     {Settings::TemplateOperator::MeanValue, Settings::TemplateOperator::ThinPlate},
+                     kSmoothingOperatorNames);
+    ImGui::SetItemTooltip("What sets the interior control points from rows 0 and 1, in the layout below.\n"
+                          "Mean value Laplacian (the default): a power of the Laplacian of the control net\n"
+                          "vanishes at them; it needs every vertex inside the polygon of its neighbours in\n"
+                          "the layout. Thin-plate spline: the spline of the layout through the control points\n"
+                          "of rows 0 and 1, read off at the interior vertices; of the second order, and at\n"
+                          "home in any layout.");
+    // (The thin-plate spline has its own order.)
+    ImGui::BeginDisabled(thinPlate);
+    int order = thinPlate ? 1 : settings_.templateSmoothingOrder - 1;
     if (ImGui::BeginCombo("Smoothing", kSmoothingOrderNames[std::size_t(order)].label)) {
       for (int k = 0; k < int(kSmoothingOrderNames.size()); ++k)
         if (ImGui::Selectable(kSmoothingOrderNames[std::size_t(k)].label, k == order) && k != order) {
@@ -289,9 +301,10 @@ void Multisided::templateControls() {
         }
       ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("The smoothing of the control net that sets the interior control points:\n"
-                          "the Laplacian of the net (harmonic), its square (biharmonic) or its cube\n"
-                          "(triharmonic, the default) vanishes at them; rows 0 and 1 are fixed");
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("The order of the mean value Laplacian's smoothing: the Laplacian of the net\n"
+                          "(harmonic), its square (biharmonic) or its cube (triharmonic, the default)\n"
+                          "vanishes at the interior control points; rows 0 and 1 are fixed");
     const int at = int(settings_.templateWeights);
     if (ImGui::BeginCombo("Weights at", kSmoothingAtNames[std::size_t(at)].label)) {
       for (int k = 0; k < int(kSmoothingAtNames.size()); ++k)
@@ -301,15 +314,33 @@ void Multisided::templateControls() {
         }
       ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("The layout of the template's vertices in the domain that the (mean value) weights\n"
-                          "of that Laplacian are computed in; the control net takes after it.\n"
+    ImGui::SetItemTooltip("The layout of the template's vertices in the domain that the operator works in;\n"
+                          "the control net takes after it.\n"
                           "Blend maxima (the default): every interior vertex at the maximum of its blending\n"
                           "function. Template vertices: all at their places in the template.\n"
                           "Fit to domain with template basis: the control net of the domain itself - rows 0\n"
                           "and 1 fitted to the sides of the domain and its derivative with respect to h, as\n"
                           "the exterior control points are fitted to the ribbons, the interior fitted so that\n"
                           "the patch is the identity map of the domain.\n"
+                          "Basis nodes: every vertex at the node of its basis function - along its side the\n"
+                          "Greville abscissa of its column, across h = 1 / depth for row 1.\n"
                           "(View tab, Medial template: the layouts can be shown.)");
+    // The fits to a guide.
+    if (settings_.templateInterior != Settings::TemplateInterior::Smoothing) {
+      changed |= ImGui::Checkbox("Smooth net", &settings_.templateGuideSmoothNet);
+      ImGui::SetItemTooltip("What the fit weighs against the distance from the guide surface.\n"
+                            "Off: how far the interior control points move from where the smoothing above put\n"
+                            "them. On: the Laplacian of the control net (mean value weights in the layout\n"
+                            "above) - a tidier net, and no dependence on the smoothing.");
+      if (settings_.templateGuideSmoothNet) {
+        ImGui::SliderScalar("Smoothness", ImGuiDataType_Double, &settings_.templateGuideSmoothness, &kMinGuideSmoothness,
+                            &kMaxGuideSmoothness, "%.2f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::SetItemTooltip("Weight of the smoothness of the net against the distance from the guide:\n"
+                              "small values follow the guide closely, large ones give a more regular net.\n"
+                              "(Applied when the slider is let go.)");
+      }
+    }
   }
   if (changed) evaluate(patch::Change::Everything);
   // Interior control points dragged by the user stay where they were put.
@@ -896,6 +927,10 @@ void Multisided::showSection() {
                             "basis\"). Its outer rows may leave the domain. Drawn like the template.",
         overlays3d_.atDomainFit, overlays2d_.atDomainFit);
     ImGui::EndDisabled();
+    row("At basis nodes", "The template with every vertex at the node of its basis function: along its side the\n"
+                          "Greville abscissa of its column, across h = 1 / depth for row 1 (Patch tab,\n"
+                          "\"Weights at: Basis nodes\"). Drawn like the template.",
+        overlays3d_.atNodes, overlays2d_.atNodes);
     ImGui::EndTable();
   }
   if (wantedTemplateDepth() > 0) {

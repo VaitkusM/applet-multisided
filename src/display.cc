@@ -63,6 +63,7 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   surfaceTemplate_ = scene.add<GroupedLinesObject>("medial template", classColor);
   surfaceMaxima_ = scene.add<GroupedLinesObject>("template at the blend maxima", classColor);
   surfaceFitted_ = scene.add<GroupedLinesObject>("template fitted to the domain", classColor);
+  surfaceNodes_ = scene.add<GroupedLinesObject>("template at the basis nodes", classColor);
   controls_ = scene.add<ControlsObject>(model_, look_);
   constrainedNets_ = scene.add<GroupedLinesObject>("constrained ribbon nets", [this](int group) {
     return look_.color(patch::Grouping::Ribbon, group, kNeutralColor);
@@ -83,6 +84,7 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   domainTemplate_ = domainScene_.add<GroupedLinesObject>("medial template", classColor);
   domainMaxima_ = domainScene_.add<GroupedLinesObject>("template at the blend maxima", classColor);
   domainFitted_ = domainScene_.add<GroupedLinesObject>("template fitted to the domain", classColor);
+  domainNodes_ = domainScene_.add<GroupedLinesObject>("template at the basis nodes", classColor);
   domainMark_ = domainScene_.add<af::PointsObject>("picked point");
   surfaceMark_->color = domainMark_->color = kPickColor;
   surfaceMark_->visible = domainMark_->visible = false;
@@ -204,6 +206,7 @@ void Multisided::showEvaluation() {
   drawTemplate(e.medialTemplate, *surfaceTemplate_, *domainTemplate_);
   drawTemplate(e.templateOverlays.atMaxima, *surfaceMaxima_, *domainMaxima_);
   drawTemplate(e.templateOverlays.atDomainFit, *surfaceFitted_, *domainFitted_);
+  drawTemplate(e.templateOverlays.atNodes, *surfaceNodes_, *domainNodes_);
   // What is shown under it: another template in its classes, or the
   // medial axis, which has none.
   const std::array<const std::optional<patch::Evaluation::Template>*, 3> under{
@@ -492,7 +495,10 @@ void Multisided::update() {
   domainMaxima_->visible = overlays2d_.atMaxima;
   surfaceFitted_->visible = overlays3d_.atDomainFit;
   domainFitted_->visible = overlays2d_.atDomainFit;
-  for (const auto& t : {surfaceTemplate_, domainTemplate_, surfaceMaxima_, domainMaxima_, surfaceFitted_, domainFitted_}) {
+  surfaceNodes_->visible = overlays3d_.atNodes;
+  domainNodes_->visible = overlays2d_.atNodes;
+  for (const auto& t : {surfaceTemplate_, domainTemplate_, surfaceMaxima_, domainMaxima_, surfaceFitted_, domainFitted_,
+                        surfaceNodes_, domainNodes_}) {
     t->width = look_.templateWidth;
     t->pointSize = 0.75f * style.pointSize;
   }

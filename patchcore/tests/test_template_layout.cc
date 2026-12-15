@@ -186,3 +186,129 @@ TEST_CASE("template layouts: the control net of the domain") {
     }
   }
 }
+
+TEST_CASE("template layouts: the nodes of the basis functions") {
+  for (const char* file : {"DoubleVB.gbs", "cagd86.gbp", "threeloops.mlp", "VShape_hole.mgbs"})
+    for (int depth : {5, 6}) {
+      INFO(std::string(file));
+      CAPTURE(depth);
+      const libcdgbs::TemplatePatch patch = templatePatch(file, depth);
+      const cdgbs::Layout nodes = cdgbs::basisNodes(patch.tpl, patch.layers, patch.blends, patch.domain);
+      const std::size_t nv = patch.tpl.vertices.size();
+      REQUIRE(nodes.size() == nv);
+      af::Box3 box;
+      for (const auto& p : patch.domain.points) box.extend({p[0], p[1], 0.0});
+      const double scale = box.diagonal();
+      const libcdgbs::DomainLocator locator(patch.domain.points, patch.domain.tris);
+      const bool bspline = patch.blends.type == libcdgbs::MedialTemplateOptions::Type::BSpline;
+      double moved = 0;
+      for (std::size_t v = 0; v < nv; ++v) {
+        // In the domain: within its bounds.
+        CHECK(nodes[v][0] >= box.min.x() - 1e-9 * scale);
+        CHECK(nodes[v][0] <= box.max.x() + 1e-9 * scale);
+        CHECK(nodes[v][1] >= box.min.y() - 1e-9 * scale);
+        CHECK(nodes[v][1] <= box.max.y() + 1e-9 * scale);
+        moved = std::max(moved, (nodes[v] - patch.tpl.vertices[v].uv).norm());
+        const int layer = patch.layers.layer[v];
+        std::size_t sides = 0, boundaryRows = 0;
+        for (const auto& e : patch.layers.entries[v]) {
+          if (e.row == layer) ++sides;
+          if (e.row == 0) ++boundaryRows;
+        }
+        // A corner of the domain stays.
+        if (boundaryRows >= 2 && boundaryRows == patch.layers.entries[v].size())
+          CHECK((nodes[v] - patch.tpl.vertices[v].uv).norm() < 1e-6 * scale);
+        // A vertex of one side only is where that side has the h of its row.
+        if (sides != 1) continue;
+        for (const auto& e : patch.layers.entries[v]) {
+          if (e.row != layer) continue;
+          const double h = locator.interpolate(patch.domain.h[e.side], nodes[v]);
+          if (layer == 0) CHECK(std::abs(h) < 1e-6);
+          if (layer == 1 || (layer >= 2 && !bspline)) CHECK(std::abs(h - double(layer) / depth) < 0.02);
+        }
+      }
+      CHECK(moved > 1e-3 * scale);
+      CHECK(moved < 0.5 * scale);
+    }
+}
+
+TEST_CASE("template layouts: the thin-plate spline has linear precision in any layout") {
+  const libcdgbs::TemplatePatch patch = templatePatch("VShape_hole.mgbs", 6);
+  const std::size_t nv = patch.tpl.vertices.size();
+  std::string why;
+  // The layout fitted to the domain folds here; so much the better.
+  const auto fitted = cdgbs::domainFit(patch.tpl, patch.layers, patch.blends, patch.domain, 0.02, &why);
+  REQUIRE_MESSAGE(fitted.has_value(), why);
+  const cdgbs::Layout layouts[] = {cdgbs::templateLayout(patch.tpl), cdgbs::blendMaxima(patch.tpl, patch.blends, patch.domain),
+                                   *fitted, cdgbs::basisNodes(patch.tpl, patch.layers, patch.blends, patch.domain)};
+  const auto affine = [](const Geometry::Point2D& p) {
+    return Geometry::Point3D(2.0 * p[0] - 0.5 * p[1] + 3.0, 0.25 * p[0] + 1.5 * p[1] - 1.0, 0.7 * p[0] + 0.3 * p[1] + 5.0);
+  };
+  for (const cdgbs::Layout& layout : layouts) {
+    double scale = 0;
+    for (const auto& p : layout) scale = std::max(scale, (p - layout[0]).norm());
+    libcdgbs::TemplateControlPoints cps = patch.cps;
+    for (std::size_t i = 0; i < patch.layers.rows.size(); ++i)
+      for (std::size_t r = 0; r < 2; ++r)
+        for (std::size_t c = 0; c < patch.layers.rows[i][r].size(); ++c)
+          cps.exterior[i][r][c] = affine(layout[patch.layers.rows[i][r][c]]);
+    for (auto& p : cps.interior) p = Geometry::Point3D(0, 0, 0);
+    // One interior point given, on the plane too.
+    std::size_t interior = 0;
+    while (patch.layers.layer[interior] < 2) ++interior;
+    const std::vector<std::pair<std::size_t, Geometry::Point3D>> given{{interior, affine(layout[interior])}};
+    REQUIRE_MESSAGE(cdgbs::splineInterior(patch.tpl, patch.layers, layout, given, cps, &why), why);
+    double error = 0;
+    for (std::size_t v = 0; v < nv; ++v)
+      if (patch.layers.layer[v] >= 2) error = std::max(error, (cps.interior[v] - affine(layout[v])).norm());
+    CHECK(error < 1e-7 * scale);
+    // A given point off the plane is interpolated, and the others follow.
+    const Geometry::Point3D off = affine(layout[interior]) + Geometry::Vector3D(0, 0, 0.1 * scale);
+    libcdgbs::TemplateControlPoints moved = cps;
+    REQUIRE(cdgbs::splineInterior(patch.tpl, patch.layers, layout, {{interior, off}}, moved, &why));
+    CHECK((moved.interior[interior] - off).norm() == 0);
+    CHECK(distance(moved.interior, cps.interior, patch.layers.layer) > 1e-3 * scale);
+  }
+}
+
+TEST_CASE("template layouts: the fit to a guide with a smooth net") {
+  const libcdgbs::TemplatePatch patch = templatePatch("DoubleVB.gbs", 6);
+  const std::size_t nv = patch.tpl.vertices.size();
+  const double scale = size(patch);
+  const cdgbs::Layout layout = cdgbs::templateLayout(patch.tpl);
+  const libcdgbs::TemplateExteriorPart exterior = libcdgbs::templateExteriorPart(patch.layers, patch.blends, patch.cps);
+  const std::vector<char> none(nv, 0);
+  std::string why;
+  // The patch itself as guide: a small weight gives it back.
+  const auto deviation = [&](const libcdgbs::TemplateControlPoints& cps) {
+    const Geometry::PointVector image = libcdgbs::evaluateHybridPatch(patch.blends, cps.interior, exterior);
+    double sum = 0;
+    for (std::size_t p = 0; p < image.size(); ++p) sum += (image[p] - patch.points[p]).norm();
+    return sum / double(image.size());
+  };
+  double before = -1;
+  for (double weight : {1e-6, 1.0, 100.0}) {
+    CAPTURE(weight);
+    libcdgbs::TemplateControlPoints cps = patch.cps;
+    for (auto& p : cps.interior) p = Geometry::Point3D(0, 0, 0);  // (where they start does not matter)
+    REQUIRE_MESSAGE(cdgbs::fitInteriorSmooth(patch.tpl, patch.layers, patch.blends, layout, exterior, patch.points, weight, none,
+                                             cps, &why),
+                    why);
+    const double d = deviation(cps);
+    if (weight == 1e-6) CHECK(d < 1e-4 * scale);
+    CHECK(d > before);  // more weight: farther from the guide
+    before = d;
+  }
+  // A fixed control point stays.
+  std::size_t interior = 0;
+  while (patch.layers.layer[interior] < 2) ++interior;
+  std::vector<char> fixed(nv, 0);
+  fixed[interior] = 1;
+  libcdgbs::TemplateControlPoints cps = patch.cps;
+  cps.interior[interior] += Geometry::Vector3D(0, 0, 0.1 * scale);
+  const Geometry::Point3D kept = cps.interior[interior];
+  REQUIRE(cdgbs::fitInteriorSmooth(patch.tpl, patch.layers, patch.blends, layout, exterior, patch.points, 1.0, fixed, cps, &why));
+  CHECK((cps.interior[interior] - kept).norm() == 0);
+  // The weight is checked.
+  CHECK_FALSE(cdgbs::fitInteriorSmooth(patch.tpl, patch.layers, patch.blends, layout, exterior, patch.points, 0.0, none, cps, &why));
+}

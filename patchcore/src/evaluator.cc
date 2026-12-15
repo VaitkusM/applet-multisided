@@ -195,6 +195,9 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
     throw af::Error("the depth of a template patch must be between 4 and 10");
   if (hasTemplateNet(settings.type) && (settings.templateSmoothingOrder < 1 || settings.templateSmoothingOrder > 3))
     throw af::Error("the order of the smoothing of a template patch is 1, 2 or 3");
+  if (hasTemplateNet(settings.type) &&
+      !(settings.templateGuideSmoothness > 0 && settings.templateGuideSmoothness <= 1e6))
+    throw af::Error("the smoothness weight of the fit to a guide must be above 0 (and at most 1e6)");
   if (!cdgbs && !(contains(domains(settings.type), settings.domain) &&
                   contains(parameterizations(settings.type), settings.parameterization)))
     throw af::Error("this domain or parameterization is not valid for the patch type");

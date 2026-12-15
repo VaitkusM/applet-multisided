@@ -343,7 +343,7 @@ public:
           if (!ofDomain_.stageMaxima) ofDomain_.stageMaxima = cdgbs::blendMaxima(stage.tpl, stage.blends, frame_->domain);
           result.templateOverlays.atMaxima = liftedTemplate(stage.tpl, stage.classes, result, &*ofDomain_.stageMaxima);
         } else {
-          result.templateOverlays.atMaxima = templateAtLayout(result, depth, type, false, notes);
+          result.templateOverlays.atMaxima = templateAtLayout(result, depth, type, 0, notes);
         }
       }
       if (under.atDomainFit) {
@@ -353,7 +353,15 @@ public:
             result.templateOverlays.atDomainFit = liftedTemplate(stage.tpl, stage.classes, result, fitted);
           else notes << "No template fitted to the domain: " << ofDomain_.stageFitError << "\n";
         } else {
-          result.templateOverlays.atDomainFit = templateAtLayout(result, depth, type, true, notes);
+          result.templateOverlays.atDomainFit = templateAtLayout(result, depth, type, 1, notes);
+        }
+      }
+      if (under.atNodes) {
+        if (ofPatch) {
+          const TemplateStage& stage = *ofDomain_.stage;
+          result.templateOverlays.atNodes = liftedTemplate(stage.tpl, stage.classes, result, &stageNodes());
+        } else {
+          result.templateOverlays.atNodes = templateAtLayout(result, depth, type, 2, notes);
         }
       }
     }
@@ -737,7 +745,7 @@ private:
     // Its layouts once asked for (see templateAtLayout) — the vertices at
     // the maxima of their blending functions, and where the control net of
     // the domain has them —, or why there are none.
-    std::optional<cdgbs::Layout> maxima, domainFit;
+    std::optional<cdgbs::Layout> maxima, domainFit, nodes;
     std::string maximaError, domainFitError;
     bool layoutsTried = false;
   };
@@ -769,10 +777,10 @@ private:
   }
 
   // The template of the domain at `depth` in another layout
-  // (Evaluation::TemplateOverlays::atMaxima, or atDomainFit if `fitted`),
+  // (Evaluation::TemplateOverlays: 0 atMaxima, 1 atDomainFit, 2 atNodes),
   // for a patch that is not built on it: with the blending functions a
   // template patch on it would have.  A failure is a note.
-  std::optional<Evaluation::Template> templateAtLayout(const Evaluation& patch, int depth, TemplateKind type, bool fitted,
+  std::optional<Evaluation::Template> templateAtLayout(const Evaluation& patch, int depth, TemplateKind type, int which,
                                                        std::ostream& notes) {
     BuiltTemplate& built = builtTemplate(patch, depth, type);
     if (!built.tpl) {
@@ -787,6 +795,7 @@ private:
       if (depth < 4) {
         // No interior vertices, and no blending functions.
         built.maxima = cdgbs::templateLayout(*built.tpl);
+        built.nodes = built.maxima;
         built.domainFitError = "it takes a template of depth 4 or more";
       } else if (const auto layers = libcdgbs::templateLayers(*built.tpl, domain, &why)) {
         // As for the template of a patch (templatePatch).
@@ -796,6 +805,7 @@ private:
         options.interior_mu = defaults.interior_mu;
         if (const auto blends = libcdgbs::templateBlendFunctions(*built.tpl, *layers, domain, options, &why)) {
           built.maxima = cdgbs::blendMaxima(*built.tpl, *blends, domain);
+          built.nodes = cdgbs::basisNodes(*built.tpl, *layers, *blends, domain);
           built.domainFit = cdgbs::domainFit(*built.tpl, *layers, *blends, domain, defaults.guide_regularization,
                                              &built.domainFitError);
         }
@@ -803,10 +813,11 @@ private:
       if (!built.maxima) built.maximaError = why;
       if (!built.domainFit && built.domainFitError.empty()) built.domainFitError = why;
     }
-    const std::optional<cdgbs::Layout>& layout = fitted ? built.domainFit : built.maxima;
+    const std::optional<cdgbs::Layout>& layout = which == 1 ? built.domainFit : which == 2 ? built.nodes : built.maxima;
     if (!layout) {
-      notes << "No template of depth " << depth << (fitted ? " fitted to the domain: " : " at the blend maxima: ")
-            << (fitted ? built.domainFitError : built.maximaError) << "\n";
+      notes << "No template of depth " << depth
+            << (which == 1 ? " fitted to the domain: " : which == 2 ? " at the basis nodes: " : " at the blend maxima: ")
+            << (which == 1 ? built.domainFitError : built.maximaError) << "\n";
       return std::nullopt;
     }
     return liftedTemplate(*built.tpl, built.classes, patch, &*layout);
@@ -815,6 +826,47 @@ private:
   // The layout Settings::TemplateWeights::DomainFit of the template of the
   // patch (null with ofDomain_.stageFitError if it cannot be made); it goes
   // with the domain and the template, like the stage.
+  // The layout Settings::TemplateWeights::Nodes of the template of the patch.
+  const cdgbs::Layout& stageNodes() {
+    const TemplateStage& stage = *ofDomain_.stage;
+    if (!ofDomain_.stageNodes)
+      ofDomain_.stageNodes = cdgbs::basisNodes(stage.tpl, stage.layers, stage.blends, frame_->domain);
+    return *ofDomain_.stageNodes;
+  }
+  // The layout the settings ask for, of the template of the patch.
+  const cdgbs::Layout& stageLayout(Settings::TemplateWeights weights) {
+    const TemplateStage& stage = *ofDomain_.stage;
+    switch (weights) {
+      case Settings::TemplateWeights::Maxima:
+        if (!ofDomain_.stageMaxima) ofDomain_.stageMaxima = cdgbs::blendMaxima(stage.tpl, stage.blends, frame_->domain);
+        return *ofDomain_.stageMaxima;
+      case Settings::TemplateWeights::Vertices:
+        if (!ofDomain_.stageVertices) ofDomain_.stageVertices = cdgbs::templateLayout(stage.tpl);
+        return *ofDomain_.stageVertices;
+      case Settings::TemplateWeights::Nodes: return stageNodes();
+      case Settings::TemplateWeights::DomainFit: break;
+    }
+    const cdgbs::Layout* layout = stageDomainFit();
+    if (!layout) throw af::Error("the fit of the template to the domain: " + ofDomain_.stageFitError);
+    return *layout;
+  }
+  static const char* layoutName(Settings::TemplateWeights weights) {
+    switch (weights) {
+      case Settings::TemplateWeights::Maxima: return "at the blend maxima";
+      case Settings::TemplateWeights::Vertices: return "of the template";
+      case Settings::TemplateWeights::DomainFit: return "fitted to the domain";
+      case Settings::TemplateWeights::Nodes: return "at the basis nodes";
+    }
+    return "";
+  }
+  static void noteReport(const cdgbs::SmoothingReport& report, Settings::TemplateWeights weights, std::ostream& notes) {
+    if (report.negative > 0)
+      notes << "Smoothing in the layout " << layoutName(weights) << ": " << report.negative
+            << " vertices lie outside the polygon of their neighbours there (negative weights).\n";
+    if (report.fallbacks > 0)
+      notes << "Smoothing in the layout " << layoutName(weights) << ": " << report.fallbacks
+            << " vertices have no polygon of neighbours there and got equal weights.\n";
+  }
   const cdgbs::Layout* stageDomainFit() {
     if (!ofDomain_.stageFitTried) {
       ofDomain_.stageFitTried = true;
@@ -923,6 +975,8 @@ private:
       ofDomain_.base.reset();
       ofDomain_.stageMaxima.reset();
       ofDomain_.stageFit.reset();
+      ofDomain_.stageNodes.reset();
+      ofDomain_.stageVertices.reset();
       ofDomain_.stageFitTried = false;
     }
     const TemplateStage& stage = *ofDomain_.stage;
@@ -959,20 +1013,17 @@ private:
       }
       if (!libcdgbs::elevateTemplateControlPoints(*ofDomain_.base, stage.tpl, stage.layers, domain, boundary, cps, &why))
         throw af::Error("depth elevation: " + why);
-    } else if (settings.templateWeights == Settings::TemplateWeights::DomainFit) {
-      // The library's smoothing for a layout of ours (see template_layout.hh).
-      const cdgbs::Layout* layout = stageDomainFit();
-      if (!layout) throw af::Error("the fit of the template to the domain: " + ofDomain_.stageFitError);
-      cdgbs::SmoothingReport report;
-      if (!cdgbs::smoothInterior(stage.tpl, stage.layers, *layout, settings.templateSmoothingOrder, placed, cps, &why,
-                                 &report))
+    } else if (settings.templateOperator == Settings::TemplateOperator::ThinPlate) {
+      if (!cdgbs::splineInterior(stage.tpl, stage.layers, stageLayout(settings.templateWeights), placed, cps, &why))
         throw af::Error("the interior control points of the template: " + why);
-      if (report.negative > 0)
-        notes << "Smoothing in the layout fitted to the domain: " << report.negative
-              << " vertices lie outside the polygon of their neighbours there (negative weights).\n";
-      if (report.fallbacks > 0)
-        notes << "Smoothing in the layout fitted to the domain: " << report.fallbacks
-              << " vertices have no polygon of neighbours there and got equal weights.\n";
+    } else if (settings.templateWeights == Settings::TemplateWeights::DomainFit ||
+               settings.templateWeights == Settings::TemplateWeights::Nodes) {
+      // The library's smoothing for a layout of ours (see template_layout.hh).
+      cdgbs::SmoothingReport report;
+      if (!cdgbs::smoothInterior(stage.tpl, stage.layers, stageLayout(settings.templateWeights),
+                                 settings.templateSmoothingOrder, placed, cps, &why, &report))
+        throw af::Error("the interior control points of the template: " + why);
+      noteReport(report, settings.templateWeights, notes);
     } else {
       libcdgbs::TemplateInteriorOptions interior;
       interior.order = settings.templateSmoothingOrder;
@@ -1007,9 +1058,15 @@ private:
         const auto& q = guideMesh.point(guideMesh.vertex_handle(static_cast<unsigned int>(v)));
         guide.emplace_back(q[0], q[1], q[2]);
       }
-      if (!libcdgbs::fitHybridInteriorToGuide(stage.blends, exterior, guide, defaults.guide_regularization,
-                                              cps.interior, &why, &fixed))
+      if (settings.templateGuideSmoothNet) {
+        // (The weights of a folded layout only make a poorer measure of smoothness here: no note.)
+        if (!cdgbs::fitInteriorSmooth(stage.tpl, stage.layers, stage.blends, stageLayout(settings.templateWeights),
+                                      exterior, guide, settings.templateGuideSmoothness, fixed, cps, &why))
+          throw af::Error("the fit to the guide surface: " + why);
+      } else if (!libcdgbs::fitHybridInteriorToGuide(stage.blends, exterior, guide, defaults.guide_regularization,
+                                                     cps.interior, &why, &fixed)) {
         throw af::Error("the fit to the guide surface: " + why);
+      }
     }
     const Geometry::PointVector points = libcdgbs::evaluateHybridPatch(stage.blends, cps.interior, exterior);
     if (points.size() != vertices) throw af::Error("the patch could not be evaluated");
@@ -1094,7 +1151,7 @@ private:
     // ... and its vertices at the maxima of their blending functions, once asked for.
     std::optional<cdgbs::Layout> stageMaxima;
     // ... and where the control net of the domain has them (see stageDomainFit).
-    std::optional<cdgbs::Layout> stageFit;
+    std::optional<cdgbs::Layout> stageFit, stageNodes, stageVertices;
     std::string stageFitError;
     bool stageFitTried = false;
   } ofDomain_;

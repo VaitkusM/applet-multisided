@@ -160,8 +160,8 @@ Returns:
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
   medialTemplate: object with depth, ofPatch, views, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, where it is drawn (a list of "3d", "2d"), and how much is drawn
-  templateOverlays: object - what is drawn to compare the template with: for each of "mat", "previousDepth", "base", "maxima" and "domainFit" that is, the list of views ("3d", "2d") it is drawn in
-  depth, templateType, interior, smoothingOrder, smoothingAt: as patch.set takes them (the types with a template only, as the next three)
+  templateOverlays: object - what is drawn to compare the template with: for each of "mat", "previousDepth", "base", "maxima", "domainFit" and "nodes" that is, the list of views ("3d", "2d") it is drawn in
+  depth, templateType, interior, smoothingOrder, smoothingAt, smoothingOperator, guideSmoothNet, guideSmoothness: as patch.set takes them (the types with a template only, as the next three)
   netPoints: integer - control points of the template net
   interiorPoints: integer - those of them that can be placed
   placedPoints: integer - those placed by hand
@@ -216,6 +216,7 @@ Returns:
         if (with.atMaxima) r["templateOverlays"]["maxima"] = views(overlays3d_.atMaxima, overlays2d_.atMaxima);
         if (with.atDomainFit)
           r["templateOverlays"]["domainFit"] = views(overlays3d_.atDomainFit, overlays2d_.atDomainFit);
+        if (with.atNodes) r["templateOverlays"]["nodes"] = views(overlays3d_.atNodes, overlays2d_.atNodes);
         if (const auto& net = evaluation_->derivedNet) r["spatchNet"] = {{"depth", net->depth}, {"points", net->points.size()}};
         // A patch with a template: its settings and the size of its control net.
         if (const auto& net = evaluation_->templateNet) {
@@ -224,6 +225,9 @@ Returns:
           r["interior"] = kInteriorNames[std::size_t(settings_.templateInterior)].key;
           r["smoothingOrder"] = settings_.templateSmoothingOrder;
           r["smoothingAt"] = kSmoothingAtNames[std::size_t(settings_.templateWeights)].key;
+          r["smoothingOperator"] = kSmoothingOperatorNames[std::size_t(settings_.templateOperator)].key;
+          r["guideSmoothNet"] = settings_.templateGuideSmoothNet;
+          r["guideSmoothness"] = settings_.templateGuideSmoothness;
           r["netPoints"] = net->points.size();
           r["interiorPoints"] = std::count(net->interior.begin(), net->interior.end(), char(1));
           r["placedPoints"] = std::count(net->placed.begin(), net->placed.end(), char(1));
@@ -263,7 +267,10 @@ Arguments (all optional):
   templateType: "auto", "bezier" or "bspline" - the kind of template
   interior: "smoothing", "elevation", "gbsGuide" or "biharmonicGuide" - how its interior control points are computed
   smoothingOrder: 1, 2 or 3 - the smoothing that sets the interior control points (not "elevation"): harmonic, biharmonic or triharmonic
-  smoothingAt: "maxima", "vertices" or "domainFit" - the layout the weights of that smoothing are computed in: the interior vertices at the maxima of their blending functions, all at their places in the template, or the control net of the domain in the basis of the template patch
+  smoothingAt: "maxima", "vertices", "domainFit" or "nodes" - the layout that smoothing works in: the interior vertices at the maxima of their blending functions, all at their places in the template, the control net of the domain in the basis of the template patch, or the nodes of the basis functions
+  smoothingOperator: "meanValue" or "thinPlate" - what sets the interior control points in that layout: the mean value Laplacian (to the power smoothingOrder) or the thin-plate spline through the exterior control points
+  guideSmoothNet: true or false - "gbsGuide", "biharmonicGuide": weigh the smoothness of the control net against the distance from the guide, instead of the distance from the smoothing's control points
+  guideSmoothness: number, above 0 - the weight of that smoothness (about 1: a net as regular as the smoothing's)
   resetInterior: true - forget the interior control points placed by hand
   constraintForm: "exact" or "approximate" - how constrained ribbons are represented
   ng1Tolerance: number, above 0 up to 90 - "approximate": the angle allowed, in degrees
@@ -308,6 +315,13 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
         next.templateSmoothingOrder = args.value("smoothingOrder", next.templateSmoothingOrder);
         if (next.templateSmoothingOrder < 1 || next.templateSmoothingOrder > 3)
           throw af::Error("smoothingOrder must be 1, 2 or 3");
+        if (args.contains("smoothingOperator"))
+          next.templateOperator = parse<patch::Settings::TemplateOperator>(args["smoothingOperator"], kSmoothingOperatorNames,
+                                                                           "smoothing operator");
+        next.templateGuideSmoothNet = args.value("guideSmoothNet", next.templateGuideSmoothNet);
+        next.templateGuideSmoothness = args.value("guideSmoothness", next.templateGuideSmoothness);
+        if (!(next.templateGuideSmoothness > 0 && next.templateGuideSmoothness <= 1e6))
+          throw af::Error("guideSmoothness must be above 0 (and at most 1e6)");
         if (args.contains("smoothingAt"))
           next.templateWeights = patch::Settings::TemplateWeights(
               parse<int>(args["smoothingAt"], kSmoothingAtNames, "layout of the smoothing weights"));
@@ -346,11 +360,11 @@ Arguments (all optional):
   spatchNet: true or false - the S-patch net of a biharmonic S-patch
   transparent: true or false - the surface is transparent (its opacity then: style.set {surfaceOpacity}, below 1)
   template3d, template2d: true or false - the medial template on the surface, and in the domain
-  axis3d, axis2d, previous3d, previous2d, base3d, base2d, maxima3d, maxima2d, domainFit3d, domainFit2d: true or false - to compare it with, each on its own and whether the template is shown or not: the parametric medial axis, the template of the previous depth, the base template of depth 2, the template with its interior vertices at the maxima of their blending functions, the template with its vertices where the control net of the domain has them
+  axis3d, axis2d, previous3d, previous2d, base3d, base2d, maxima3d, maxima2d, domainFit3d, domainFit2d, nodes3d, nodes2d: true or false - to compare it with, each on its own and whether the template is shown or not: the parametric medial axis, the template of the previous depth, the base template of depth 2, the template with its interior vertices at the maxima of their blending functions, the template with its vertices where the control net of the domain has them, the template with its vertices at the nodes of their basis functions
   templateDepth: integer, 2 to 8 - the depth of the template shown (a patch with a template: while templateOfPatch is false)
   templateOfPatch: true or false - a patch with a template: show the template it is built on, whatever templateDepth is
-  templateAxis, templatePrevious, templateBase, templateMaxima, templateDomainFit: true or false - short for both of axis3d and axis2d, and so on
-  templateOverlay: "none", "mat", "previousDepth", "base", "maxima" or "domainFit" - short for exactly one of those five in both views, or none of them
+  templateAxis, templatePrevious, templateBase, templateMaxima, templateDomainFit, templateNodes: true or false - short for both of axis3d and axis2d, and so on
+  templateOverlay: "none", "mat", "previousDepth", "base", "maxima", "domainFit" or "nodes" - short for exactly one of those six in both views, or none of them
   domainWindow: true or false - the Domain window
   domainWireframe: true or false - the mesh of the domain
   domainIsolines, surfaceIsolines: true or false - where iso-lines are drawn (patch.inspect chooses them)
@@ -367,7 +381,7 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         auto on3d = overlays3d_, on2d = overlays2d_;
         if (args.contains("templateOverlay")) {
           const int one = parse<int>(args["templateOverlay"], kOverlayNames, "template overlay");
-          on3d = on2d = {one == 1, one == 2, one == 3, one == 4, one == 5};
+          on3d = on2d = {one == 1, one == 2, one == 3, one == 4, one == 5, one == 6};
         }
         const auto read = [&args](const char* both, const char* in3d, const char* in2d, bool& value3d, bool& value2d) {
           if (args.contains(both)) value3d = value2d = args[both].get<bool>();
@@ -379,6 +393,7 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         read("templateBase", "base3d", "base2d", on3d.base, on2d.base);
         read("templateMaxima", "maxima3d", "maxima2d", on3d.atMaxima, on2d.atMaxima);
         read("templateDomainFit", "domainFit3d", "domainFit2d", on3d.atDomainFit, on2d.atDomainFit);
+        read("templateNodes", "nodes3d", "nodes2d", on3d.atNodes, on2d.atNodes);
         if (!(length > 0 && length <= 1)) throw af::Error("ribbonLength must be in (0, 1]");
         const bool vectors = args.value("controlVectors", showVectors_);
         // (freeCorners is the former name of pinnedEnds 0, as against 1.)

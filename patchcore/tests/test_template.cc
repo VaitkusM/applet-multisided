@@ -3,6 +3,7 @@
 #include "samples.hh"
 
 #include <algorithm>
+#include <limits>
 #include <numeric>
 #include <set>
 
@@ -320,6 +321,97 @@ TEST_CASE("template types: the order of the smoothing and the place of its weigh
       settings.templateDepth = 0;
       settings.templateOfPatch = true;
       settings.templateOverlays = {};
+    }
+
+    // The fourth layout (the nodes of the basis functions), the thin-plate
+    // operator in every layout, and the fit to a guide that holds the net
+    // smooth: other nets all, with the exterior and placed points as they are.
+    {
+      using Weights = Settings::TemplateWeights;
+      using Operator = Settings::TemplateOperator;
+      std::vector<std::vector<af::Vec3>> seen{net.points};
+      const auto check = [&](const Settings& chosen) {
+        const auto e = evaluator.evaluate(model, chosen);
+        const auto& other = *e->templateNet;
+        REQUIRE(other.points.size() == net.points.size());
+        double interior = 0, exterior = 0;
+        for (std::size_t v = 0; v < net.points.size(); ++v) {
+          REQUIRE(other.points[v].allFinite());
+          double& moved = net.interior[v] ? interior : exterior;
+          moved = std::max(moved, (other.points[v] - net.points[v]).norm());
+        }
+        CHECK(exterior == 0);
+        CHECK(interior > 1e-4 * size);
+        CHECK(interior < size);
+        for (const af::Vec3& p : e->surface.points) REQUIRE(p.allFinite());
+        for (const auto& before : seen) CHECK(samples::distance(before, other.points) > 1e-6 * size);
+        seen.push_back(other.points);
+        // A point placed by hand stays, and the others follow.
+        PatchModel placed = model;
+        const std::size_t vertex = firstInterior(other);
+        const af::Vec3 to = other.points[vertex] + af::Vec3(0, 0, 0.05 * size);
+        moveTemplatePoint(placed, *e, vertex, to);
+        const auto after = evaluator.evaluate(placed, chosen, Change::Interior);
+        CHECK((after->templateNet->points[vertex] - to).norm() < 1e-12 * size);
+        CHECK(samples::distance(after->templateNet->points, other.points) > 1e-4 * size);
+        return e;
+      };
+      Settings chosen = settings;
+      chosen.templateSmoothingOrder = 3;
+      chosen.templateWeights = Weights::Nodes;
+      check(chosen);
+      chosen.templateOperator = Operator::ThinPlate;
+      for (Weights weights : {Weights::Maxima, Weights::Vertices, Weights::DomainFit, Weights::Nodes}) {
+        CAPTURE(int(weights));
+        chosen.templateWeights = weights;
+        const auto e = check(chosen);
+        // (The order is not the spline's.)
+        Settings another = chosen;
+        another.templateSmoothingOrder = 1;
+        CHECK(evaluator.evaluate(model, another)->templateNet->points == e->templateNet->points);
+      }
+      // The fit to a guide, the net held smooth: it does not depend on the
+      // operator (nothing starts from the smoothing), but on the weight.
+      chosen.templateInterior = Settings::TemplateInterior::GuideBiharmonic;
+      chosen.templateWeights = Weights::Vertices;
+      chosen.templateGuideSmoothNet = true;
+      const auto smooth = check(chosen);
+      chosen.templateOperator = Operator::MeanValue;
+      CHECK(samples::distance(evaluator.evaluate(model, chosen)->templateNet->points, smooth->templateNet->points) <
+            1e-9 * size);
+      chosen.templateGuideSmoothness = 0.05;
+      const auto close = check(chosen);
+      chosen.templateGuideSmoothness = 20;
+      const auto regular = check(chosen);
+      // Less weight: nearer the guide (the biharmonic surface of the ribbons).
+      Settings guideSettings = settings;
+      guideSettings.type = PatchType::CurvedDomainBiharmonic;
+      const auto guide = evaluator.evaluate(model, guideSettings);
+      REQUIRE(guide->surface.points.size() == close->surface.points.size());
+      const auto meanDistance = [&](const Evaluation& e) {
+        double sum = 0;
+        for (std::size_t p = 0; p < e.surface.points.size(); ++p) sum += (e.surface.points[p] - guide->surface.points[p]).norm();
+        return sum / double(e.surface.points.size());
+      };
+      CHECK(meanDistance(*close) < meanDistance(*smooth));
+      CHECK(meanDistance(*smooth) < meanDistance(*regular));
+      // The weight is checked.
+      for (double weight : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
+        chosen.templateGuideSmoothness = weight;
+        CHECK_THROWS_AS(evaluator.evaluate(model, chosen), af::Error);
+      }
+      // The layout of the nodes can be shown.
+      Settings shownSettings = settings;
+      shownSettings.templateDepth = 6;
+      shownSettings.templateOverlays.atNodes = true;
+      const auto shown = evaluator.evaluate(model, shownSettings);
+      REQUIRE(shown->medialTemplate);
+      REQUIRE(shown->templateOverlays.atNodes);
+      const auto& nodes = *shown->templateOverlays.atNodes;
+      CHECK(nodes.domainVertices.size() == shown->medialTemplate->domainVertices.size());
+      CHECK(nodes.vertexClasses == shown->medialTemplate->vertexClasses);
+      CHECK(samples::distance(nodes.surfaceVertices, shown->medialTemplate->surfaceVertices) > 1e-4 * size);
+      for (const af::Vec3& p : nodes.surfaceSegments) REQUIRE(p.allFinite());
     }
 
     // The fits to a guide start from the smoothing: the choice reaches them.
