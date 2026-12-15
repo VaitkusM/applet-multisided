@@ -212,7 +212,7 @@ selected control point or control vector with its coordinates.
   control points and nets of the patch — *Control nets*: hidden, the
   *boundary control polygons* only (the boundary stays editable, the picture
   clear), or the full nets — and under it a switch for every other net the
-  patch at hand has: the template net, the S-patch net, the control vectors
+  patch at hand has, each independent of that choice and of the others: the template net, the S-patch net, the control vectors
   and the input ribbons of constrained sides. The switches in the Patch and
   Ribbons tabs are the same ones.
 - **Deformation of the parameters** (*Deform parameters*, off by default):

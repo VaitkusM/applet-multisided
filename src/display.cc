@@ -84,6 +84,7 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   surfaceMark_->visible = domainMark_->visible = false;
 
   controls_->innerRows = showRibbonNets_;
+  controls_->modelNets = showModelNets_;
   controls_->refresh(settings_.type);
   showEvaluation();
   fitView();
@@ -106,18 +107,27 @@ void Multisided::showTemplateNet() {
 }
 
 int Multisided::controlNetLevel() const {
-  if (!style.handles) return 0;
+  if (!style.handles || !showModelNets_) return 0;
   return showRibbonNets_ && !patch::fromBoundaryCurves(settings_.type) ? 2 : 1;
 }
 
+void Multisided::wakeControlStructure() {
+  if (style.handles) return;
+  style.handles = true;
+  setControlNetLevel(0);
+}
+
 void Multisided::setControlNetLevel(int level) {
-  style.handles = level > 0;
+  if (level > 0) style.handles = true;
   // (The inner rows stay as they were chosen while nothing is shown, and for
   // the types that have none.)
-  const bool inner = level == 2;
-  if (level > 0 && !patch::fromBoundaryCurves(settings_.type) && inner != showRibbonNets_) {
+  const bool inner = level > 0 && !patch::fromBoundaryCurves(settings_.type) ? level == 2 : showRibbonNets_;
+  const bool shown = level > 0;
+  if (inner != showRibbonNets_ || shown != showModelNets_) {
     showRibbonNets_ = inner;
+    showModelNets_ = shown;
     controls_->innerRows = showRibbonNets_;
+    controls_->modelNets = showModelNets_;
     controls_->refresh(settings_.type);
     showConstrainedNets();
     editor.clear();  // the handles are different ones now
@@ -442,11 +452,11 @@ void Multisided::update() {
 
   // The plane of the selected control vector follows the selection.
   if (selectedControlVector() != lastControlVector_) showTangentPlanes();
-  planes_->visible = style.handles;  // with the vectors, which are part of the control structure
+  planes_->visible = style.handles;  // with the vectors (they are set only while those are shown)
   // The nets of the constrained ribbons are part of the control structure
   // like the nets of the others; their points, which cannot be dragged (the
   // control vectors are what moves them), are smaller.
-  constrainedNets_->visible = style.handles;
+  constrainedNets_->visible = style.handles && showModelNets_;
   constrainedNets_->width = style.netWidth / std::max(style.curveScale, 1e-6f);
   constrainedNets_->pointSize = 0.7f * style.pointSize;
   // A control vector dragged with the mouse stays under the pointer.

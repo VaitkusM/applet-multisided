@@ -19,6 +19,10 @@
 // functions of the side (patch::moveControlVector), which keeps it in the
 // tangent plane.  TangentPlanesObject, below, shows those planes.
 //
+// The three are shown independently of each other and of the control
+// structure of the model (`modelNets`); with all of them off the object
+// draws nothing and has no handles.
+//
 // A side with a constrained ribbon is blended from that ribbon, not from the
 // one in the model, and it is that ribbon's net the applet draws for it (the
 // object "constrained ribbon nets").  The model's ribbon of such a side —
@@ -50,19 +54,24 @@ public:
   // point) are shown and can be dragged, or only the boundary control
   // polygons.  Takes effect with the next refresh().
   bool innerRows = true;
+  // Whether the control structure of the model is shown at all (and can be
+  // dragged).  The input ribbons (setReplaced) do not go by this or by
+  // `innerRows`: they are shown whole or not at all.  Takes effect with the
+  // next refresh().
+  bool modelNets = true;
 
   // Re-read handles and control net from the model, as shown for `type`.
-  // Call after anything but moveHandle() changed the model, the type or
-  // `innerRows`.
+  // Call after anything but moveHandle() changed the model, the type,
+  // `innerRows` or `modelNets`.
   void refresh(patch::PatchType type) {
     type_ = type;
     handles_ = patch::handles(model_, type);
-    if (!innerRows)
-      std::erase_if(handles_, [this](const patch::Handle& h) {
-        // (Not the midpoint of a Midpoint patch, which is no point of a net.)
-        return h.kind != patch::Handle::Midpoint && patch::layer(model_, h) > 0;
-      });
-    if (!inputShown_) std::erase_if(handles_, [this](const patch::Handle& h) { return replaced(h); });
+    std::erase_if(handles_, [this](const patch::Handle& h) {
+      if (replaced(h)) return !inputShown_;
+      if (!modelNets) return true;
+      // (Not the midpoint of a Midpoint patch, which is no point of a net.)
+      return !innerRows && h.kind != patch::Handle::Midpoint && patch::layer(model_, h) > 0;
+    });
     readModel();
   }
 
@@ -303,9 +312,8 @@ private:
     const std::vector<int> rows = patch::controlNetRows(model_, type_);
     const bool bySide = patch::grouping(type_) == patch::Grouping::Ribbon;
     for (std::size_t i = 0; i < groups.size(); ++i) {
-      if (!innerRows && rows[i] != 0) continue;
       const bool input = bySide && std::binary_search(replaced_.begin(), replaced_.end(), groups[i]);
-      if (input && !inputShown_) continue;
+      if (input ? !inputShown_ : !modelNets || (!innerRows && rows[i] != 0)) continue;
       (input ? inputMarkers_ : markers_).addSegment(groups[i], net[2 * i], net[2 * i + 1]);
     }
     readPositions();

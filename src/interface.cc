@@ -404,7 +404,7 @@ void Multisided::ribbonsTab() {
   ImGui::SetItemTooltip("The cross-derivative of every side at the places where its scaling and shearing\n"
                         "are controlled, drawn from the boundary to the second control row.\n"
                         "Shift-click a tip and drag it: it stays in the tangent plane of the ribbon.\n"
-                        "(They are shown with the control points and nets.)");
+                        "(They are shown whether the control nets are or not.)");
   if (showVectors_) {
     if (ImGui::Checkbox("Tangent planes", &showPlanes_)) showTangentPlanes();
     ImGui::SetItemTooltip("Around every control vector, a piece of the plane it is confined to:\n"
@@ -419,7 +419,7 @@ void Multisided::ribbonsTab() {
                         "Pinned vectors are drawn but cannot be dragged. A side of few vectors (four,\n"
                         "for cubic functions) has none left with the twists pinned: use +d or +k.");
   if (vectors) {
-    if (showVectors_) style.handles = true;  // they are drawn with the control points
+    if (showVectors_) wakeControlStructure();
     showControlVectors(selected);
   }
   // The nets on screen are those of the ribbons the patch is blended from:
@@ -428,7 +428,10 @@ void Multisided::ribbonsTab() {
   // such a side, but always there, so that nothing moves when that changes.)
   ImGui::BeginDisabled(std::none_of(e.constraints.begin(), e.constraints.end(),
                                     [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
-  if (ImGui::Checkbox("Input ribbons", &showInputRibbons_)) showInputRibbons();
+  if (ImGui::Checkbox("Input ribbons", &showInputRibbons_)) {
+    if (showInputRibbons_) wakeControlStructure();
+    showInputRibbons();
+  }
   ImGui::EndDisabled();
   ImGui::SetItemTooltip("The control nets drawn are those of the ribbons the patch is blended from: for a\n"
                         "scaled or sheared side the constrained ribbon, which the control vectors edit.\n"
@@ -646,17 +649,26 @@ void Multisided::showSection() {
     ImGui::SetItemTooltip("The control points and control nets of the patch:\n"
                           "none of them; the control polygons of the boundary curves only, which keeps the\n"
                           "boundary editable and the picture clear; or all rows.\n"
-                          "\"Hidden\" hides the other nets below as well.");
+                          "The other nets, below, have switches of their own.");
 
-    // The other nets are drawn with the control points.
-    ImGui::BeginDisabled(!style.handles);
+    // The other nets: each on its own, whatever the choice above.  (With all
+    // of the control structure off by the style, none of them is on screen.)
+    const bool awake = style.handles;
     const patch::Evaluation* e = hasPatch_ ? evaluation_.get() : nullptr;
     if (e && e->templateNet) {
-      if (ImGui::Checkbox("Template net", &showTemplateNet_)) showTemplateNet();
+      bool on = awake && showTemplateNet_;
+      if (ImGui::Checkbox("Template net", &on)) {
+        wakeControlStructure();
+        showTemplateNet_ = on;
+        showTemplateNet();
+      }
       ImGui::SetItemTooltip("The control net of the template, whose interior points can be dragged");
     }
     if (e && e->derivedNet) {
-      if (ImGui::Checkbox("S-patch net", &showDerivedNet_)) {
+      bool on = awake && showDerivedNet_;
+      if (ImGui::Checkbox("S-patch net", &on)) {
+        wakeControlStructure();
+        showDerivedNet_ = on;
         controls_->setDerivedNet(e, showDerivedNet_);
         requestRedraw();
       }
@@ -666,15 +678,25 @@ void Multisided::showSection() {
                                                 [](const patch::Evaluation::Constraint& c) { return c.unavailable.empty(); });
     if (constrainable) {
       const auto selected = selectedControlVector();
-      if (ImGui::Checkbox("Control vectors", &showVectors_)) showControlVectors(selected);
+      bool vectorsOn = awake && showVectors_;
+      if (ImGui::Checkbox("Control vectors", &vectorsOn)) {
+        wakeControlStructure();
+        showVectors_ = vectorsOn;
+        showControlVectors(selected);
+      }
       ImGui::SetItemTooltip("The control vectors of constrained ribbons (also in the Ribbons tab, with their settings)");
       ImGui::BeginDisabled(std::none_of(e->constraints.begin(), e->constraints.end(),
                                         [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
-      if (ImGui::Checkbox("Input ribbons", &showInputRibbons_)) showInputRibbons();
+      bool inputOn = awake && showInputRibbons_;
+      if (ImGui::Checkbox("Input ribbons", &inputOn)) {
+        wakeControlStructure();
+        showInputRibbons_ = inputOn;
+        showInputRibbons();
+      }
       ImGui::EndDisabled();
-      ImGui::SetItemTooltip("The ribbons as given of the sides that are scaled or sheared (also in the Ribbons tab)");
+      ImGui::SetItemTooltip("The ribbons as given of the sides that are scaled or sheared, with all their rows\n"
+                            "(also in the Ribbons tab)");
     }
-    ImGui::EndDisabled();
   }
   ImGui::PopID();
 

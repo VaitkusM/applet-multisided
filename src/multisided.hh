@@ -90,6 +90,9 @@ private:
 
   // What the "Show" section switches.
   bool showRibbonNets_ = true;       // the inner rows of the control nets
+  // The control points and nets of the patch are shown (those of the model
+  // and of its constrained ribbons); the other nets have switches of their own.
+  bool showModelNets_ = true;
   bool showRibbonSurfaces_ = false;
   double ribbonLength_ = 1.0;        // of the ribbon surfaces; see Evaluation::ribbonSurfaces()
   bool showCurves_ = true;           // boundary curves
@@ -346,6 +349,7 @@ private:
     // Midpoint patch that is automatic again).
     editor.clear();  // they may be different ones now
     controls_->innerRows = showRibbonNets_;
+    controls_->modelNets = showModelNets_;
     controls_->refresh(settings_.type);
     const bool ok = evaluate(change);
     if (!ok) controls_->refresh(settings_.type);  // the settings are back to those of the patch on screen
@@ -475,6 +479,11 @@ private:
   // boundary control polygons, 2 the full nets (as far as the type has inner
   // rows) — and the setting of it, which leaves the other nets alone.
   int controlNetLevel() const;
+  // Before something of the control structure is switched on: should all of
+  // it be off by the style (style.set {handles: false}, which only a script
+  // does), that ends, with the control nets of the patch hidden — as the
+  // interface showed them.
+  void wakeControlStructure();
   void setControlNetLevel(int level);
 
   // The control vectors of the constrained ribbons, if they are switched on.

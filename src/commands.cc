@@ -318,7 +318,7 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
       "patch.show",
       R"(Switch what is drawn. Only what is given changes.
 Arguments (all optional):
-  controlNets: "none", "boundary" or "full" - the control points and nets of the patch: hidden (with the other nets below), the boundary control polygons only, or all rows
+  controlNets: "none", "boundary" or "full" - the control points and nets of the patch: hidden, the boundary control polygons only, or all rows; the nets below are shown or not on their own
   ribbonNets: true or false - the inner rows of the control nets alone, as "full" and "boundary" set them
   templateNet: true or false - the control net of a patch with a template
   ribbonSurfaces: true or false - the ribbons as surface strips
@@ -383,6 +383,13 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
           if (level > 0) nets = level == 2;
         }
         const bool templateNet = args.value("templateNet", showTemplateNet_);
+        // Something of the control structure switched on while all of it is
+        // off by the style: see wakeControlStructure().
+        const auto on = [&args](const char* key) { return args.contains(key) && args[key].get<bool>(); };
+        const bool wake = !style.handles && ((levelGiven && level > 0) || on("templateNet") || on("spatchNet") ||
+                                             on("controlVectors") || on("inputRibbons"));
+        const bool modelNetsBefore = showModelNets_;
+        const bool modelNets = levelGiven ? level > 0 : wake ? false : showModelNets_;
         const bool surfaces = args.value("ribbonSurfaces", showRibbonSurfaces_);
         const bool curves = args.value("boundaryCurves", showCurves_);
         const bool template3d = args.value("template3d", showSurfaceTemplate_);
@@ -410,12 +417,15 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
                                 domainMesh, domainIso, surfaceIso, vectors, pinned, planes, inputRibbons, messages);
 
         setTemplateSettings(settings_);
-        const bool netsChanged = nets != std::get<0>(before);
+        showModelNets_ = modelNets;
+        const bool netsChanged = nets != std::get<0>(before) || modelNets != modelNetsBefore;
         if (netsChanged || settings_ != shown_) {
           if (!modelChanged(patch::Change::Everything)) {
             all() = before;
+            showModelNets_ = modelNetsBefore;
             setTemplateSettings(settings_);
             controls_->innerRows = showRibbonNets_;
+            controls_->modelNets = showModelNets_;
             controls_->refresh(settings_.type);
             throw af::Error(error_);
           }
@@ -423,7 +433,7 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
           showRibbons();
         }
         if (tabWanted) wantedTab_ = tabWanted;
-        if (levelGiven) style.handles = level > 0;
+        if (wake || (levelGiven && level > 0)) style.handles = true;
         if (templateNet != showTemplateNet_) {
           showTemplateNet_ = templateNet;
           showTemplateNet();
