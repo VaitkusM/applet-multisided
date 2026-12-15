@@ -113,7 +113,9 @@ selected control point or control vector with its coordinates.
   order and at home in any layout. For the fits to a guide, *Smooth net*
   weighs the Laplacian of the control net against the distance from the
   guide (*Smoothness*; small values follow the guide, large ones give a more
-  regular net) instead of the distance from the smoothing's control points. The Template patch has its own control net, shown whole in the
+  regular net) instead of the distance from the smoothing's control points.
+  [docs/interior-control-points.md](docs/interior-control-points.md) describes
+  all of these methods precisely. The Template patch has its own control net, shown whole in the
   class colours, and only approximates the ribbons; the Hybrid patch keeps
   the ribbons, which it interpolates, and shows the interior points of the
   net. Drag an interior control point and it stays where you put it (shown
