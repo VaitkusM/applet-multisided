@@ -224,6 +224,82 @@ TEST_CASE("template types: placing interior control points") {
   }
 }
 
+TEST_CASE("template types: the order of the smoothing and the place of its weights") {
+  using Interior = Settings::TemplateInterior;
+  const PatchModel model = samples::load("DoubleVB.gbs");
+  for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS}) {
+    CAPTURE(int(type));
+    Settings settings = settingsFor(type, 6);
+    Evaluator evaluator;
+    const auto usual = evaluator.evaluate(model, settings);
+    const double size = usual->surface.bounds().diagonal();
+    const auto& net = *usual->templateNet;
+
+    // The defaults: triharmonic, with the weights at the maxima.
+    settings.templateSmoothingOrder = 3;
+    settings.templateWeightsAtMaxima = true;
+    CHECK(evaluator.evaluate(model, settings)->templateNet->points == net.points);
+
+    // Every other choice moves interior control points, and those only.
+    std::vector<std::vector<af::Vec3>> nets{net.points};
+    for (int order = 1; order <= 3; ++order)
+      for (bool atMaxima : {true, false}) {
+        if (order == 3 && atMaxima) continue;
+        CAPTURE(order);
+        CAPTURE(atMaxima);
+        settings.templateSmoothingOrder = order;
+        settings.templateWeightsAtMaxima = atMaxima;
+        const auto e = evaluator.evaluate(model, settings);
+        const auto& other = *e->templateNet;
+        REQUIRE(other.points.size() == net.points.size());
+        CHECK(other.structure == net.structure);
+        double interior = 0, exterior = 0;
+        for (std::size_t v = 0; v < net.points.size(); ++v) {
+          REQUIRE(other.points[v].allFinite());
+          double& moved = net.interior[v] ? interior : exterior;
+          moved = std::max(moved, (other.points[v] - net.points[v]).norm());
+        }
+        CHECK(exterior == 0);
+        CHECK(interior > 1e-4 * size);
+        for (const af::Vec3& p : e->surface.points) REQUIRE(p.allFinite());
+        // ... and differs from the choices before it.
+        for (const auto& before : nets) CHECK(samples::distance(before, other.points) > 1e-6 * size);
+        nets.push_back(other.points);
+      }
+
+    // The fits to a guide start from the smoothing: the choice reaches them.
+    settings.templateInterior = Interior::GuideGBS;
+    settings.templateSmoothingOrder = 3;
+    settings.templateWeightsAtMaxima = true;
+    const auto fitted = evaluator.evaluate(model, settings);
+    settings.templateWeightsAtMaxima = false;
+    CHECK(samples::distance(evaluator.evaluate(model, settings)->templateNet->points, fitted->templateNet->points) >
+          1e-6 * size);
+
+    // A harmonic net has every free interior point inside the hull of the
+    // rest, so within the bounds of the exterior control points.
+    settings.templateInterior = Interior::Smoothing;
+    settings.templateSmoothingOrder = 1;
+    const auto harmonic = evaluator.evaluate(model, settings);
+    af::Box3 box;
+    for (std::size_t v = 0; v < net.points.size(); ++v)
+      if (!net.interior[v]) box.extend(harmonic->templateNet->points[v]);
+    for (std::size_t v = 0; v < net.points.size(); ++v) {
+      const af::Vec3& p = harmonic->templateNet->points[v];
+      for (int c = 0; c < 3; ++c) {
+        CHECK(p[c] >= box.min[c] - 1e-9 * size);
+        CHECK(p[c] <= box.max[c] + 1e-9 * size);
+      }
+    }
+
+    // The order is checked.
+    for (int order : {0, 4}) {
+      settings.templateSmoothingOrder = order;
+      CHECK_THROWS_AS(evaluator.evaluate(model, settings), af::Error);
+    }
+  }
+}
+
 TEST_CASE("template types: placed points are kept by every way of setting the interior") {
   using Interior = Settings::TemplateInterior;
   for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS})

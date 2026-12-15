@@ -130,6 +130,16 @@ struct Settings {
   /// the biharmonic surface of the same ribbons.
   enum class TemplateInterior { Smoothing, Elevation, GuideGBS, GuideBiharmonic };
   TemplateInterior templateInterior = TemplateInterior::Smoothing;
+  /// The smoothing (every choice above but Elevation; the fields of
+  /// libcdgbs::TemplateInteriorOptions).  Its order: 1 harmonic, 2
+  /// biharmonic, 3 triharmonic — the power of the Laplacian of the control
+  /// net that vanishes at the interior control points.
+  int templateSmoothingOrder = 3;
+  /// The Laplacian has mean value weights, computed in the domain: with
+  /// every interior vertex of the template at the maximum of its blending
+  /// function (true), or at its place in the template like the exterior
+  /// ones (false).
+  bool templateWeightsAtMaxima = true;
 
   /// > 0: also give libcdgbs's medial-axis template for display, of this
   /// depth (2 or more) — unless templateOfPatch says otherwise.

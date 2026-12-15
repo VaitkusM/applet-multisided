@@ -856,7 +856,8 @@ private:
         throw af::Error("depth elevation: " + why);
     } else {
       libcdgbs::TemplateInteriorOptions interior;
-      interior.order = defaults.smoothing_order;
+      interior.order = settings.templateSmoothingOrder;
+      interior.at_maxima = settings.templateWeightsAtMaxima;
       interior.fixed = placed;
       if (!libcdgbs::placeTemplateInterior(stage.tpl, stage.layers, stage.blends, domain, interior, cps, &why))
         throw af::Error("the interior control points of the template: " + why);

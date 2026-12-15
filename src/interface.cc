@@ -278,6 +278,34 @@ void Multisided::templateControls() {
   ImGui::SetItemTooltip("How the interior control points that were not placed by hand are set:\n"
                         "by smoothing the control net, by depth elevation (Bezier type only),\n"
                         "or by a fit to the GBS or the biharmonic surface of the ribbons");
+  // The smoothing, which the fits to a guide start from as well.
+  if (settings_.templateInterior != Settings::TemplateInterior::Elevation) {
+    int order = settings_.templateSmoothingOrder - 1;
+    if (ImGui::BeginCombo("Smoothing", kSmoothingOrderNames[std::size_t(order)].label)) {
+      for (int k = 0; k < int(kSmoothingOrderNames.size()); ++k)
+        if (ImGui::Selectable(kSmoothingOrderNames[std::size_t(k)].label, k == order) && k != order) {
+          settings_.templateSmoothingOrder = k + 1;
+          changed = true;
+        }
+      ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("The smoothing of the control net that sets the interior control points:\n"
+                          "the Laplacian of the net (harmonic), its square (biharmonic) or its cube\n"
+                          "(triharmonic, the default) vanishes at them; rows 0 and 1 are fixed");
+    int at = settings_.templateWeightsAtMaxima ? 0 : 1;
+    if (ImGui::BeginCombo("Weights at", kSmoothingAtNames[std::size_t(at)].label)) {
+      for (int k = 0; k < int(kSmoothingAtNames.size()); ++k)
+        if (ImGui::Selectable(kSmoothingAtNames[std::size_t(k)].label, k == at) && k != at) {
+          settings_.templateWeightsAtMaxima = k == 0;
+          changed = true;
+        }
+      ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Where the vertices are taken to be when the (mean value) weights of that\n"
+                          "Laplacian are computed in the domain: every interior one at the maximum of its\n"
+                          "blending function (the default), or all at their places in the template.\n"
+                          "The control net takes after the layout chosen.");
+  }
   if (changed) evaluate(patch::Change::Everything);
   // Interior control points dragged by the user stay where they were put.
   ImGui::BeginDisabled(model_.templatePoints.empty());

@@ -24,6 +24,11 @@ const char* const kUsage =
     "                       the ribbons of a curve loop first)\n"
     "  --depth <n>          template, hybrid: depth of the template, 4 ... 10 (default:\n"
     "                       4, for hybrid the smallest that has room for the ribbons)\n"
+    "  --smoothing <k>      template, hybrid: order of the smoothing of the interior\n"
+    "                       control points, 1 ... 3 (default 3)\n"
+    "  --weights maxima|vertices  ... and where its weights are computed: at the maxima\n"
+    "                       of the blending functions or at the template vertices\n"
+    "                       (default maxima)\n"
     "  --res <n>            resolution (default 30)\n"
     "  --template <depth>   cdgbs: also build the medial template\n"
     "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
@@ -87,8 +92,8 @@ void writeFile(const std::string& path, const std::string& data) {
 }
 
 int run(int argc, char** argv) {
-  std::string file, out, domainOut, field, type, hWidths = "auto", place, form = "g1", deform;
-  int resolution = 30, repeat = 1, templateDepth = 0, patchDepth = 0;
+  std::string file, out, domainOut, field, type, hWidths = "auto", place, form = "g1", deform, weights = "maxima";
+  int resolution = 30, repeat = 1, templateDepth = 0, patchDepth = 0, smoothing = 3;
   double alpha = 1.0, beta = 0.0;
   int pins = 0;  // of the placement: Evaluator::placeRibbons
   bool constant = false;
@@ -102,6 +107,8 @@ int run(int argc, char** argv) {
     else if (arg == "--res") resolution = std::atoi(value().c_str());
     else if (arg == "--template") templateDepth = std::atoi(value().c_str());
     else if (arg == "--depth") patchDepth = std::atoi(value().c_str());
+    else if (arg == "--smoothing") smoothing = std::atoi(value().c_str());
+    else if (arg == "--weights") weights = value();
     else if (arg == "--hwidths") hWidths = value();
     else if (arg == "--deform") deform = value();
     else if (arg == "--alpha" || arg == "--beta") {
@@ -141,6 +148,9 @@ int run(int argc, char** argv) {
     }
   }
   settings.resolution = resolution;
+  settings.templateSmoothingOrder = smoothing;
+  if (weights != "maxima" && weights != "vertices") throw af::Error("unknown --weights '" + weights + "'");
+  settings.templateWeightsAtMaxima = weights == "maxima";
   settings.templateDepth = templateDepth;
   if (patchDepth != 0) settings.patchDepth = patchDepth;
   else if (settings.type == patch::PatchType::HybridGBS) settings.patchDepth = patch::hybridDepth(model);

@@ -95,7 +95,10 @@ selected control point or control vector with its coordinates.
   *Template type* the Bezier or B-spline kind of template, *Interior* how
   they are computed: by smoothing the control net, by depth elevation
   (Bezier templates), or by a fit to the GBS or the biharmonic surface of the
-  ribbons. The Template patch has its own control net, shown whole in the
+  ribbons. For the smoothing (and the fits, which start from it) *Smoothing*
+  sets its order — harmonic, biharmonic or triharmonic — and *Weights at*
+  where its weights are computed: with the interior vertices at the maxima of
+  their blending functions, or all at their places in the template. The Template patch has its own control net, shown whole in the
   class colours, and only approximates the ribbons; the Hybrid patch keeps
   the ribbons, which it interpolates, and shows the interior points of the
   net. Drag an interior control point and it stays where you put it (shown

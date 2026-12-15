@@ -141,6 +141,17 @@ inline constexpr std::array kInteriorNames{
     Name{"GBS guide", "gbsGuide"},
     Name{"Biharmonic guide", "biharmonicGuide"},
 };
+// The smoothing of the interior control points: its order (index + 1), and
+// where its weights are computed (index 0: Settings::templateWeightsAtMaxima).
+inline constexpr std::array kSmoothingOrderNames{
+    Name{"Harmonic", "1"},
+    Name{"Biharmonic", "2"},
+    Name{"Triharmonic", "3"},
+};
+inline constexpr std::array kSmoothingAtNames{
+    Name{"Blend maxima", "maxima"},
+    Name{"Template vertices", "vertices"},
+};
 inline constexpr int kMinPatchDepth = 4, kMaxPatchDepth = 8;  // of a template patch, in the interface
 // ... and from scripts, which may go as deep as patchcore does (slow, and crowded on screen).
 inline constexpr int kMaxScriptedDepth = 10;
@@ -292,7 +303,8 @@ inline constexpr const char* kHelp =
     "(\"Template depth\" in the Patch tab). The Template patch has its own "
     "control net and approximates the ribbons; the Hybrid patch keeps the "
     "ribbons and interpolates them. The interior control points are computed "
-    "(Interior) until you drag one: it then stays where you put it, shown in "
+    "(Interior; for the smoothing, its order and where its weights are "
+    "computed can be chosen) until you drag one: it then stays where you put it, shown in "
     "white, and the others follow. \"Reset interior points\" forgets that.\n\n"
     "Constrained ribbons (patches over the curved domain, ribbons with two "
     "rows): a ribbon only fixes the tangent plane along its side. Within that "

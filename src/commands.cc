@@ -161,7 +161,7 @@ Returns:
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
   medialTemplate: object with depth, ofPatch, views, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, where it is drawn (a list of "3d", "2d"), and how much is drawn
   templateOverlays: object - what is drawn to compare the template with: for each of "mat", "previousDepth" and "base" that is, the list of views ("3d", "2d") it is drawn in
-  depth, templateType, interior: as patch.set takes them (the types with a template only, as the next three)
+  depth, templateType, interior, smoothingOrder, smoothingAt: as patch.set takes them (the types with a template only, as the next three)
   netPoints: integer - control points of the template net
   interiorPoints: integer - those of them that can be placed
   placedPoints: integer - those placed by hand
@@ -219,6 +219,8 @@ Returns:
           r["depth"] = settings_.patchDepth;
           r["templateType"] = kTemplateTypeNames[std::size_t(settings_.templateType)].key;
           r["interior"] = kInteriorNames[std::size_t(settings_.templateInterior)].key;
+          r["smoothingOrder"] = settings_.templateSmoothingOrder;
+          r["smoothingAt"] = kSmoothingAtNames[settings_.templateWeightsAtMaxima ? 0 : 1].key;
           r["netPoints"] = net->points.size();
           r["interiorPoints"] = std::count(net->interior.begin(), net->interior.end(), char(1));
           r["placedPoints"] = std::count(net->placed.begin(), net->placed.end(), char(1));
@@ -257,6 +259,8 @@ Arguments (all optional):
   depth: integer, 4 to 10 - the types with a template: the depth of the template
   templateType: "auto", "bezier" or "bspline" - the kind of template
   interior: "smoothing", "elevation", "gbsGuide" or "biharmonicGuide" - how its interior control points are computed
+  smoothingOrder: 1, 2 or 3 - the smoothing that sets the interior control points (not "elevation"): harmonic, biharmonic or triharmonic
+  smoothingAt: "maxima" or "vertices" - where the weights of that smoothing are computed: the interior vertices at the maxima of their blending functions, or all at their places in the template
   resetInterior: true - forget the interior control points placed by hand
   constraintForm: "exact" or "approximate" - how constrained ribbons are represented
   ng1Tolerance: number, above 0 up to 90 - "approximate": the angle allowed, in degrees
@@ -298,6 +302,11 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           next.templateType = parse<patch::Settings::TemplateType>(args["templateType"], kTemplateTypeNames, "template type");
         if (args.contains("interior"))
           next.templateInterior = parse<patch::Settings::TemplateInterior>(args["interior"], kInteriorNames, "interior");
+        next.templateSmoothingOrder = args.value("smoothingOrder", next.templateSmoothingOrder);
+        if (next.templateSmoothingOrder < 1 || next.templateSmoothingOrder > 3)
+          throw af::Error("smoothingOrder must be 1, 2 or 3");
+        if (args.contains("smoothingAt"))
+          next.templateWeightsAtMaxima = parse<int>(args["smoothingAt"], kSmoothingAtNames, "place of the smoothing weights") == 0;
         if (args.contains("constraintForm"))
           next.constraintForm =
               parse<patch::Settings::ConstraintForm>(args["constraintForm"], kFormNames, "form of constrained ribbons");

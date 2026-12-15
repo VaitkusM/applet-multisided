@@ -193,6 +193,8 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
   const bool cdgbs = overCurvedDomain(settings.type);
   if (hasTemplateNet(settings.type) && (settings.patchDepth < 4 || settings.patchDepth > 10))
     throw af::Error("the depth of a template patch must be between 4 and 10");
+  if (hasTemplateNet(settings.type) && (settings.templateSmoothingOrder < 1 || settings.templateSmoothingOrder > 3))
+    throw af::Error("the order of the smoothing of a template patch is 1, 2 or 3");
   if (!cdgbs && !(contains(domains(settings.type), settings.domain) &&
                   contains(parameterizations(settings.type), settings.parameterization)))
     throw af::Error("this domain or parameterization is not valid for the patch type");
