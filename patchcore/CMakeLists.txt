@@ -10,6 +10,7 @@ add_library(patchcore STATIC
   src/evaluator.cc
   src/formats.cc
   src/model.cc
+  src/template_layout.cc
   src/transfinite.cc)
 target_include_directories(patchcore PUBLIC include)
 target_link_libraries(patchcore PUBLIC af_geom PRIVATE ams_transfinite ams_libcdgbs)
@@ -54,7 +55,10 @@ patchcore_program(patchcore_tests
   tests/test_ribbons.cc
   tests/test_sides.cc
   tests/test_spatch.cc
-  tests/test_template.cc)
+  tests/test_template.cc
+  tests/test_template_layout.cc)
+# (test_template_layout.cc tests what is internal: src/template_layout.hh.)
+target_include_directories(patchcore_tests PRIVATE src)
 target_link_libraries(patchcore_tests PRIVATE
   doctest::doctest ams_transfinite_utils ams_libcdgbs)
 target_compile_definitions(patchcore_tests PRIVATE

@@ -292,19 +292,24 @@ void Multisided::templateControls() {
     ImGui::SetItemTooltip("The smoothing of the control net that sets the interior control points:\n"
                           "the Laplacian of the net (harmonic), its square (biharmonic) or its cube\n"
                           "(triharmonic, the default) vanishes at them; rows 0 and 1 are fixed");
-    int at = settings_.templateWeightsAtMaxima ? 0 : 1;
+    const int at = int(settings_.templateWeights);
     if (ImGui::BeginCombo("Weights at", kSmoothingAtNames[std::size_t(at)].label)) {
       for (int k = 0; k < int(kSmoothingAtNames.size()); ++k)
         if (ImGui::Selectable(kSmoothingAtNames[std::size_t(k)].label, k == at) && k != at) {
-          settings_.templateWeightsAtMaxima = k == 0;
+          settings_.templateWeights = Settings::TemplateWeights(k);
           changed = true;
         }
       ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("Where the vertices are taken to be when the (mean value) weights of that\n"
-                          "Laplacian are computed in the domain: every interior one at the maximum of its\n"
-                          "blending function (the default), or all at their places in the template.\n"
-                          "The control net takes after the layout chosen.");
+    ImGui::SetItemTooltip("The layout of the template's vertices in the domain that the (mean value) weights\n"
+                          "of that Laplacian are computed in; the control net takes after it.\n"
+                          "Blend maxima (the default): every interior vertex at the maximum of its blending\n"
+                          "function. Template vertices: all at their places in the template.\n"
+                          "Fit to domain with template basis: the control net of the domain itself - rows 0\n"
+                          "and 1 fitted to the sides of the domain and its derivative with respect to h, as\n"
+                          "the exterior control points are fitted to the ribbons, the interior fitted so that\n"
+                          "the patch is the identity map of the domain.\n"
+                          "(View tab, Medial template: the layouts can be shown.)");
   }
   if (changed) evaluate(patch::Change::Everything);
   // Interior control points dragged by the user stay where they were put.
@@ -884,6 +889,13 @@ void Multisided::showSection() {
                            "function in a template patch: where the smoothing of the interior control points\n"
                            "takes it to be (Patch tab, \"Weights at\"). Drawn like the template.",
         overlays3d_.atMaxima, overlays2d_.atMaxima);
+    // (A template patch takes a depth of 4 or more, and so does its fit.)
+    ImGui::BeginDisabled(shownDepth < 4);
+    row("Fitted to domain", "The template with its vertices where the control net of the domain has them in the\n"
+                            "basis of the template patch (Patch tab, \"Weights at: Fit to domain with template\n"
+                            "basis\"). Its outer rows may leave the domain. Drawn like the template.",
+        overlays3d_.atDomainFit, overlays2d_.atDomainFit);
+    ImGui::EndDisabled();
     ImGui::EndTable();
   }
   if (wantedTemplateDepth() > 0) {

@@ -237,7 +237,7 @@ TEST_CASE("template types: the order of the smoothing and the place of its weigh
 
     // The defaults: triharmonic, with the weights at the maxima.
     settings.templateSmoothingOrder = 3;
-    settings.templateWeightsAtMaxima = true;
+    settings.templateWeights = Settings::TemplateWeights::Maxima;
     CHECK(evaluator.evaluate(model, settings)->templateNet->points == net.points);
 
     // Every other choice moves interior control points, and those only.
@@ -248,7 +248,7 @@ TEST_CASE("template types: the order of the smoothing and the place of its weigh
         CAPTURE(order);
         CAPTURE(atMaxima);
         settings.templateSmoothingOrder = order;
-        settings.templateWeightsAtMaxima = atMaxima;
+        settings.templateWeights = atMaxima ? Settings::TemplateWeights::Maxima : Settings::TemplateWeights::Vertices;
         const auto e = evaluator.evaluate(model, settings);
         const auto& other = *e->templateNet;
         REQUIRE(other.points.size() == net.points.size());
@@ -267,12 +267,67 @@ TEST_CASE("template types: the order of the smoothing and the place of its weigh
         nets.push_back(other.points);
       }
 
+    // The third layout: the control net of the domain.
+    {
+      using Weights = Settings::TemplateWeights;
+      settings.templateSmoothingOrder = 3;
+      settings.templateWeights = Weights::DomainFit;
+      const auto e = evaluator.evaluate(model, settings);
+      const auto& other = *e->templateNet;
+      REQUIRE(other.points.size() == net.points.size());
+      double interior = 0, exterior = 0;
+      for (std::size_t v = 0; v < net.points.size(); ++v) {
+        REQUIRE(other.points[v].allFinite());
+        double& moved = net.interior[v] ? interior : exterior;
+        moved = std::max(moved, (other.points[v] - net.points[v]).norm());
+      }
+      CHECK(exterior == 0);
+      CHECK(interior > 1e-4 * size);
+      CHECK(interior < size);
+      for (const auto& before : nets) CHECK(samples::distance(before, other.points) > 1e-6 * size);
+      // A point placed by hand stays, and the others follow.
+      PatchModel placed = model;
+      const std::size_t vertex = firstInterior(other);
+      const af::Vec3 to = other.points[vertex] + af::Vec3(0, 0, 0.05 * size);
+      moveTemplatePoint(placed, *e, vertex, to);
+      const auto after = evaluator.evaluate(placed, settings, Change::Interior);
+      CHECK((after->templateNet->points[vertex] - to).norm() < 1e-12 * size);
+      CHECK(samples::distance(after->templateNet->points, other.points) > 1e-4 * size);
+      // The layout can be shown: the same template, its vertices elsewhere.
+      settings.templateDepth = 6;
+      settings.templateOverlays.atDomainFit = true;
+      const auto shown = evaluator.evaluate(model, settings);
+      REQUIRE(shown->medialTemplate);
+      REQUIRE(shown->templateOverlays.atDomainFit);
+      const auto& fitted = *shown->templateOverlays.atDomainFit;
+      CHECK(fitted.depth == 6);
+      CHECK(fitted.domainVertices.size() == shown->medialTemplate->domainVertices.size());
+      CHECK(fitted.vertexClasses == shown->medialTemplate->vertexClasses);
+      CHECK(fitted.domainSegments.size() == shown->medialTemplate->domainSegments.size());
+      CHECK(samples::distance(fitted.surfaceVertices, shown->medialTemplate->surfaceVertices) > 1e-4 * size);
+      for (const af::Vec3& p : fitted.surfaceSegments) REQUIRE(p.allFinite());
+      CHECK(shown->templateNet->points == other.points);  // showing it changes nothing
+      // Not below depth 4 (shown for another depth than the patch's).
+      settings.templateOfPatch = false;
+      settings.templateDepth = 3;
+      const auto shallow = evaluator.evaluate(model, settings);
+      CHECK_FALSE(shallow->templateOverlays.atDomainFit);
+      CHECK(shallow->warning.find("depth 4 or more") != std::string::npos);
+      settings.templateDepth = 5;
+      const auto deeper = evaluator.evaluate(model, settings);
+      REQUIRE(deeper->templateOverlays.atDomainFit);
+      CHECK(deeper->templateOverlays.atDomainFit->depth == 5);
+      settings.templateDepth = 0;
+      settings.templateOfPatch = true;
+      settings.templateOverlays = {};
+    }
+
     // The fits to a guide start from the smoothing: the choice reaches them.
     settings.templateInterior = Interior::GuideGBS;
     settings.templateSmoothingOrder = 3;
-    settings.templateWeightsAtMaxima = true;
+    settings.templateWeights = Settings::TemplateWeights::Maxima;
     const auto fitted = evaluator.evaluate(model, settings);
-    settings.templateWeightsAtMaxima = false;
+    settings.templateWeights = Settings::TemplateWeights::Vertices;
     CHECK(samples::distance(evaluator.evaluate(model, settings)->templateNet->points, fitted->templateNet->points) >
           1e-6 * size);
 

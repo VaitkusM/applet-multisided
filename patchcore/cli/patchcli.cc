@@ -26,9 +26,10 @@ const char* const kUsage =
     "                       4, for hybrid the smallest that has room for the ribbons)\n"
     "  --smoothing <k>      template, hybrid: order of the smoothing of the interior\n"
     "                       control points, 1 ... 3 (default 3)\n"
-    "  --weights maxima|vertices  ... and where its weights are computed: at the maxima\n"
-    "                       of the blending functions or at the template vertices\n"
-    "                       (default maxima)\n"
+    "  --weights maxima|vertices|fit  ... and the layout its weights are computed in:\n"
+    "                       the interior vertices at the maxima of the blending functions,\n"
+    "                       all at the template vertices, or the control net of the domain\n"
+    "                       in the basis of the template patch (default maxima)\n"
     "  --res <n>            resolution (default 30)\n"
     "  --template <depth>   cdgbs: also build the medial template\n"
     "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
@@ -149,8 +150,10 @@ int run(int argc, char** argv) {
   }
   settings.resolution = resolution;
   settings.templateSmoothingOrder = smoothing;
-  if (weights != "maxima" && weights != "vertices") throw af::Error("unknown --weights '" + weights + "'");
-  settings.templateWeightsAtMaxima = weights == "maxima";
+  if (weights != "maxima" && weights != "vertices" && weights != "fit") throw af::Error("unknown --weights '" + weights + "'");
+  settings.templateWeights = weights == "maxima"     ? patch::Settings::TemplateWeights::Maxima
+                             : weights == "vertices" ? patch::Settings::TemplateWeights::Vertices
+                                                     : patch::Settings::TemplateWeights::DomainFit;
   settings.templateDepth = templateDepth;
   if (patchDepth != 0) settings.patchDepth = patchDepth;
   else if (settings.type == patch::PatchType::HybridGBS) settings.patchDepth = patch::hybridDepth(model);

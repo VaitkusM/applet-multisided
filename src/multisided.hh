@@ -75,6 +75,8 @@ private:
   std::array<std::shared_ptr<GroupedLinesObject>, 3> surfaceOverlays_, domainOverlays_;
   // The template with its vertices at the blend maxima: drawn like the template.
   std::shared_ptr<GroupedLinesObject> surfaceMaxima_, domainMaxima_;
+  // ... and with its vertices where the control net of the domain has them.
+  std::shared_ptr<GroupedLinesObject> surfaceFitted_, domainFitted_;
   std::shared_ptr<ControlsObject> controls_;
   std::shared_ptr<RibbonsObject> ribbons_;
   std::shared_ptr<TangentPlanesObject> planes_;  // of the control vectors
@@ -455,7 +457,7 @@ private:
   // shown somewhere, none otherwise (building it takes time).
   int wantedTemplateDepth() const {
     const auto any = [](const patch::Settings::TemplateOverlays& o) {
-      return o.medialAxis || o.previousDepth || o.base || o.atMaxima;
+      return o.medialAxis || o.previousDepth || o.base || o.atMaxima || o.atDomainFit;
     };
     return showSurfaceTemplate_ || showDomainTemplate_ || any(overlays3d_) || any(overlays2d_) ? templateDepth_ : 0;
   }
@@ -467,7 +469,8 @@ private:
     settings.templateOverlays = {overlays3d_.medialAxis || overlays2d_.medialAxis,
                                  overlays3d_.previousDepth || overlays2d_.previousDepth,
                                  overlays3d_.base || overlays2d_.base,
-                                 overlays3d_.atMaxima || overlays2d_.atMaxima};
+                                 overlays3d_.atMaxima || overlays2d_.atMaxima,
+                                 overlays3d_.atDomainFit || overlays2d_.atDomainFit};
   }
 
   // --- From the evaluation to the scenes ---------------------------------------------------------

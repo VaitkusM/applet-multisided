@@ -135,11 +135,22 @@ struct Settings {
   /// biharmonic, 3 triharmonic — the power of the Laplacian of the control
   /// net that vanishes at the interior control points.
   int templateSmoothingOrder = 3;
-  /// The Laplacian has mean value weights, computed in the domain: with
-  /// every interior vertex of the template at the maximum of its blending
-  /// function (true), or at its place in the template like the exterior
-  /// ones (false).
-  bool templateWeightsAtMaxima = true;
+  /// The Laplacian has mean value weights, computed in a layout of the
+  /// template's vertices in the domain; the control net takes after it (if
+  /// the exterior control points are an affine image of the layout, so are
+  /// the interior ones).  The layout:
+  ///  - Maxima: every interior vertex at the maximum of its blending
+  ///    function, the exterior ones at their places in the template;
+  ///  - Vertices: all at their places in the template;
+  ///  - DomainFit: the control net of the domain itself in the basis of the
+  ///    template patch — rows 0 and 1 of every side fitted to the side of the
+  ///    domain and to the derivative of the domain point with respect to the
+  ///    side's h, as the exterior control points are fitted to the ribbons,
+  ///    and the interior fitted so that the patch is the identity map of the
+  ///    domain.  Ribbons that are an affine image of the domain then have
+  ///    exterior control points that are the same image of the layout.
+  enum class TemplateWeights { Maxima, Vertices, DomainFit };
+  TemplateWeights templateWeights = TemplateWeights::Maxima;
 
   /// > 0: also give libcdgbs's medial-axis template for display, of this
   /// depth (2 or more) — unless templateOfPatch says otherwise.
@@ -160,6 +171,7 @@ struct Settings {
     bool previousDepth = false;  ///< the template of the depth before the one given
     bool base = false;           ///< the template of depth 2, which the deeper ones refine
     bool atMaxima = false;       ///< the template with its interior vertices at the maxima of their blending functions
+    bool atDomainFit = false;    ///< the template with its vertices where the control net of the domain has them
     bool operator==(const TemplateOverlays&) const = default;
   };
   TemplateOverlays templateOverlays;
@@ -364,11 +376,16 @@ struct Evaluation {
   ///    every interior vertex — two or more rows from every side — moved to
   ///    the maximum of its blending function in a template patch, which is
   ///    where the smoothing of the interior control points takes it to be
-  ///    with Settings::templateWeightsAtMaxima; the edges follow.  The same
+  ///    with Settings::TemplateWeights::Maxima; the edges follow.  The same
   ///    vertices in the same order.  A template of depth 2 or 3 has no
   ///    interior vertex: it is given as it is.
+  ///  - atDomainFit: the same template with all its vertices where the
+  ///    layout Settings::TemplateWeights::DomainFit has them (they may lie
+  ///    outside the domain: on the patch such a point is drawn where the
+  ///    nearest triangle of the mesh, continued, takes it).  Needs a depth of
+  ///    4 or more, as a template patch does.
   struct TemplateOverlays {
-    std::optional<Template> medialAxis, previousDepth, base, atMaxima;
+    std::optional<Template> medialAxis, previousDepth, base, atMaxima, atDomainFit;
   };
   TemplateOverlays templateOverlays;
   /// The types overCurvedDomain(): the h-widths in effect (see HWidths), {towards the
