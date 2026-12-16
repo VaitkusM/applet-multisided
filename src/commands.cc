@@ -538,7 +538,7 @@ Arguments (all optional):
   side: integer - the selected side, counted from 0 over all loops
   h, s, sideBlend: true, false, or a list of "selected", "previous", "next", "all" - the sides whose distance parameter, side parameter and blend function are shown
   distance: the same - with implicit local parameters (see patch.set's localParameters): the sides whose distance field is shown, the distance from the side's line or parabola, or from a hole's circle, measured as implicitDistance says
-  viewDistance, viewWeight: the same - with implicit local parameters: the distances and the weights that the h of the selected side is formed from; here "selected", "previous" and "next" choose among the curves of that side's view (see patch.field): the side itself, the pieces of the previous and of the next side; "all": every curve, the holes included
+  viewDistance, viewWeight: the same - with implicit local parameters: the distances and the weights that the h of the selected side is formed from; here "selected", "previous" and "next" choose among the curves of that side's view (see patch.field): the side itself, the previous and the next side - where an h-width has cut one in two, its piece next to the selected side, the neighbour in the formula; "all": every curve, the far pieces and the holes included
   controlBlend: true or false - the blend function of the selected control point
   deficiency: true or false - the deficiency of the sum of the blends
   levels: object - the iso-line levels of "h", "s", "blend", "deficiency", "distance" (both kinds of distance) and "weight": each a number of lines (0 to 30) or a list of values

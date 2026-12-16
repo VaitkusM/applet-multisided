@@ -1099,8 +1099,10 @@ void Multisided::inspectTab() {
                           "Implicit parameters: the distances that the h of the SELECTED side is formed\n"
                           "from - as d-lines, but its neighbours are cut in two at its h-widths, and the\n"
                           "far sides are nearer by the pullback.\n"
-                          "side: from the side itself; -1, +1: from the pieces of the previous and of\n"
-                          "the next side; all: from every curve, the holes included.");
+                          "side: from the side itself; -1, +1: from the previous and from the next side -\n"
+                          "where an h-width has cut it, from the piece next to the selected side, which\n"
+                          "is the neighbour in the formula; all: from every curve, the far pieces and\n"
+                          "the holes included.");
       changed |= scopeRow(kFieldNames[int(FieldType::ViewWeight)].label, inspector_.viewWeight,
                           "Implicit parameters: the weights that the h of the SELECTED side is formed from,\n"
                           "as shares of their sum: of a piece of the perimeter 1 / (d of the piece before\n"

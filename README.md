@@ -209,8 +209,10 @@ selected control point or control vector with its coordinates.
   perimeter `1 / (d of the piece before it * its d)`, of a hole `1 / d^2`
   —, from which `h = 1 - (w of the side + w of the next piece)`, for a hole
   `sqrt(1 - w of the hole)`. In these two rows the columns choose among the
-  curves: the side itself, the pieces of the previous and of the next side,
-  or all of them, holes included. (The values are those before the
+  curves: the side itself, the previous and the next side — where an
+  h-width has cut one in two, its piece next to the selected side, which is
+  the neighbour in the formula —, or all of them, the far pieces and the
+  holes included. (The values are those before the
   deformation of the parameters, where that is switched on.)
 - **Examines a point.** With *Pick & Examine* switched on, a click on the
   surface or in the Domain window picks the point there (a drag still moves

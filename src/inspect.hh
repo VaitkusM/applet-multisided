@@ -101,7 +101,9 @@ struct Inspector {
   // sides in the scope.  `viewDistance`, `viewWeight`: what the h of the
   // SELECTED side is formed from (patch::Evaluation::implicitView) — the
   // scope then chooses among the curves of that view: the side itself, the
-  // pieces of the previous and of the next side, or all of them.
+  // previous and the next side as that h takes them — where an h-width has
+  // cut the neighbour in two, the piece next to the side, which is the
+  // neighbour in the formula —, or all of them (the far pieces included).
   SideScope distance, viewDistance, viewWeight;
   bool controlBlend = false;  // blend of the control point selected for editing
   bool deficiency = false;
@@ -184,9 +186,11 @@ struct Inspector {
         // (All the sides of a hole have the one circle.)
         const bool sameLoop = view[k].loop == chosen.loop;
         const bool own = sameLoop && (chosen.loop > 0 || view[k].side == chosen.side);
+        // The neighbour of the formula: the piece that touches the side.
+        const bool before = view[k].side == previous && view[k].to == 1.0;
+        const bool after = view[k].side == next && view[k].from == 0.0;
         const bool shown = curves.all || (curves.selected && own) ||
-                           (chosen.loop == 0 && sameLoop &&
-                            ((curves.previous && view[k].side == previous) || (curves.next && view[k].side == next)));
+                           (chosen.loop == 0 && sameLoop && ((curves.previous && before) || (curves.next && after)));
         if (shown) result.push_back({type, {fieldKind(type), chosen.loop, chosen.side, 0, int(k)}, own});
       }
     }
