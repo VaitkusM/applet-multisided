@@ -859,6 +859,132 @@ TEST_CASE("the simplified domain: straight lines, parabolas and circles in place
   CHECK_FALSE(fresh(loop, polygonal)->simpleDomain.has_value());
 }
 
+TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances on the simplified domain") {
+  using Local = Settings::LocalParameters;
+  using Distance = Settings::ImplicitDistance;
+  int implicit = 0;
+  for (const auto& sample : samples::kSamples) {
+    if (std::find(sample.types.begin(), sample.types.end(), PatchType::CurvedDomainGBS) == sample.types.end()) continue;
+    INFO(std::string(sample.file));
+    const PatchModel model = samples::load(sample.file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    const auto harmonic = fresh(model, settings);
+    CHECK_FALSE(harmonic->implicitParameters.has_value());
+    settings.simpleDomain = true;
+    const auto simple = fresh(model, settings);
+    REQUIRE(simple->simpleDomain.has_value());
+    settings.simpleDomain = false;  // implied by the implicit parameters
+    settings.localParameters = Local::Implicit;
+    std::vector<std::vector<af::Vec3>> surfaces;
+    for (Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
+      CAPTURE(int(distance));
+      settings.implicitDistance = distance;
+      Evaluator evaluator;
+      const auto e = evaluator.evaluate(model, settings);
+      REQUIRE(e->implicitParameters.has_value());
+      REQUIRE(e->simpleDomain.has_value());
+      CHECK(e->simpleDomain->applied == simple->simpleDomain->applied);
+      // The holes of threeloops.mlp have corners: harmonic parameters, on
+      // the simplified domain, with the reason.
+      const bool expected = std::string(sample.file) != "threeloops.mlp";
+      CHECK(e->implicitParameters->applied == expected);
+      CHECK(e->implicitParameters->problem.empty() == expected);
+      CHECK((e->warning.find("No implicit parameters") == std::string::npos) == expected);
+      // (Told once: not also in the library's words.)
+      CHECK(e->warning.find("Warning: no implicit parameters") == std::string::npos);
+      CHECK(e->domain == simple->domain);
+      checkEvaluation(model, settings, *e);
+      if (!expected) {
+        CHECK(samples::distance(e->surface.points, simple->surface.points) == 0);
+        continue;
+      }
+      ++implicit;
+      // s and h of every side: in [0, 1] everywhere, h = 0 exactly on the
+      // side's own part of the boundary and nowhere else.
+      std::size_t outline = 0;
+      for (int l = 0; l < e->loops(); ++l)
+        for (int i = 0; i < e->sides(l); ++i, ++outline) {
+          CAPTURE(l);
+          CAPTURE(i);
+          const auto s = e->field({FieldId::S, l, i}), h = e->field({FieldId::H, l, i});
+          REQUIRE(s.size() == e->domain.size());
+          REQUIRE(h.size() == e->domain.size());
+          std::size_t outside = 0, wrongZero = 0;
+          for (std::size_t v = 0; v < h.size(); ++v) {
+            // (To rounding: the library takes them through the deformation
+            // of the parameters, here the identity, as a spline.)
+            const double eps = 1e-12;
+            outside += !(s[v] >= -eps && s[v] <= 1 + eps && h[v] >= -eps && h[v] <= 1 + eps);
+            // A closed loop of several sides shares one h: zero on all of it.
+            double off = std::numeric_limits<double>::infinity();
+            for (int j = 0; j < e->sides(l); ++j)
+              if (j == i || l > 0) off = std::min(off, distanceToPolyline(e->domain[v], e->outline[outline - std::size_t(i) + std::size_t(j)]));
+            wrongZero += (h[v] == 0) != (off == 0);
+          }
+          CHECK(outside == 0);
+          CHECK(wrongZero == 0);
+        }
+      // An interior update keeps the parameters and what is told of them.
+      PatchModel moved = model;
+      moved.loops[0][0].rows[1][1] += af::Vec3(0.01, 0.0, 0.0);
+      const auto updated = evaluator.evaluate(moved, settings, Change::Interior);
+      REQUIRE(updated->implicitParameters.has_value());
+      CHECK(updated->implicitParameters->applied);
+      CHECK(updated->field({FieldId::H, 0, 0}) == e->field({FieldId::H, 0, 0}));
+      surfaces.push_back(e->surface.points);
+    }
+    if (surfaces.size() != 3) continue;
+    // Not the harmonic parameters; and the distances differ from each other
+    // exactly where there is a parabola to measure from.
+    CHECK(samples::distance(surfaces[1], simple->surface.points) > 0);
+    const auto& sides = simple->simpleDomain->sides;
+    const bool parabolas = std::any_of(sides.begin(), sides.end(), [](const auto& side) { return side.parabola; });
+    CHECK((samples::distance(surfaces[0], surfaces[1]) > 0) == parabolas);
+    CHECK((samples::distance(surfaces[1], surfaces[2]) > 0) == parabolas);
+
+    // Pullback: only where a side has an h-width below 1 and sides beyond
+    // its neighbours, and not without h-widths.
+    settings.implicitDistance = Distance::Algebraic;
+    settings.implicitPullback = 2.0;
+    const auto pulled = fresh(model, settings);
+    REQUIRE(pulled->implicitParameters.has_value());
+    CHECK(pulled->implicitParameters->applied);
+    bool narrowed = false;
+    for (const auto& widths : pulled->hWidths) narrowed = narrowed || widths[0] < 1 || widths[1] < 1;
+    if (!narrowed || pulled->sides(0) < 4) CHECK(samples::distance(pulled->surface.points, surfaces[1]) == 0);
+    Settings without = settings;
+    without.hWidths = HWidths::Off;
+    const auto pulledOff = fresh(model, without);
+    without.implicitPullback = 0.0;
+    CHECK(samples::distance(pulledOff->surface.points, fresh(model, without)->surface.points) == 0);
+
+    // The other types over the curved domain take the same parameters.
+    for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS, PatchType::CurvedDomainBiharmonic}) {
+      CAPTURE(int(type));
+      Settings other = samples::settingsFor(type, 8);
+      other.localParameters = Local::Implicit;
+      const auto o = fresh(model, other);
+      REQUIRE(o->implicitParameters.has_value());
+      CHECK(o->implicitParameters->applied);
+      checkEvaluation(model, other, *o);
+    }
+  }
+  CHECK(implicit == 3 * 8);
+  // DoubleVB has narrowed windows and eight sides: there the pullback counts.
+  {
+    const PatchModel model = samples::load("DoubleVB.gbs");
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Local::Implicit;
+    const auto plain = fresh(model, settings);
+    settings.implicitPullback = 2.0;
+    CHECK(samples::distance(fresh(model, settings)->surface.points, plain->surface.points) > 0);
+  }
+  // The types over a polygonal domain have none.
+  Settings polygonal = samples::settingsFor(PatchType::Midpoint, 8);
+  polygonal.localParameters = Local::Implicit;
+  CHECK_FALSE(fresh(samples::load("cagd86.lop"), polygonal)->implicitParameters.has_value());
+}
+
 TEST_CASE("the medial template") {
   const PatchModel model = samples::load("cagd86.gbp");
   Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);

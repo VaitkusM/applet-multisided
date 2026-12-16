@@ -247,6 +247,28 @@ selected control point or control vector with its coordinates.
   *Simplified domain* in libcdgbs's README for the rules and the two places
   where they differ from his. `patch.info` reports the lines, parabolas and
   circles (`simplifiedDomain`).
+- **Implicit local parameters** (*Parameters* in the Patch tab: *Harmonic*,
+  the default, or *Implicit*; `localParameters` of `patch.set`): instead of
+  solving for `s` and `h` on the mesh of the domain, they are computed in
+  closed form from the distances of a point to the straight lines, parabolas
+  and circles of the simplified domain, which is then always used. These are
+  P. Salvi's side-based parameters, from the same branch of his fork.
+  *Distance* chooses how the distance from a parabolic side is measured —
+  *Euclidean* (to the nearest point of the arc), *Algebraic* (the implicit
+  equation of the parabola, scaled; the default) or *Radial* (along a line
+  towards the centre of the arc's osculating circle); straight sides and
+  circles always have their Euclidean distance. *Pullback* acts on sides
+  with an h-width below 1 only: the sides beyond the two neighbours count as
+  nearer the farther a point is from the side, so that its `h` reaches 1
+  sooner (0: off). It has nothing to do with the *drawback* of the blend
+  functions in libcdgbs. The h-widths cut the neighbouring sides as for the
+  harmonic parameters. Implicit parameters need a perimeter of three sides
+  or more and holes without corners (of the samples, `threeloops.mlp` has
+  holes with corners); where they cannot be had the harmonic ones are used,
+  with a note. On the perimeter the implicit `s` is not the curve parameter
+  of the boundary samples, so the surface mesh has its boundary vertices on
+  the boundary curves but not at the same places as with the harmonic
+  parameters. See *Implicit local parameters* in libcdgbs's README.
 - **Control structure in one place.** The *View* tab has one choice for the
   control points and nets of the patch — *Control nets*: hidden, the
   *boundary control polygons* only (the boundary stays editable, the picture

@@ -39,6 +39,7 @@ struct Frame {
   std::vector<std::array<double, 2>> hWidths;
   std::vector<double> deformValues;  // Evaluation::deformValues
   std::optional<Evaluation::SimpleDomain> simpleDomain;  // Evaluation::simpleDomain
+  std::optional<Evaluation::ImplicitParameters> implicitParameters;  // Evaluation::implicitParameters
 };
 
 // The constrained ribbons of an evaluation, as far as its source shows them.

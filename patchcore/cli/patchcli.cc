@@ -43,6 +43,9 @@ const char* const kUsage =
     "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
     "  --simple-domain      the patches over the curved domain: the simplified domain, of\n"
     "                       straight lines, parabolas and circles\n"
+    "  --implicit euc|alg|rad  the same: implicit local parameters on the simplified domain,\n"
+    "                       with the distance from a parabola measured this way\n"
+    "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 0)\n"
     "  --deform <v>         the patches over the curved domain: deform the local parameters,\n"
     "                       0 ... 1 (0.5 changes nothing; default: not deformed)\n"
     "  --alpha <a>, --beta <b>  constrained ribbons: constant scaling and shearing of\n"
@@ -109,6 +112,8 @@ int run(int argc, char** argv) {
   double alpha = 1.0, beta = 0.0;
   int pins = 0;  // of the placement: Evaluator::placeRibbons
   bool constant = false, simpleDomain = false;
+  std::string implicit;  // --implicit
+  double pullback = 0.0;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto value = [&]() -> std::string {
@@ -126,6 +131,8 @@ int run(int argc, char** argv) {
     else if (arg == "--guide-smooth") guideSmooth = value();
     else if (arg == "--hwidths") hWidths = value();
     else if (arg == "--simple-domain") simpleDomain = true;
+    else if (arg == "--implicit") implicit = value();
+    else if (arg == "--pullback") pullback = std::atof(value().c_str());
     else if (arg == "--deform") deform = value();
     else if (arg == "--alpha" || arg == "--beta") {
       (arg == "--alpha" ? alpha : beta) = std::atof(value().c_str());
@@ -194,6 +201,15 @@ int run(int argc, char** argv) {
   if (hWidths != "off" && hWidths != "auto") throw af::Error("unknown h-widths '" + hWidths + "'");
   settings.hWidths = hWidths == "off" ? patch::HWidths::Off : patch::HWidths::Automatic;
   settings.simpleDomain = simpleDomain;
+  if (!implicit.empty()) {
+    if (implicit != "euc" && implicit != "alg" && implicit != "rad") throw af::Error("--implicit takes euc, alg or rad");
+    settings.localParameters = patch::Settings::LocalParameters::Implicit;
+    settings.implicitDistance = implicit == "euc"   ? patch::Settings::ImplicitDistance::Euclidean
+                                : implicit == "alg" ? patch::Settings::ImplicitDistance::Algebraic
+                                                    : patch::Settings::ImplicitDistance::Radial;
+    if (!(pullback >= 0 && pullback <= 10)) throw af::Error("--pullback takes a number from 0 to 10");
+    settings.implicitPullback = pullback;
+  }
   if (!deform.empty()) {
     char* end = nullptr;
     settings.deformValue = std::strtod(deform.c_str(), &end);
@@ -255,6 +271,7 @@ int run(int argc, char** argv) {
       std::printf("simplified no\n");
     }
   }
+  if (const auto& parameters = evaluation->implicitParameters) std::printf("implicit   %s\n", parameters->applied ? "yes" : "no");
   if (!evaluation->warning.empty()) std::printf("warning    %s\n", evaluation->warning.c_str());
 
   // A fingerprint of the vertex positions that is sensitive to their order:

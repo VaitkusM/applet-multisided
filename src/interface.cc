@@ -467,11 +467,47 @@ void Multisided::patchTab() {
       changed |= ImGui::Checkbox("Displacement eval.", &settings_.displacement);
     }
     changed |= ImGui::Checkbox("Merge smooth corners", &settings_.mergeSmoothCorners);
-    changed |= ImGui::Checkbox("Simplified domain", &settings_.simpleDomain);
-    ImGui::SetItemTooltip("The domain made of straight lines, parabolas and circles in place of the curved one:\n"
-                          "a side of the perimeter becomes the straight line between its ends or, where it curves\n"
-                          "into the domain by enough, a parabolic arc; a hole becomes a circle. If these would\n"
-                          "cross each other the curved domain is kept, with a note.");
+    {
+      // Implicit parameters are those of the simplified domain: it is used
+      // then, whatever this switch says.
+      const bool implied = settings_.localParameters == patch::Settings::LocalParameters::Implicit;
+      bool simplified = settings_.simpleDomain || implied;
+      ImGui::BeginDisabled(implied);
+      if (ImGui::Checkbox("Simplified domain", &simplified)) {
+        settings_.simpleDomain = simplified;
+        changed = true;
+      }
+      ImGui::EndDisabled();
+      ImGui::SetItemTooltip("The domain made of straight lines, parabolas and circles in place of the curved one:\n"
+                            "a side of the perimeter becomes the straight line between its ends or, where it curves\n"
+                            "into the domain by enough, a parabolic arc; a hole becomes a circle. If these would\n"
+                            "cross each other the curved domain is kept, with a note.\n"
+                            "Implicit local parameters always use it.");
+      static const std::vector<patch::Settings::LocalParameters> kKinds{patch::Settings::LocalParameters::Harmonic,
+                                                                        patch::Settings::LocalParameters::Implicit};
+      changed |= combo("Parameters", settings_.localParameters, kKinds, kLocalParameterNames);
+      ImGui::SetItemTooltip("Harmonic: s and h of every side solved for on the mesh of the domain (libcdgbs's own).\n"
+                            "Implicit: in closed form from the distances of a point to the straight lines, parabolas\n"
+                            "and circles of the simplified domain (P. Salvi's side-based parameters). They need a\n"
+                            "perimeter of three sides or more and holes without corners; otherwise the harmonic\n"
+                            "ones are used, with a note.");
+      if (implied) {
+        static const std::vector<patch::Settings::ImplicitDistance> kDistances{
+            patch::Settings::ImplicitDistance::Euclidean, patch::Settings::ImplicitDistance::Algebraic,
+            patch::Settings::ImplicitDistance::Radial};
+        changed |= combo("Distance", settings_.implicitDistance, kDistances, kImplicitDistanceNames);
+        ImGui::SetItemTooltip("How the distance from a parabolic side is measured (straight sides and circles have\n"
+                              "their Euclidean distance):\n"
+                              "Euclidean: to the nearest point of the arc\n"
+                              "Algebraic: the implicit equation of the parabola, scaled to about 1 at unit distance\n"
+                              "Radial: along the line towards the centre of the arc's osculating circle");
+        changed |= slider("Pullback", settings_.implicitPullback, kMinImplicitPullback, kMaxImplicitPullback);
+        ImGui::SetItemTooltip("For a side with an h-width below 1: the sides beyond its two neighbours are taken to be\n"
+                              "nearer the farther a point is from the side, so that its h reaches 1 sooner.\n"
+                              "0: off. No effect on sides whose h-widths are both 1.\n"
+                              "(This is not the drawback of the blend functions.)");
+      }
+    }
     changed |= ImGui::Checkbox("Deform parameters", &settings_.deformParameters);
     ImGui::SetItemTooltip("libcdgbs's deformation of the distance parameter h: on the sides whose ribbons have more\n"
                           "control points than their degree plus one, h leaves the boundary slower or faster in the\n"

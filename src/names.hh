@@ -183,6 +183,17 @@ inline constexpr std::array kHWidthNames{
     Name{"Automatic", "automatic"},
     Name{"Manual", "manual"},
 };
+// The local parameters of the types over the curved domain, and the distance
+// that the implicit ones measure from a parabolic side.
+inline constexpr std::array kLocalParameterNames{
+    Name{"Harmonic", "harmonic"},
+    Name{"Implicit", "implicit"},
+};
+inline constexpr std::array kImplicitDistanceNames{
+    Name{"Euclidean", "euclidean"},
+    Name{"Algebraic", "algebraic"},
+    Name{"Radial", "radial"},
+};
 // What can be drawn under the medial template; patch.show's templateOverlay
 // takes one of these keys ("none": nothing).
 inline constexpr std::array kOverlayNames{
@@ -250,6 +261,7 @@ inline constexpr double kMinHWidth = 0.05, kMaxHWidth = 1.0;
 inline constexpr double kMinHWidthAngle = 15.0, kMaxHWidthAngle = 90.0;
 inline constexpr double kMinHWidthRatio = 0.25, kMaxHWidthRatio = 3.0;
 inline constexpr double kMinDeformValue = 0.0, kMaxDeformValue = 1.0;
+inline constexpr double kMinImplicitPullback = 0.0, kMaxImplicitPullback = 10.0;
 inline constexpr int kMaxIsolines = 30;
 
 // Limits of the controls of the constrained ribbons.

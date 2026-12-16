@@ -377,6 +377,9 @@ public:
     result.simpleDomain = frame_->simpleDomain;
     if (result.simpleDomain && !result.simpleDomain->applied)
       notes << "The domain was not simplified (" << result.simpleDomain->problem << "): the curved domain is used.\n";
+    result.implicitParameters = frame_->implicitParameters;
+    if (result.implicitParameters && !result.implicitParameters->applied)
+      notes << "No implicit parameters (" << result.implicitParameters->problem << "): the harmonic ones are used.\n";
     ConstrainedSides constrained = describeConstraints(model, settings, result, notes);
     result.warning = notes.str() + quiet.messages();
     while (!result.warning.empty() && result.warning.back() == '\n') result.warning.pop_back();
@@ -462,7 +465,8 @@ private:
     // InputParams, which does the same: a refusal is then told once, by
     // Evaluation::simpleDomain, in the words of this applet.)
     std::optional<Evaluation::SimpleDomain> simple;
-    if (settings.simpleDomain) {
+    const bool implicit = settings.localParameters == Settings::LocalParameters::Implicit;
+    if (settings.simpleDomain || implicit) {
       simple.emplace();
       simple->applied = surf->simplify_domain(&simple->problem);
       if (simple->applied) {
@@ -489,11 +493,39 @@ private:
     surf->compute_domain_mesh();  // Triangle; throws std::runtime_error when it gives up
     if (surf->meshDomain.n_faces() == 0) throw af::Error("the domain of the patch could not be meshed");
     setDeformation(*surf, settings);
-    if (!surf->compute_local_parameters())
-      throw af::Error("the local parameters of the patch could not be computed");
+    std::optional<Evaluation::ImplicitParameters> implicitParameters;
+    bool computed = false;
+    if (implicit) {
+      surf->implicit_parameters = true;
+      surf->implicit_distance = settings.implicitDistance == Settings::ImplicitDistance::Euclidean
+                                    ? libcdgbs::SimpleDomain::Distance::Euclidean
+                                : settings.implicitDistance == Settings::ImplicitDistance::Radial
+                                    ? libcdgbs::SimpleDomain::Distance::Radial
+                                    : libcdgbs::SimpleDomain::Distance::Algebraic;
+      surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);
+      // The library says on std::cerr when it falls back to the harmonic
+      // parameters; Evaluation::implicitParameters tells that, for every
+      // evaluation on this domain, so that line is left out of the messages.
+      std::string said;
+      {
+        Quiet inner;
+        computed = surf->compute_local_parameters();
+        said = inner.messages();
+      }
+      std::istringstream lines(said);
+      for (std::string line; std::getline(lines, line);)
+        if (line.rfind("Warning: no implicit parameters", 0) != 0) std::cerr << line << "\n";
+      implicitParameters.emplace();
+      implicitParameters->applied = surf->implicit_parameters_applied;
+      implicitParameters->problem = surf->implicit_parameters_problem;
+    } else {
+      computed = surf->compute_local_parameters();
+    }
+    if (!computed) throw af::Error("the local parameters of the patch could not be computed");
     // (The blend functions follow in constrain(), once the ribbons are final.)
     Frame frame = makeFrame(*surf, model);
     frame.simpleDomain = std::move(simple);
+    frame.implicitParameters = std::move(implicitParameters);
     frame_ = std::make_shared<Frame>(std::move(frame));
     surf_ = std::move(surf);
     ofDomain_ = {};  // all that was built for the previous domain

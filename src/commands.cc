@@ -158,8 +158,9 @@ Returns:
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
-  simpleDomain: true or false - as patch.set takes it
-  simplifiedDomain: object - with simpleDomain on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
+  simpleDomain, localParameters, implicitDistance, implicitPullback: as patch.set takes them
+  implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones) and problem (why, if they are the harmonic ones)
+  simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
   medialTemplate: object with depth, ofPatch, views, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, where it is drawn (a list of "3d", "2d"), and how much is drawn
   templateOverlays: object - what is drawn to compare the template with: for each of "mat", "previousDepth", "base", "maxima", "domainFit" and "nodes" that is, the list of views ("3d", "2d") it is drawn in
@@ -196,6 +197,11 @@ Returns:
         r["deformPerSide"] = settings_.deformPerSide;
         r["deformValues"] = evaluation_->deformValues;  // in effect, per side (0.5: not deformed)
         r["simpleDomain"] = settings_.simpleDomain;
+        r["localParameters"] = kLocalParameterNames[std::size_t(settings_.localParameters)].key;
+        r["implicitDistance"] = kImplicitDistanceNames[std::size_t(settings_.implicitDistance)].key;
+        r["implicitPullback"] = settings_.implicitPullback;
+        if (const auto& implicit = evaluation_->implicitParameters)
+          r["implicitParameters"] = {{"applied", implicit->applied}, {"problem", implicit->problem}};
         if (const auto& simple = evaluation_->simpleDomain) {
           af::Json& s = r["simplifiedDomain"];
           s["applied"] = simple->applied;
@@ -274,6 +280,9 @@ Arguments (all optional):
   parameterization: "bilinear", "barycentric", "meanValue", "interconnected", "parallel" or "constrainedBarycentric" - as far as the type has it
   mergeSmoothCorners: true or false - curved domain: treat sides that join smoothly as one
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
+  localParameters: "harmonic" or "implicit" - curved domain: the local parameters solved for on the mesh (default), or in closed form from the distances to the curves of the simplified domain, which is then used whatever simpleDomain says; see patch.info's implicitParameters
+  implicitDistance: "euclidean", "algebraic" or "radial" - for "implicit": how the distance from a parabolic side is measured (default "algebraic")
+  implicitPullback: number from 0 to 10 - for "implicit", on sides with an h-width below 1: how much nearer the sides beyond the two neighbours count with the distance from the side (default 0: not at all); not the drawback of the blend functions
   hWidths: "off", "automatic" or "manual" - curved domain: how far a side's h reaches along its neighbours
   hWidthAngle: number, 15 to 90 - for "automatic": the turning angle in degrees
   hWidthRatio: number, 0.25 to 3 - for "automatic": the length ratio
@@ -312,6 +321,14 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
         next.displacement = args.value("displacement", next.displacement);
         next.mergeSmoothCorners = args.value("mergeSmoothCorners", next.mergeSmoothCorners);
         next.simpleDomain = args.value("simpleDomain", next.simpleDomain);
+        if (args.contains("localParameters"))
+          next.localParameters = parse<patch::Settings::LocalParameters>(args["localParameters"], kLocalParameterNames,
+                                                                         "kind of local parameters");
+        if (args.contains("implicitDistance"))
+          next.implicitDistance = parse<patch::Settings::ImplicitDistance>(args["implicitDistance"], kImplicitDistanceNames,
+                                                                           "distance");
+        next.implicitPullback =
+            std::clamp(args.value("implicitPullback", next.implicitPullback), kMinImplicitPullback, kMaxImplicitPullback);
         next.deformParameters = args.value("deformParameters", next.deformParameters);
         next.deformValue = std::clamp(args.value("deformValue", next.deformValue), kMinDeformValue, kMaxDeformValue);
         next.deformPerSide = args.value("deformPerSide", next.deformPerSide);

@@ -121,6 +121,27 @@ struct Settings {
   /// If the simplified loops would cross or leave no area, the curved domain
   /// is kept: Evaluation::simpleDomain tells, and why.
   bool simpleDomain = false;
+  /// The local parameters (s, h) of the types overCurvedDomain(): libcdgbs's
+  /// harmonic ones, solved for on the mesh of the domain, or the implicit
+  /// (side-based) ones, in closed form from the distances of a point to the
+  /// lines, parabolas and circles of the simplified domain.  Implicit
+  /// parameters need the simplified domain, which is then used whatever
+  /// simpleDomain says, a perimeter of three sides or more and holes without
+  /// corners; where they cannot be had the harmonic ones are used instead
+  /// and Evaluation::implicitParameters tells why.
+  enum class LocalParameters { Harmonic, Implicit };
+  LocalParameters localParameters = LocalParameters::Harmonic;
+  /// Implicit parameters: how the distance from a parabolic side is measured
+  /// (libcdgbs::SimpleDomain::Distance).  Straight sides and circles always
+  /// have their Euclidean distance.
+  enum class ImplicitDistance { Euclidean, Algebraic, Radial };
+  ImplicitDistance implicitDistance = ImplicitDistance::Algebraic;
+  /// Implicit parameters, for sides with an h-width below 1: how much nearer
+  /// the sides beyond the two neighbours are taken to be with the distance
+  /// from the side, which makes its h reach 1 sooner
+  /// (libcdgbs::SimpleDomain::ParameterOptions::pullback); 0: not at all.
+  /// From 0 to 10.  This is not the drawback of the blend functions.
+  double implicitPullback = 0.0;
   // TemplateGBS and HybridGBS (the fields of libcdgbs::TemplatePatchOptions).
   /// Depth of the template the patch is built on, 4 to 10; 4 is the lowest
   /// that has interior control points.  For HybridGBS the ribbons are loaded
@@ -456,7 +477,15 @@ struct Evaluation {
     };
     std::vector<Circle> holes;
   };
-  std::optional<SimpleDomain> simpleDomain;  ///< nothing unless asked for
+  std::optional<SimpleDomain> simpleDomain;  ///< nothing unless asked for (also by implicit parameters)
+  /// With Settings::localParameters == Implicit (the types
+  /// overCurvedDomain()): whether the parameters of this evaluation are the
+  /// implicit ones, and why not if they are the harmonic ones.
+  struct ImplicitParameters {
+    bool applied = false;
+    std::string problem;
+  };
+  std::optional<ImplicitParameters> implicitParameters;  ///< nothing unless asked for
 
   /// A control vector of a constrained ribbon: the cross-derivative
   /// R_h = alpha D + beta R_s of the side at parameter `s`, drawn from the
