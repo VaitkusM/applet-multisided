@@ -467,6 +467,11 @@ void Multisided::patchTab() {
       changed |= ImGui::Checkbox("Displacement eval.", &settings_.displacement);
     }
     changed |= ImGui::Checkbox("Merge smooth corners", &settings_.mergeSmoothCorners);
+    changed |= ImGui::Checkbox("Simplified domain", &settings_.simpleDomain);
+    ImGui::SetItemTooltip("The domain made of straight lines, parabolas and circles in place of the curved one:\n"
+                          "a side of the perimeter becomes the straight line between its ends or, where it curves\n"
+                          "into the domain by enough, a parabolic arc; a hole becomes a circle. If these would\n"
+                          "cross each other the curved domain is kept, with a note.");
     changed |= ImGui::Checkbox("Deform parameters", &settings_.deformParameters);
     ImGui::SetItemTooltip("libcdgbs's deformation of the distance parameter h: on the sides whose ribbons have more\n"
                           "control points than their degree plus one, h leaves the boundary slower or faster in the\n"

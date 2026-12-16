@@ -158,6 +158,8 @@ Returns:
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
+  simpleDomain: true or false - as patch.set takes it
+  simplifiedDomain: object - with simpleDomain on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
   medialTemplate: object with depth, ofPatch, views, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, where it is drawn (a list of "3d", "2d"), and how much is drawn
   templateOverlays: object - what is drawn to compare the template with: for each of "mat", "previousDepth", "base", "maxima", "domainFit" and "nodes" that is, the list of views ("3d", "2d") it is drawn in
@@ -193,6 +195,24 @@ Returns:
         r["deformValue"] = settings_.deformValue;
         r["deformPerSide"] = settings_.deformPerSide;
         r["deformValues"] = evaluation_->deformValues;  // in effect, per side (0.5: not deformed)
+        r["simpleDomain"] = settings_.simpleDomain;
+        if (const auto& simple = evaluation_->simpleDomain) {
+          af::Json& s = r["simplifiedDomain"];
+          s["applied"] = simple->applied;
+          s["problem"] = simple->problem;
+          s["sides"] = af::Json::array();
+          for (const auto& side : simple->sides) {
+            af::Json points = af::Json::array();
+            for (std::size_t k = 0; k < 3; ++k)
+              if (side.parabola || k != 1) points.push_back({side.points[k].x(), side.points[k].y()});
+            s["sides"].push_back({{"type", side.parabola ? "parabola" : "line"}, {"points", points}});
+          }
+          s["holes"] = af::Json::array();
+          for (const auto& hole : simple->holes)
+            s["holes"].push_back({{"center", {hole.center.x(), hole.center.y()}},
+                                  {"radius", hole.radius},
+                                  {"clockwise", hole.clockwise}});
+        }
         // A patch evaluated from a net made of the model's: the size of that net.
         // The template and what it is compared with: what exists, and where it is drawn.
         const auto views = [](bool in3d, bool in2d) {
@@ -253,6 +273,7 @@ Arguments (all optional):
   domain: "regular", "circular" or "angular" - the polygon of the types over a polygonal domain
   parameterization: "bilinear", "barycentric", "meanValue", "interconnected", "parallel" or "constrainedBarycentric" - as far as the type has it
   mergeSmoothCorners: true or false - curved domain: treat sides that join smoothly as one
+  simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
   hWidths: "off", "automatic" or "manual" - curved domain: how far a side's h reaches along its neighbours
   hWidthAngle: number, 15 to 90 - for "automatic": the turning angle in degrees
   hWidthRatio: number, 0.25 to 3 - for "automatic": the length ratio
@@ -290,6 +311,7 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
         next.baseRefinedMu = args.value("baseRefinedMu", next.baseRefinedMu);
         next.displacement = args.value("displacement", next.displacement);
         next.mergeSmoothCorners = args.value("mergeSmoothCorners", next.mergeSmoothCorners);
+        next.simpleDomain = args.value("simpleDomain", next.simpleDomain);
         next.deformParameters = args.value("deformParameters", next.deformParameters);
         next.deformValue = std::clamp(args.value("deformValue", next.deformValue), kMinDeformValue, kMaxDeformValue);
         next.deformPerSide = args.value("deformPerSide", next.deformPerSide);

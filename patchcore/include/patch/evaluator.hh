@@ -113,6 +113,14 @@ struct Settings {
   /// a joint the merged side has the control points of the earlier side, so
   /// rows >= 1 of the later side's column 0 have no effect.
   bool mergeSmoothCorners = true;
+  /// The simplified domain of libcdgbs (SimpleDomain.hpp) in place of the
+  /// curved one: every side of the perimeter becomes the straight line
+  /// between its ends or, where it curves into the domain by enough, a
+  /// parabolic arc; every hole becomes a circle.  The h-widths, the mesh, the
+  /// local parameters and the templates are those of the simplified domain.
+  /// If the simplified loops would cross or leave no area, the curved domain
+  /// is kept: Evaluation::simpleDomain tells, and why.
+  bool simpleDomain = false;
   // TemplateGBS and HybridGBS (the fields of libcdgbs::TemplatePatchOptions).
   /// Depth of the template the patch is built on, 4 to 10; 4 is the lowest
   /// that has interior control points.  For HybridGBS the ribbons are loaded
@@ -426,6 +434,29 @@ struct Evaluation {
   /// the order of `outline`; 1/2 for a side that is not deformed.  Empty for
   /// the other types.
   std::vector<double> deformValues;
+  /// With Settings::simpleDomain (the types overCurvedDomain()): whether the
+  /// domain of this evaluation is the simplified one, and its curves.
+  struct SimpleDomain {
+    bool applied = false;  ///< false: the curved domain was kept
+    std::string problem;   ///< why, if it was kept
+    /// A side of the perimeter, in the order of `outline`: the Bezier
+    /// control points of its parabola, or of its straight line (the two
+    /// ends, with the point halfway between them in the middle).
+    struct Side {
+      bool parabola = false;
+      std::array<af::Vec2, 3> points;
+    };
+    std::vector<Side> sides;
+    /// A hole, in the order of the loops; `clockwise`: the way its side(s)
+    /// run in the domain.
+    struct Circle {
+      af::Vec2 center;
+      double radius = 0;
+      bool clockwise = false;
+    };
+    std::vector<Circle> holes;
+  };
+  std::optional<SimpleDomain> simpleDomain;  ///< nothing unless asked for
 
   /// A control vector of a constrained ribbon: the cross-derivative
   /// R_h = alpha D + beta R_s of the side at parameter `s`, drawn from the

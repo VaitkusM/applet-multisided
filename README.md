@@ -233,6 +233,20 @@ selected control point or control vector with its coordinates.
   its neighbours) can be switched off, computed automatically from a turning
   angle and a length ratio, or set by hand per side, towards the previous and
   the next side.
+- **Simplified domain** (*Simplified domain* in the Patch tab, off by
+  default; `simpleDomain` of `patch.set`): the patches over the curved
+  domain are built over a domain of straight lines and conic sections
+  instead. Every side of the perimeter becomes the straight line between its
+  corners or, where it curves into the domain by enough, a parabolic arc
+  between them; every hole becomes a circle. The h-widths, the mesh, the
+  local parameters and the medial templates are those of the simplified
+  domain, which the domain view shows. Where the straightened sides and
+  the circles would cross each other the curved domain is kept, with a note.
+  The construction is P. Salvi's (the `side-params` branch of
+  [his fork of libcdgbs](https://github.com/salvipeter/libcdgbs)); see
+  *Simplified domain* in libcdgbs's README for the rules and the two places
+  where they differ from his. `patch.info` reports the lines, parabolas and
+  circles (`simplifiedDomain`).
 - **Control structure in one place.** The *View* tab has one choice for the
   control points and nets of the patch — *Control nets*: hidden, the
   *boundary control polygons* only (the boundary stays editable, the picture

@@ -186,6 +186,13 @@ void checkDomainBoundary(const SurfGBS& surf) {
       for (std::size_t j = i + 2; j < n; ++j) {
         if (i == 0 && j == n - 1) continue;  // adjacent around the end
         const af::Vec2 &a = polygon[i], &b = polygon[i + 1], &c = polygon[j], &d = polygon[(j + 1) % n];
+        // Edges whose bounding boxes are apart do not cross.  (This is not
+        // only for speed: for two edges of one straight side — a simplified
+        // domain is made of such — the four orientations below are rounding
+        // errors of either sign.)
+        if (std::max(a.x(), b.x()) < std::min(c.x(), d.x()) || std::max(c.x(), d.x()) < std::min(a.x(), b.x()) ||
+            std::max(a.y(), b.y()) < std::min(c.y(), d.y()) || std::max(c.y(), d.y()) < std::min(a.y(), b.y()))
+          continue;
         if (orientation(a, b, c) * orientation(a, b, d) < 0 && orientation(c, d, a) * orientation(c, d, b) < 0)
           throw af::Error("the domain of the patch intersects itself: the boundary loop cannot be "
                           "developed into the plane without overlap");
@@ -367,6 +374,9 @@ public:
     }
     result.hWidths = frame_->hWidths;
     result.deformValues = frame_->deformValues;
+    result.simpleDomain = frame_->simpleDomain;
+    if (result.simpleDomain && !result.simpleDomain->applied)
+      notes << "The domain was not simplified (" << result.simpleDomain->problem << "): the curved domain is used.\n";
     ConstrainedSides constrained = describeConstraints(model, settings, result, notes);
     result.warning = notes.str() + quiet.messages();
     while (!result.warning.empty() && result.warning.back() == '\n') result.warning.pop_back();
@@ -447,6 +457,25 @@ private:
     auto surf = std::make_shared<SurfGBS>();
     if (!input.load(*surf)) throw af::Error("a closed side of the patch is not a valid periodic ribbon");
     surf->compute_domain_boundary();
+    // The simplified domain takes the place of the developed one before
+    // anything is measured on it.  (Asked for here and not through
+    // InputParams, which does the same: a refusal is then told once, by
+    // Evaluation::simpleDomain, in the words of this applet.)
+    std::optional<Evaluation::SimpleDomain> simple;
+    if (settings.simpleDomain) {
+      simple.emplace();
+      simple->applied = surf->simplify_domain(&simple->problem);
+      if (simple->applied) {
+        surf->compute_auto_h_widths(30.0, 2.0);  // as compute_domain_boundary() does, on the new curves
+        for (const auto& side : surf->simple_domain_shape.sides) {
+          auto& copy = simple->sides.emplace_back();
+          copy.parabola = side.parabola;
+          for (std::size_t k = 0; k < 3; ++k) copy.points[k] = af::Vec2(side.points[k].x(), side.points[k].y());
+        }
+        for (const auto& hole : surf->simple_domain_shape.holes)
+          simple->holes.push_back({af::Vec2(hole.center.x(), hole.center.y()), hole.radius, hole.turn < 0});
+      }
+    }
     setHWidths(*surf, settings);
     checkDomainBoundary(*surf);
     // Triangle's refinement is discontinuous in its input: the last-bit
@@ -463,7 +492,9 @@ private:
     if (!surf->compute_local_parameters())
       throw af::Error("the local parameters of the patch could not be computed");
     // (The blend functions follow in constrain(), once the ribbons are final.)
-    frame_ = std::make_shared<Frame>(makeFrame(*surf, model));
+    Frame frame = makeFrame(*surf, model);
+    frame.simpleDomain = std::move(simple);
+    frame_ = std::make_shared<Frame>(std::move(frame));
     surf_ = std::move(surf);
     ofDomain_ = {};  // all that was built for the previous domain
   }

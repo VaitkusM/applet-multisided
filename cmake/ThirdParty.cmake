@@ -133,7 +133,7 @@ ams_third_party(ams_libcdgbs "${AMS_EXTERN}/libcdgbs/src"
     BaseRefinement.cpp ConstrainedRibbon.cpp EvalBiharmonic.cpp GeomUtil.cpp
     LocalParameterization.cpp LoopFlattener.cpp MatrixUtil.cpp MedialTemplate.cpp Mesh.cpp
     PeriodicBSpline.cpp PeriodicRibbon.cpp ReadCGB.cpp ReadGBP.cpp ReadGBS.cpp ReadMGBS.cpp
-    ReadMLP.cpp ReadNGBS.cpp RibbonConstraints.cpp SurfGBS.cpp TemplateBlends.cpp
+    ReadMLP.cpp ReadNGBS.cpp RibbonConstraints.cpp SimpleDomain.cpp SurfGBS.cpp TemplateBlends.cpp
     TemplateControl.cpp TemplateDomain.cpp TemplateLattice.cpp TemplatePatch.cpp
     TemplateSubdivision.cpp TriangleWrapper.cpp WriteMGBS.cpp
     "${PROJECT_SOURCE_DIR}/cmake/libcdgbs_no_obj_writer.cc")

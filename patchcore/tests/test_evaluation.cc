@@ -722,6 +722,143 @@ TEST_CASE("h-widths: manual values are clamped, kept by interior updates and par
   CHECK_NOTHROW(evaluator.evaluate(model, invalid));
 }
 
+TEST_CASE("the simplified domain: straight lines, parabolas and circles in place of the curved one") {
+  // (Which sides curve into the domain by enough is a property of the models.)
+  const std::map<std::string, std::array<std::size_t, 2>> expected{
+      {"DoubleVB.gbs", {4, 0}}, {"threeloops.mlp", {0, 2}}, {"VShape_hole.mgbs", {1, 1}}, {"patch-1.mgbs", {0, 0}}};
+  int simplified = 0;
+  for (const auto& sample : samples::kSamples) {
+    if (std::find(sample.types.begin(), sample.types.end(), PatchType::CurvedDomainGBS) == sample.types.end()) continue;
+    INFO(std::string(sample.file));
+    const PatchModel model = samples::load(sample.file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    const auto curved = fresh(model, settings);
+    CHECK_FALSE(curved->simpleDomain.has_value());
+    settings.simpleDomain = true;
+    CHECK(settings != samples::settingsFor(PatchType::CurvedDomainGBS, 8));
+    Evaluator evaluator;
+    const auto e = evaluator.evaluate(model, settings);
+    REQUIRE(e->simpleDomain.has_value());
+    const Evaluation::SimpleDomain& simple = *e->simpleDomain;
+    if (!simple.applied) {
+      // Refused: the curved domain, with the reason.
+      CHECK_FALSE(simple.problem.empty());
+      CHECK(e->warning.find("not simplified") != std::string::npos);
+      CHECK(e->domain == curved->domain);
+      CHECK(samples::distance(e->surface.points, curved->surface.points) == 0);
+      continue;
+    }
+    ++simplified;
+    CHECK(simple.problem.empty());
+    CHECK(e->warning.find("not simplified") == std::string::npos);
+    checkEvaluation(model, settings, *e);
+    checkFields(*e);
+
+    // The sides are those of the curved domain, with as many samples each and
+    // the corners of the perimeter where they were.
+    REQUIRE(e->outline.size() == curved->outline.size());
+    REQUIRE(int(simple.sides.size()) == e->sides(0));
+    REQUIRE(int(simple.holes.size()) + 1 == e->loops());
+    double size = 0;
+    for (const af::Vec2& p : e->domain) size = std::max(size, p.norm());
+    const double tolerance = 1e-5 * size;  // the mesh has the domain in single precision
+    std::size_t parabolas = 0, side = 0;
+    for (int loop = 0; loop < e->loops(); ++loop)
+      for (int i = 0; i < e->sides(loop); ++i, ++side) {
+        CAPTURE(side);
+        const auto& polyline = e->outline[side];
+        REQUIRE(polyline.size() == curved->outline[side].size());
+        double off = 0;
+        if (loop == 0) {
+          const auto& curve = simple.sides[side];
+          parabolas += curve.parabola;
+          CHECK((polyline.front() - curved->outline[side].front()).norm() < tolerance);
+          CHECK((polyline.back() - curved->outline[side].back()).norm() < tolerance);
+          CHECK((curve.points[0] - polyline.front()).norm() < tolerance);
+          CHECK((curve.points[2] - polyline.back()).norm() < tolerance);
+          if (!curve.parabola) CHECK((curve.points[1] - 0.5 * (curve.points[0] + curve.points[2])).norm() < tolerance);
+          // Sample k of n is the curve at k / n.
+          const double n = double(polyline.size() - 1);
+          for (std::size_t k = 0; k < polyline.size(); ++k) {
+            const double u = double(k) / n;
+            const af::Vec2 q = (1 - u) * (1 - u) * curve.points[0] + 2 * u * (1 - u) * curve.points[1] + u * u * curve.points[2];
+            off = std::max(off, (polyline[k] - q).norm());
+          }
+          if (curve.parabola) {
+            // Into the domain: the middle control point is on the inner side of
+            // the chord (the perimeter runs counter-clockwise).
+            const af::Vec2 chord = curve.points[2] - curve.points[0], to = curve.points[1] - curve.points[0];
+            CHECK(chord.x() * to.y() - chord.y() * to.x() >= 0.1 * chord.squaredNorm() * (1 - 1e-9));
+          }
+        } else {
+          const auto& circle = simple.holes[std::size_t(loop - 1)];
+          CHECK(circle.radius > 0);
+          for (const af::Vec2& q : polyline) off = std::max(off, std::abs((q - circle.center).norm() - circle.radius));
+          // Equal steps along the circle, the way the loop ran.
+          double cross = 0;
+          for (std::size_t k = 0; k + 1 < polyline.size(); ++k) {
+            const af::Vec2 a = polyline[k] - circle.center, b = polyline[k + 1] - circle.center;
+            cross += a.x() * b.y() - a.y() * b.x();
+            CHECK((polyline[k + 1] - polyline[k]).norm() == doctest::Approx((polyline[1] - polyline[0]).norm()).epsilon(1e-3));
+          }
+          CHECK((cross < 0) == circle.clockwise);
+          double before = 0;
+          const auto& old = curved->outline[side];
+          for (std::size_t k = 0; k + 1 < old.size(); ++k)
+            before += (old[k].x() - circle.center.x()) * (old[k + 1].y() - circle.center.y()) -
+                      (old[k].y() - circle.center.y()) * (old[k + 1].x() - circle.center.x());
+          CHECK((before < 0) == circle.clockwise);
+        }
+        CHECK(off < tolerance);
+      }
+    if (const auto known = expected.find(sample.file); known != expected.end()) {
+      CHECK(parabolas == known->second[0]);
+      CHECK(simple.holes.size() == known->second[1]);
+    }
+
+    // An interior update keeps the domain and what is told of it.
+    PatchModel moved = model;
+    moved.loops[0][0].rows[1][1] += af::Vec3(0.01, 0.0, 0.0);
+    const auto updated = evaluator.evaluate(moved, settings, Change::Interior);
+    REQUIRE(updated->simpleDomain.has_value());
+    CHECK(updated->simpleDomain->applied);
+    CHECK(updated->domain == e->domain);
+
+    // The other types over the curved domain are built on the same domain.
+    for (PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS, PatchType::CurvedDomainBiharmonic}) {
+      CAPTURE(int(type));
+      Settings other = samples::settingsFor(type, 8);
+      other.simpleDomain = true;
+      const auto o = fresh(model, other);
+      REQUIRE(o->simpleDomain.has_value());
+      CHECK(o->simpleDomain->applied);
+      checkEvaluation(model, other, *o);
+      // (Hybrid GBS loads the ribbons with another cross-degree, which does
+      // not move the boundary: the same domain.)
+      CHECK(o->outline == e->outline);
+    }
+  }
+  CHECK(simplified >= 8);
+
+  // Many samples on one straight side: the check for a domain that crosses
+  // itself must not take the rounding of collinear points for a crossing
+  // (it did, in the WebAssembly build, for this model at this resolution).
+  for (const char* file : {"VShape_hole.mgbs", "threeloops.mlp", "DoubleVB.gbs"}) {
+    INFO(std::string(file));
+    Settings fine = samples::settingsFor(PatchType::CurvedDomainGBS, 30);
+    fine.simpleDomain = true;
+    const auto e = fresh(samples::load(file), fine);
+    REQUIRE(e->simpleDomain.has_value());
+    CHECK(e->simpleDomain->applied);
+  }
+
+  // The types over a polygonal domain have none.
+  const PatchModel loop = samples::load("cagd86.lop");
+  Settings polygonal = samples::settingsFor(PatchType::Midpoint, 8);
+  polygonal.simpleDomain = true;
+  CHECK_FALSE(fresh(loop, polygonal)->simpleDomain.has_value());
+}
+
 TEST_CASE("the medial template") {
   const PatchModel model = samples::load("cagd86.gbp");
   Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);

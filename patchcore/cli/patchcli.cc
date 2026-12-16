@@ -41,6 +41,8 @@ const char* const kUsage =
     "  --res <n>            resolution (default 30)\n"
     "  --template <depth>   cdgbs: also build the medial template\n"
     "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
+    "  --simple-domain      the patches over the curved domain: the simplified domain, of\n"
+    "                       straight lines, parabolas and circles\n"
     "  --deform <v>         the patches over the curved domain: deform the local parameters,\n"
     "                       0 ... 1 (0.5 changes nothing; default: not deformed)\n"
     "  --alpha <a>, --beta <b>  constrained ribbons: constant scaling and shearing of\n"
@@ -106,7 +108,7 @@ int run(int argc, char** argv) {
   int resolution = 30, repeat = 1, templateDepth = 0, patchDepth = 0, smoothing = 3;
   double alpha = 1.0, beta = 0.0;
   int pins = 0;  // of the placement: Evaluator::placeRibbons
-  bool constant = false;
+  bool constant = false, simpleDomain = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto value = [&]() -> std::string {
@@ -123,6 +125,7 @@ int run(int argc, char** argv) {
     else if (arg == "--interior") interiorKind = value();
     else if (arg == "--guide-smooth") guideSmooth = value();
     else if (arg == "--hwidths") hWidths = value();
+    else if (arg == "--simple-domain") simpleDomain = true;
     else if (arg == "--deform") deform = value();
     else if (arg == "--alpha" || arg == "--beta") {
       (arg == "--alpha" ? alpha : beta) = std::atof(value().c_str());
@@ -190,6 +193,7 @@ int run(int argc, char** argv) {
   else if (settings.type == patch::PatchType::HybridGBS) settings.patchDepth = patch::hybridDepth(model);
   if (hWidths != "off" && hWidths != "auto") throw af::Error("unknown h-widths '" + hWidths + "'");
   settings.hWidths = hWidths == "off" ? patch::HWidths::Off : patch::HWidths::Automatic;
+  settings.simpleDomain = simpleDomain;
   if (!deform.empty()) {
     char* end = nullptr;
     settings.deformValue = std::strtod(deform.c_str(), &end);
@@ -241,6 +245,15 @@ int run(int argc, char** argv) {
     if (!c.built) std::printf(" - not built, the given ribbon is used");
     else if (!c.exact) std::printf(", tangent plane off by at most %.4g degrees", c.maxAngle);
     std::printf("\n");
+  }
+  if (const auto& simple = evaluation->simpleDomain) {
+    if (simple->applied) {
+      const auto parabolas = std::count_if(simple->sides.begin(), simple->sides.end(), [](const auto& side) { return side.parabola; });
+      std::printf("simplified %zu lines, %zu parabolas, %zu circles\n", simple->sides.size() - std::size_t(parabolas),
+                  std::size_t(parabolas), simple->holes.size());
+    } else {
+      std::printf("simplified no\n");
+    }
   }
   if (!evaluation->warning.empty()) std::printf("warning    %s\n", evaluation->warning.c_str());
 
