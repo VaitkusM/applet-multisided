@@ -45,7 +45,7 @@ const char* const kUsage =
     "                       straight lines, parabolas and circles\n"
     "  --implicit euc|alg|rad  the same: implicit local parameters on the simplified domain,\n"
     "                       with the distance from a parabola measured this way\n"
-    "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 0)\n"
+    "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
     "  --deform <v>         the patches over the curved domain: deform the local parameters,\n"
     "                       0 ... 1 (0.5 changes nothing; default: not deformed)\n"
     "  --alpha <a>, --beta <b>  constrained ribbons: constant scaling and shearing of\n"
@@ -113,7 +113,7 @@ int run(int argc, char** argv) {
   int pins = 0;  // of the placement: Evaluator::placeRibbons
   bool constant = false, simpleDomain = false;
   std::string implicit;  // --implicit
-  double pullback = 0.0;
+  double pullback = patch::Settings().implicitPullback;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto value = [&]() -> std::string {

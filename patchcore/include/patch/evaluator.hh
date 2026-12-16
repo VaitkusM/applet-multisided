@@ -135,13 +135,13 @@ struct Settings {
   /// (libcdgbs::SimpleDomain::Distance).  Straight sides and circles always
   /// have their Euclidean distance.
   enum class ImplicitDistance { Euclidean, Algebraic, Radial };
-  ImplicitDistance implicitDistance = ImplicitDistance::Algebraic;
+  ImplicitDistance implicitDistance = ImplicitDistance::Radial;
   /// Implicit parameters, for sides with an h-width below 1: how much nearer
   /// the sides beyond the two neighbours are taken to be with the distance
   /// from the side, which makes its h reach 1 sooner
   /// (libcdgbs::SimpleDomain::ParameterOptions::pullback); 0: not at all.
   /// From 0 to 10.  This is not the drawback of the blend functions.
-  double implicitPullback = 0.0;
+  double implicitPullback = 2.0;
   // TemplateGBS and HybridGBS (the fields of libcdgbs::TemplatePatchOptions).
   /// Depth of the template the patch is built on, 4 to 10; 4 is the lowest
   /// that has interior control points.  For HybridGBS the ribbons are loaded

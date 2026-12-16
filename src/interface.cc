@@ -504,7 +504,7 @@ void Multisided::patchTab() {
         changed |= slider("Pullback", settings_.implicitPullback, kMinImplicitPullback, kMaxImplicitPullback);
         ImGui::SetItemTooltip("For a side with an h-width below 1: the sides beyond its two neighbours are taken to be\n"
                               "nearer the farther a point is from the side, so that its h reaches 1 sooner.\n"
-                              "0: off. No effect on sides whose h-widths are both 1.\n"
+                              "2 by default, 0: off. No effect on sides whose h-widths are both 1.\n"
                               "(This is not the drawback of the blend functions.)");
       }
     }

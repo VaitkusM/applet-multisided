@@ -281,8 +281,8 @@ Arguments (all optional):
   mergeSmoothCorners: true or false - curved domain: treat sides that join smoothly as one
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
   localParameters: "harmonic" or "implicit" - curved domain: the local parameters solved for on the mesh (default), or in closed form from the distances to the curves of the simplified domain, which is then used whatever simpleDomain says; see patch.info's implicitParameters
-  implicitDistance: "euclidean", "algebraic" or "radial" - for "implicit": how the distance from a parabolic side is measured (default "algebraic")
-  implicitPullback: number from 0 to 10 - for "implicit", on sides with an h-width below 1: how much nearer the sides beyond the two neighbours count with the distance from the side (default 0: not at all); not the drawback of the blend functions
+  implicitDistance: "euclidean", "algebraic" or "radial" - for "implicit": how the distance from a parabolic side is measured (default "radial")
+  implicitPullback: number from 0 to 10 - for "implicit", on sides with an h-width below 1: how much nearer the sides beyond the two neighbours count with the distance from the side (default 2; 0: not at all); not the drawback of the blend functions
   hWidths: "off", "automatic" or "manual" - curved domain: how far a side's h reaches along its neighbours
   hWidthAngle: number, 15 to 90 - for "automatic": the turning angle in degrees
   hWidthRatio: number, 0.25 to 3 - for "automatic": the length ratio

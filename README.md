@@ -255,12 +255,12 @@ selected control point or control vector with its coordinates.
   P. Salvi's side-based parameters, from the same branch of his fork.
   *Distance* chooses how the distance from a parabolic side is measured —
   *Euclidean* (to the nearest point of the arc), *Algebraic* (the implicit
-  equation of the parabola, scaled; the default) or *Radial* (along a line
-  towards the centre of the arc's osculating circle); straight sides and
+  equation of the parabola, scaled) or *Radial* (along a line towards the
+  centre of the arc's osculating circle; the default); straight sides and
   circles always have their Euclidean distance. *Pullback* acts on sides
   with an h-width below 1 only: the sides beyond the two neighbours count as
   nearer the farther a point is from the side, so that its `h` reaches 1
-  sooner (0: off). It has nothing to do with the *drawback* of the blend
+  sooner (2 by default; 0: off). It has nothing to do with the *drawback* of the blend
   functions in libcdgbs. The h-widths cut the neighbouring sides as for the
   harmonic parameters. Implicit parameters need a perimeter of three sides
   or more and holes without corners (of the samples, `threeloops.mlp` has

@@ -119,8 +119,12 @@ void checkEvaluation(const PatchModel& model, const Settings& settings, const Ev
     longest = std::max(longest, (mesh.points[edge[1]] - mesh.points[edge[0]]).norm());
   }
   // (The template patch has its own exterior control points, fitted to the
-  // ribbons: it approximates the boundary curves unless they are Bezier.)
-  CHECK(offCurve < (settings.type == PatchType::TemplateGBS ? 1e-2 : 1e-4) * size);
+  // ribbons: it approximates the boundary curves unless they are Bezier.  The
+  // pullback of the implicit parameters changes the h of the other sides along
+  // a side, and with it how near: measured up to 1.6% on pd-pocket.mgbs with
+  // the default of 2, against 0.3% without.)
+  const bool pulledBack = settings.localParameters == Settings::LocalParameters::Implicit && settings.implicitPullback > 0;
+  CHECK(offCurve < (settings.type == PatchType::TemplateGBS ? (pulledBack ? 2e-2 : 1e-2) : 1e-4) * size);
   for (const auto& curve : curves)
     for (std::size_t i = 0; i < curve.size(); i += 8) {
       double d = std::numeric_limits<double>::infinity();
@@ -875,6 +879,9 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
     REQUIRE(simple->simpleDomain.has_value());
     settings.simpleDomain = false;  // implied by the implicit parameters
     settings.localParameters = Local::Implicit;
+    CHECK(settings.implicitDistance == Distance::Radial);  // the defaults
+    CHECK(settings.implicitPullback == 2.0);
+    settings.implicitPullback = 0.0;
     std::vector<std::vector<af::Vec3>> surfaces;
     for (Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
       CAPTURE(int(distance));
@@ -975,6 +982,7 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
     const PatchModel model = samples::load("DoubleVB.gbs");
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     settings.localParameters = Local::Implicit;
+    settings.implicitPullback = 0.0;
     const auto plain = fresh(model, settings);
     settings.implicitPullback = 2.0;
     CHECK(samples::distance(fresh(model, settings)->surface.points, plain->surface.points) > 0);
