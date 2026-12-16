@@ -37,18 +37,23 @@ struct Look {
   }};
 
   // Indexed by FieldType (inspect.hh): the iso-lines of h, s, the blends of
-  // sides, the blend of a control point, the deficiency.
-  static constexpr std::array<std::array<double, 3>, 5> kFieldColors{{
+  // sides, the blend of a control point, the deficiency; of the implicit
+  // parameters the distances of the sides, and the distances and weights
+  // that the h of a side is formed from.
+  static constexpr std::array<std::array<double, 3>, 8> kFieldColors{{
       {0.10, 0.25, 1.00},  // h: blue
       {0.90, 0.10, 0.10},  // s: red
       {0.55, 0.00, 0.55},  // blend of a side: dark magenta
       {0.55, 0.00, 0.55},  // blend of a control point: dark magenta
       {0.00, 0.50, 0.50},  // deficiency: dark turquoise
+      {0.85, 0.45, 0.00},  // distance: orange
+      {0.50, 0.30, 0.10},  // distance in the view of a side: brown
+      {0.00, 0.55, 0.15},  // weight in the view of a side: green
   }};
 
   std::array<af::Vec3, 16> ribbonColors;
   std::array<af::Vec3, 4> classColors;
-  std::array<af::Vec3, 5> fieldColors;
+  std::array<af::Vec3, 8> fieldColors;
   float curveWidth = 4.0f;       // of the boundary curves, in pixels (times Style::curveScale)
   float templateWidth = 2.5f;    // of the medial template's edges
   float isoWidth = 1.5f;         // of iso-lines

@@ -222,6 +222,9 @@ inline constexpr std::array kFieldNames{
     Name{"Side blends", "sideBlend"},
     Name{"Selected CP blend", "controlBlend"},
     Name{"Weight deficiency", "deficiency"},
+    Name{"d-lines", "distance"},
+    Name{"d for h", "viewDistance"},
+    Name{"w for h", "viewWeight"},
 };
 
 template <class E, std::size_t N>

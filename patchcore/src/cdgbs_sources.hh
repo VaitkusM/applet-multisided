@@ -40,7 +40,16 @@ struct Frame {
   std::vector<double> deformValues;  // Evaluation::deformValues
   std::optional<Evaluation::SimpleDomain> simpleDomain;  // Evaluation::simpleDomain
   std::optional<Evaluation::ImplicitParameters> implicitParameters;  // Evaluation::implicitParameters
+  /// What the implicit parameters are formed from at every vertex of the
+  /// domain mesh: computed when a field of them is first asked for (see
+  /// CdgbsSource::details).
+  mutable std::optional<std::vector<libcdgbs::SimpleDomain::ParameterDetails>> implicitDetails;
 };
+
+// The fields that only the implicit local parameters have.
+inline bool ofImplicitParameters(FieldId::Kind kind) {
+  return kind == FieldId::Distance || kind == FieldId::ViewDistance || kind == FieldId::ViewWeight;
+}
 
 // The constrained ribbons of an evaluation, as far as its source shows them.
 struct ConstrainedSides {
@@ -70,11 +79,57 @@ public:
   int sides(int loop) const override { return int(frame_->loops[std::size_t(loop)].count); }
   // The Displacement GBS patch is not a combination of the model's control
   // points with the blend functions alone.
-  bool has(FieldId::Kind kind) const override { return kind != FieldId::ControlBlend || !surf_->displacement; }
+  bool has(FieldId::Kind kind) const override {
+    if (ofImplicitParameters(kind)) return frame_->implicitParameters && frame_->implicitParameters->applied;
+    return kind != FieldId::ControlBlend || !surf_->displacement;
+  }
+
+  // What the implicit parameters are formed from, per vertex of the mesh
+  // (has(FieldId::Distance) holds).  The library computes it again, as it
+  // computed the parameters; once, when first asked for.
+  const std::vector<libcdgbs::SimpleDomain::ParameterDetails>& details() const {
+    if (!frame_->implicitDetails) {
+      std::vector<libcdgbs::SimpleDomain::ParameterDetails> details;
+      std::string why;
+      if (!surf_->implicit_parameter_details(details, &why) || details.empty())
+        throw af::Error("the distances of the implicit parameters could not be computed" +
+                        (why.empty() ? std::string() : ": " + why));
+      frame_->implicitDetails = std::move(details);
+    }
+    return *frame_->implicitDetails;
+  }
+  // The view of a side in ParameterDetails::views: one per side of the
+  // perimeter, one for all the sides of a hole.
+  static std::size_t viewOf(const FieldId& id) { return id.loop == 0 ? std::size_t(id.side) : 0; }
+
+  std::vector<Evaluation::ImplicitEntry> implicitView(int loop, int side) const override {
+    std::vector<Evaluation::ImplicitEntry> entries;
+    for (const auto& entry : details().front().views[std::size_t(loop)][viewOf({FieldId::ViewDistance, loop, side})])
+      entries.push_back({int(entry.loop), int(entry.side), entry.from, entry.to});
+    return entries;
+  }
 
   std::vector<double> field(const FieldId& id) const override {
     const auto loop = std::size_t(id.loop);
     const auto& domain = frame_->domain;
+    if (ofImplicitParameters(id.kind)) {
+      const auto& all = details();
+      std::vector<double> values(all.size());
+      if (id.kind == FieldId::Distance) {
+        // The sides of the perimeter, then the holes.
+        const std::size_t index = loop == 0 ? std::size_t(id.side) : frame_->loops[0].count + loop - 1;
+        for (std::size_t v = 0; v < values.size(); ++v) values[v] = all[v].distance[index];
+      } else {
+        const std::size_t view = viewOf(id);
+        if (id.column < 0 || std::size_t(id.column) >= all.front().views[loop][view].size())
+          throw af::Error("the h of the side is not formed from that many curves");
+        for (std::size_t v = 0; v < values.size(); ++v) {
+          const auto& entry = all[v].views[loop][view][std::size_t(id.column)];
+          values[v] = id.kind == FieldId::ViewDistance ? entry.distance : entry.weight;
+        }
+      }
+      return values;
+    }
     if (id.kind == FieldId::S) return domain.s[frame_->loops[loop].first + std::size_t(id.side)];
     if (id.kind == FieldId::H) return domain.h[frame_->loops[loop].first + std::size_t(id.side)];
 
@@ -136,6 +191,8 @@ public:
         const std::size_t index = frame_->loops[loop].first + side;
         v.s = domain.s[index][vertex];
         v.h = domain.h[index][vertex];
+        if (has(FieldId::Distance))
+          v.distance = details()[vertex].distance[loop == 0 ? side : frame_->loops[0].count + loop - 1];
         for (const auto& row : surf.blend_functions[vertex][loop][side])
           for (double blend : row) v.blend += blend;
 
@@ -281,10 +338,16 @@ public:
   int sides(int loop) const override { return gbs_.sides(loop); }
   // The control points of the model are those of the ribbons, which only
   // the Hybrid patch blends as they are.
-  bool has(FieldId::Kind kind) const override { return kind != FieldId::ControlBlend || (hybrid_ && gbs_.has(kind)); }
+  bool has(FieldId::Kind kind) const override {
+    if (ofImplicitParameters(kind)) return gbs_.has(kind);
+    return kind != FieldId::ControlBlend || (hybrid_ && gbs_.has(kind));
+  }
+  std::vector<Evaluation::ImplicitEntry> implicitView(int loop, int side) const override {
+    return gbs_.implicitView(loop, side);
+  }
 
   std::vector<double> field(const FieldId& id) const override {
-    if (hybrid_ || id.kind == FieldId::S || id.kind == FieldId::H) return gbs_.field(id);
+    if (hybrid_ || id.kind == FieldId::S || id.kind == FieldId::H || ofImplicitParameters(id.kind)) return gbs_.field(id);
     const libcdgbs::TemplateBlendFunctions& blends = stage_->blends;
     std::vector<double> values(blends.exterior_sum.size(), 0.0);
     if (id.kind == FieldId::Deficiency) {
@@ -348,8 +411,13 @@ public:
 
   int loops() const override { return gbs_.loops(); }
   int sides(int loop) const override { return gbs_.sides(loop); }
-  bool has(FieldId::Kind kind) const override { return kind == FieldId::S || kind == FieldId::H; }
-  std::vector<double> field(const FieldId& id) const override { return gbs_.field(id); }  // (S or H, see has())
+  bool has(FieldId::Kind kind) const override {
+    return kind == FieldId::S || kind == FieldId::H || (ofImplicitParameters(kind) && gbs_.has(kind));
+  }
+  std::vector<Evaluation::ImplicitEntry> implicitView(int loop, int side) const override {
+    return gbs_.implicitView(loop, side);
+  }
+  std::vector<double> field(const FieldId& id) const override { return gbs_.field(id); }  // (see has())
   std::vector<SideValues> sideValues(std::size_t vertex) const override {
     std::vector<SideValues> values = gbs_.sideValues(vertex);
     for (SideValues& v : values) {

@@ -319,6 +319,30 @@ struct FieldId {
     /// makes up for (CurvedDomainGBS), or the weight that the interior
     /// control points of the template have together (TemplateGBS, HybridGBS).
     Deficiency,
+    /// The three that follow exist only while the implicit local parameters
+    /// are in effect (Evaluation::implicitParameters is there and applied).
+    /// They are what s and h are formed from, before the deformation of the
+    /// parameters, if there is one.
+    ///
+    /// The distance of the point from the side's curve in the simplified
+    /// domain — its straight line or parabola, for a side of a hole the
+    /// hole's circle (one field for all the sides of the hole) —, measured
+    /// as Settings::implicitDistance says.  Zero on the curve.
+    Distance,
+    /// The distance from entry `column` of the side's view
+    /// (Evaluation::implicitView): as Distance, but from a piece of a
+    /// neighbouring side where an h-width of the side has cut it, and
+    /// shortened by the pullback for the sides that it acts on.  These are
+    /// the distances the side's h is formed from.
+    ViewDistance,
+    /// The weight of entry `column` of the side's view, as a share of the
+    /// sum of the weights of all its entries: 1 / (distance of the entry
+    /// before * distance of the entry) for a piece of the perimeter — the
+    /// weight of the corner the piece starts at —, 1 / distance^2 for a
+    /// hole, with the distances of ViewDistance.  The side's h is
+    /// 1 - (the weights of entries 0 and 1), for a hole
+    /// sqrt(1 - the weight of the hole's own entry).
+    ViewWeight,
   } kind = S;
   int loop = 0, side = 0, row = 0, column = 0;
 };
@@ -338,6 +362,8 @@ struct SideValues {
   /// with s and h as the blends take them.  Nothing for the other types,
   /// whose blends are not built from such weights.
   std::optional<double> plain;
+  /// With implicit local parameters in effect: FieldId::Distance of the side.
+  std::optional<double> distance;
 };
 
 class Source;  // internal: what an Evaluation computes its fields and ribbon surfaces from
@@ -585,6 +611,21 @@ struct Evaluation {
   /// with field() of S, H and SideBlend at that vertex.  Throws af::Error if
   /// there is no such vertex.
   std::vector<SideValues> sideValues(std::size_t vertex) const;
+  /// With implicit local parameters in effect: the curves that the h of a
+  /// side is formed from, in the order of the formula — for a side of the
+  /// perimeter the side itself, then the other sides of the perimeter in
+  /// its direction, the two neighbours in two pieces each where an h-width
+  /// of the side is below 1 (the near piece is the one next to the side),
+  /// then the holes; for a side of a hole the sides of the perimeter from
+  /// side 0 on, uncut, then the holes.  FieldId::ViewDistance and ViewWeight
+  /// give the distance and the weight of each.  Empty without implicit
+  /// parameters; throws af::Error if there is no such side.
+  struct ImplicitEntry {
+    int loop = 0;  ///< 0: a side of the perimeter or a piece of one; k: hole k (loop k)
+    int side = 0;  ///< of the perimeter; 0 for a hole
+    double from = 0, to = 1;  ///< the piece, in the parameter of its side
+  };
+  std::vector<ImplicitEntry> implicitView(int loop, int side) const;
 
   /// The ribbon of every side as a small mesh for display, one per side of
   /// the MODEL in patch::ribbonIndex() order (only loop 0 for the transfinite

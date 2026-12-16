@@ -22,6 +22,7 @@ af::Json Multisided::examinationJson() const {
   for (const Examined::Side& side : x.sides)
     r["sides"].push_back({{"s", side.s},
                           {"h", side.h},
+                          {"distance", orNull(side.distance)},
                           {"blend", x.hasBlends ? af::Json(side.blend) : af::Json()},
                           {"blendNormalized", orNull(Examined::share(side.blend, blendTotal))},
                           {"plain", orNull(side.plain)},
@@ -30,6 +31,14 @@ af::Json Multisided::examinationJson() const {
   r["plainTotal"] = orNull(plainTotal);
   r["deficiency"] = orNull(x.deficiency());
   r["controlBlend"] = orNull(x.controlBlend);
+  r["view"] = af::Json();
+  if (!x.view.empty() && evaluation_) {
+    af::Json curves = af::Json::array();
+    for (const Examined::Curve& curve : x.view)
+      curves.push_back({{"loop", curve.entry.loop}, {"side", curve.entry.side}, {"from", curve.entry.from},
+                        {"to", curve.entry.to},     {"distance", curve.distance}, {"weight", curve.weight}});
+    r["view"] = {{"side", runningIndex(*evaluation_, {x.viewLoop, x.viewSide})}, {"curves", curves}};
+  }
   return r;
 }
 
@@ -122,9 +131,9 @@ Levels Multisided::parseLevelSpec(const af::Json& value) {
 }
 
 void Multisided::syncLevelText() {
-  const Levels* all[] = {&inspector_.hLevels, &inspector_.sLevels, &inspector_.blendLevels,
-                         &inspector_.deficiencyLevels};
-  for (std::size_t i = 0; i < 4; ++i) {
+  const Levels* all[] = {&inspector_.hLevels,          &inspector_.sLevels,        &inspector_.blendLevels,
+                         &inspector_.deficiencyLevels, &inspector_.distanceLevels, &inspector_.weightLevels};
+  for (std::size_t i = 0; i < levelText_.size(); ++i) {
     levelText_[i].fill('\0');
     std::strncpy(levelText_[i].data(), all[i]->list.c_str(), levelText_[i].size() - 1);
   }
@@ -170,7 +179,7 @@ Returns:
   placedPoints: integer - those placed by hand
   constrainedSides: integer - sides whose ribbon is scaled or sheared (patch.constraints)
   deficiency: [min, max] - of the weight deficiency while its iso-lines are shown, else nothing
-  isolines: object - the number of iso-line segments drawn at the moment, for h, s, sideBlend, controlBlend and deficiency
+  isolines: object - the number of iso-line segments drawn at the moment, for h, s, sideBlend, controlBlend, deficiency, distance, viewDistance and viewWeight
   seconds: number - how long the last evaluation took
   warning: string - what the libraries noted on this patch, empty if nothing)",
       [this](const af::Json&, const af::Arrays&) {
@@ -528,10 +537,12 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
 Arguments (all optional):
   side: integer - the selected side, counted from 0 over all loops
   h, s, sideBlend: true, false, or a list of "selected", "previous", "next", "all" - the sides whose distance parameter, side parameter and blend function are shown
+  distance: the same - with implicit local parameters (see patch.set's localParameters): the sides whose distance field is shown, the distance from the side's line or parabola, or from a hole's circle, measured as implicitDistance says
+  viewDistance, viewWeight: the same - with implicit local parameters: the distances and the weights that the h of the selected side is formed from; here "selected", "previous" and "next" choose among the curves of that side's view (see patch.field): the side itself, the pieces of the previous and of the next side; "all": every curve, the holes included
   controlBlend: true or false - the blend function of the selected control point
   deficiency: true or false - the deficiency of the sum of the blends
-  levels: object - the iso-line levels of "h", "s", "blend" and "deficiency": each a number of lines (0 to 30) or a list of values
-  height: "none", "h", "s", "sideBlend", "controlBlend" or "deficiency" - the field the domain is lifted by (a level surface)
+  levels: object - the iso-line levels of "h", "s", "blend", "deficiency", "distance" (both kinds of distance) and "weight": each a number of lines (0 to 30) or a list of values
+  height: "none", "h", "s", "sideBlend", "controlBlend", "deficiency", "distance", "viewDistance" or "viewWeight" - the field the domain is lifted by (a level surface)
 Example: {"side": 1, "h": true, "s": ["selected", "next"], "levels": {"h": 12, "s": [0.25, 0.5, 0.75]}})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
@@ -541,6 +552,9 @@ Example: {"side": 1, "h": true, "s": ["selected", "next"], "levels": {"h": 12, "
         if (args.contains("h")) next.h = parseScope(args["h"]);
         if (args.contains("s")) next.s = parseScope(args["s"]);
         if (args.contains("sideBlend")) next.sideBlend = parseScope(args["sideBlend"]);
+        if (args.contains("distance")) next.distance = parseScope(args["distance"]);
+        if (args.contains("viewDistance")) next.viewDistance = parseScope(args["viewDistance"]);
+        if (args.contains("viewWeight")) next.viewWeight = parseScope(args["viewWeight"]);
         next.controlBlend = args.value("controlBlend", next.controlBlend);
         next.deficiency = args.value("deficiency", next.deficiency);
         if (args.contains("levels")) {
@@ -549,7 +563,9 @@ Example: {"side": 1, "h": true, "s": ["selected", "next"], "levels": {"h": 12, "
             else if (key == "s") next.sLevels = parseLevelSpec(value);
             else if (key == "blend") next.blendLevels = parseLevelSpec(value);
             else if (key == "deficiency") next.deficiencyLevels = parseLevelSpec(value);
-            else throw af::Error("unknown level setting '" + key + "' (h, s, blend, deficiency)");
+            else if (key == "distance") next.distanceLevels = parseLevelSpec(value);
+            else if (key == "weight") next.weightLevels = parseLevelSpec(value);
+            else throw af::Error("unknown level setting '" + key + "' (h, s, blend, deficiency, distance, weight)");
           }
         }
         if (args.contains("height")) {
@@ -808,7 +824,8 @@ Returns:
   weights: [a, b, c] - its weights there
   domain: [u, v] - its position in the domain
   position: [x, y, z] - on the surface
-  sides: a list with, per side, s and h (its local parameters), blend and blendNormalized (the side's blend sum with the weights mu, and its share of all sides), plain and plainNormalized (the same without the weights); nothing where the patch type has none
+  sides: a list with, per side, s and h (its local parameters), blend and blendNormalized (the side's blend sum with the weights mu, and its share of all sides), plain and plainNormalized (the same without the weights), distance (with implicit local parameters: from the side's curve in the simplified domain); nothing where the patch type has none
+  view: object or nothing - with implicit local parameters, what the h of the selected side (patch.inspect's side) is formed from: side, and curves, a list with, per curve of the side's view, loop, side, from, to (see patch.field), distance and weight
   blendTotal, plainTotal: numbers or nothing - the sums over the sides
   deficiency: number or nothing - of the blend sum
   controlBlend: number or nothing - the blend of the selected control point
@@ -862,8 +879,11 @@ Example: {"domain": [0.2, 0.1]})",
       "patch.field",
       R"(Get a field of the patch as numbers per vertex. An error if the patch type has no such field.
 Arguments:
-  field: "h", "s", "sideBlend", "controlBlend" or "deficiency" - the distance and the side parameter of a side, its blend function, the blend function of the selected control point, the deficiency of the blend sum
+  field: "h", "s", "sideBlend", "controlBlend" or "deficiency" - the distance and the side parameter of a side, its blend function, the blend function of the selected control point, the deficiency of the blend sum; with implicit local parameters also "distance", "viewDistance" or "viewWeight" - the distance from the side's curve in the simplified domain, and the distance from, or the weight of, one of the curves that the side's h is formed from
   side: integer, optional - the side, counted from 0 (default: the selected one, see patch.inspect)
+  curve: integer, optional - for "viewDistance" and "viewWeight": which curve of the side's view, counted from 0 (default 0, the side itself)
+Returns:
+  curves: list - for "viewDistance" and "viewWeight": the side's view, the curves its h is formed from, in the order of the formula: each with loop (0: a side of the perimeter or a piece of it; k: hole k), side, and from and to (the piece, in the parameter of its side; neighbours are cut at the side's h-widths). h = 1 - (the weights of curves 0 and 1), for a hole sqrt(1 - the weight of the hole)
 Returns arrays:
   values: N numbers - one per vertex of the mesh "patch"
 Example: {"field": "h", "side": 0})",
@@ -883,6 +903,13 @@ Example: {"field": "h", "side": 0})",
           id = {id.kind, selected->loop, selected->side, selected->row, selected->column};
         }
         af::Reply reply;
+        if (type == FieldType::ViewDistance || type == FieldType::ViewWeight) {
+          id.column = args.value("curve", 0);
+          reply.result["curves"] = af::Json::array();
+          for (const patch::Evaluation::ImplicitEntry& entry : e.implicitView(ref.loop, ref.side))
+            reply.result["curves"].push_back(
+                {{"loop", entry.loop}, {"side", entry.side}, {"from", entry.from}, {"to", entry.to}});
+        }
         reply.arrays.add<double>("values", e.field(id));
         return reply;
       });

@@ -131,7 +131,7 @@ private:
   std::optional<std::pair<double, double>> deficiencyRange_;  // min and max of the shown weight deficiency
   std::string inspectNote_;                      // what could not be shown, and why
   // Text of the level lists as edited (Inspector::Levels::list holds the same).
-  std::array<std::array<char, 128>, 4> levelText_{};
+  std::array<std::array<char, 128>, 6> levelText_{};
   // The control point whose blend is shown, to notice when the selection changes.
   std::optional<patch::Handle> lastControlPoint_;
 
@@ -699,13 +699,14 @@ private:
 
   // One row of the scope table: a per-side field for the selected side, its
   // neighbours, or all sides.
-  static bool scopeRow(const char* label, SideScope& scope) {
+  static bool scopeRow(const char* label, SideScope& scope, const char* tooltip = nullptr) {
     bool changed = false;
     ImGui::PushID(label);
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
+    if (tooltip) ImGui::SetItemTooltip("%s", tooltip);
     for (bool* flag : {&scope.selected, &scope.previous, &scope.next, &scope.all}) {
       ImGui::TableNextColumn();
       ImGui::PushID(flag);

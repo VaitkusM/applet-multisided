@@ -874,6 +874,11 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     const auto harmonic = fresh(model, settings);
     CHECK_FALSE(harmonic->implicitParameters.has_value());
+    CHECK_FALSE(harmonic->has(FieldId::Distance));
+    CHECK_FALSE(harmonic->has(FieldId::ViewWeight));
+    CHECK(harmonic->implicitView(0, 0).empty());
+    CHECK_THROWS_AS(harmonic->field({FieldId::Distance, 0, 0}), af::Error);
+    CHECK_FALSE(harmonic->sideValues(0).front().distance.has_value());
     settings.simpleDomain = true;
     const auto simple = fresh(model, settings);
     REQUIRE(simple->simpleDomain.has_value());
@@ -902,6 +907,7 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
       CHECK(e->domain == simple->domain);
       checkEvaluation(model, settings, *e);
       if (!expected) {
+        CHECK_FALSE(e->has(FieldId::Distance));  // only with the implicit parameters in effect
         CHECK(samples::distance(e->surface.points, simple->surface.points) == 0);
         continue;
       }
@@ -931,6 +937,87 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
           CHECK(outside == 0);
           CHECK(wrongZero == 0);
         }
+      // What they are formed from: the distances of the sides and, per side,
+      // the distances and weights of the curves in its view.
+      {
+        const int n = e->sides(0), holes = e->loops() - 1;
+        const std::size_t vertices = e->domain.size();
+        CHECK(e->has(FieldId::Distance));
+        CHECK(e->has(FieldId::ViewDistance));
+        CHECK(e->has(FieldId::ViewWeight));
+        std::vector<std::vector<double>> d;  // the sides of the perimeter, then the holes
+        for (int i = 0; i < n; ++i) d.push_back(e->field({FieldId::Distance, 0, i}));
+        for (int l = 1; l <= holes; ++l) {
+          d.push_back(e->field({FieldId::Distance, l, 0}));
+          for (int i = 1; i < e->sides(l); ++i) CHECK(e->field({FieldId::Distance, l, i}) == d.back());
+        }
+        std::size_t bad = 0, offSide = 0;
+        double worst = 0;
+        for (const auto& field : d) {
+          REQUIRE(field.size() == vertices);
+          for (double x : field) bad += !(std::isfinite(x) && x >= 0);
+        }
+        for (int l = 0; l < e->loops(); ++l)
+          for (int i = 0; i < e->sides(l); ++i) {
+            CAPTURE(l);
+            CAPTURE(i);
+            const auto h = e->field({FieldId::H, l, i}), s = e->field({FieldId::S, l, i});
+            const auto& own = d[std::size_t(l == 0 ? i : n + l - 1)];
+            const auto view = e->implicitView(l, i);
+            // The side itself first, uncut; a hole's view is the plain perimeter.
+            REQUIRE(int(view.size()) >= n + holes);
+            const bool narrowed = l == 0 && (e->hWidths[std::size_t(i)][0] < 1 || e->hWidths[std::size_t(i)][1] < 1);
+            CHECK((int(view.size()) > n + holes) == narrowed);
+            if (l == 0) {
+              CHECK(view[0].loop == 0);
+              CHECK(view[0].side == i);
+              CHECK(view[0].from == 0);
+              CHECK(view[0].to == 1);
+              CHECK(e->field({FieldId::ViewDistance, 0, i, 0, 0}) == own);
+            }
+            std::vector<std::vector<double>> w, dv;
+            int ownEntry = -1;
+            for (std::size_t k = 0; k < view.size(); ++k) {
+              w.push_back(e->field({FieldId::ViewWeight, l, i, 0, int(k)}));
+              dv.push_back(e->field({FieldId::ViewDistance, l, i, 0, int(k)}));
+              if (view[k].loop == l && (l > 0 || k == 0)) ownEntry = int(k);
+              CHECK(view[k].from < view[k].to);
+              // A whole side or a hole: the plain distance (no pullback here).
+              if (view[k].from == 0 && view[k].to == 1)
+                CHECK(dv.back() == d[std::size_t(view[k].loop == 0 ? view[k].side : n + view[k].loop - 1)]);
+            }
+            REQUIRE(ownEntry >= 0);
+            CHECK_THROWS_AS(e->field({FieldId::ViewWeight, l, i, 0, int(view.size())}), af::Error);
+            CHECK_THROWS_AS(e->field({FieldId::ViewDistance, l, i, 0, -1}), af::Error);
+            for (std::size_t v = 0; v < vertices; ++v) {
+              double sum = 0;
+              for (std::size_t k = 0; k < view.size(); ++k) {
+                bad += !(std::isfinite(w[k][v]) && w[k][v] >= 0 && std::isfinite(dv[k][v]) && dv[k][v] >= 0);
+                sum += w[k][v];
+              }
+              worst = std::max(worst, std::abs(sum - 1));
+              // h from the weights; s of a side of the perimeter from the
+              // distances of its neighbours.
+              const double formed = l == 0 ? 1 - (w[0][v] + w[1][v]) : std::sqrt(1 - w[std::size_t(ownEntry)][v]);
+              worst = std::max(worst, std::abs(formed - h[v]));
+              if (l == 0) {
+                const double before = d[std::size_t((i + n - 1) % n)][v], after = d[std::size_t((i + 1) % n)][v];
+                if (before + after > 0) worst = std::max(worst, std::abs(before / (before + after) - s[v]));
+              }
+              offSide += (own[v] == 0) != (h[v] == 0);
+            }
+          }
+        CHECK(bad == 0);
+        CHECK(offSide == 0);  // the distance is zero exactly on the side
+        CHECK(worst < 1e-9);
+        // The values of one vertex.
+        const auto values = e->sideValues(vertices / 2);
+        REQUIRE(values.size() == d.size() + std::size_t(e->outline.size() - std::size_t(n) - std::size_t(holes)));
+        for (int i = 0; i < n; ++i) {
+          REQUIRE(values[std::size_t(i)].distance.has_value());
+          CHECK(*values[std::size_t(i)].distance == d[std::size_t(i)][vertices / 2]);
+        }
+      }
       // An interior update keeps the parameters and what is told of them.
       PatchModel moved = model;
       moved.loops[0][0].rows[1][1] += af::Vec3(0.01, 0.0, 0.0);
@@ -956,6 +1043,31 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
     const auto pulled = fresh(model, settings);
     REQUIRE(pulled->implicitParameters.has_value());
     CHECK(pulled->implicitParameters->applied);
+    // The pullback shortens distances in the views, never the plain ones,
+    // and only of whole sides (the far ones).
+    {
+      Settings plainSettings = settings;
+      plainSettings.implicitPullback = 0.0;
+      const auto plain = fresh(model, plainSettings);
+      std::size_t longer = 0, cutChanged = 0;
+      for (int i = 0; i < pulled->sides(0); ++i) {
+        CHECK(pulled->field({FieldId::Distance, 0, i}) == plain->field({FieldId::Distance, 0, i}));
+        const auto view = pulled->implicitView(0, i);
+        REQUIRE(view.size() == plain->implicitView(0, i).size());
+        for (std::size_t k = 0; k < view.size(); ++k) {
+          const auto with = pulled->field({FieldId::ViewDistance, 0, i, 0, int(k)});
+          const auto without = plain->field({FieldId::ViewDistance, 0, i, 0, int(k)});
+          const bool far = view[k].loop == 0 && view[k].side != i && view[k].side != (i + 1) % pulled->sides(0) &&
+                           view[k].side != (i + pulled->sides(0) - 1) % pulled->sides(0);
+          for (std::size_t v = 0; v < with.size(); ++v) {
+            longer += with[v] > without[v];
+            cutChanged += !far && with[v] != without[v];
+          }
+        }
+      }
+      CHECK(longer == 0);
+      CHECK(cutChanged == 0);
+    }
     bool narrowed = false;
     for (const auto& widths : pulled->hWidths) narrowed = narrowed || widths[0] < 1 || widths[1] < 1;
     if (!narrowed || pulled->sides(0) < 4) CHECK(samples::distance(pulled->surface.points, surfaces[1]) == 0);
@@ -973,6 +1085,9 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
       const auto o = fresh(model, other);
       REQUIRE(o->implicitParameters.has_value());
       CHECK(o->implicitParameters->applied);
+      CHECK(o->has(FieldId::Distance));
+      CHECK(o->field({FieldId::Distance, 0, 0}).size() == o->domain.size());
+      CHECK_FALSE(o->implicitView(0, 0).empty());
       checkEvaluation(model, other, *o);
     }
   }
@@ -991,6 +1106,7 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
   Settings polygonal = samples::settingsFor(PatchType::Midpoint, 8);
   polygonal.localParameters = Local::Implicit;
   CHECK_FALSE(fresh(samples::load("cagd86.lop"), polygonal)->implicitParameters.has_value());
+  CHECK_FALSE(fresh(samples::load("cagd86.lop"), polygonal)->has(FieldId::Distance));
 }
 
 TEST_CASE("the medial template") {

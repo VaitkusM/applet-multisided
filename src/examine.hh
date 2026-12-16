@@ -23,6 +23,13 @@ struct Examined {
     double s = 0, h = 0;
     double blend = 0;             // the side's weight, with the weights mu where the type has them
     std::optional<double> plain;  // the same sum without mu (Generalized Bezier and curved-domain patches)
+    std::optional<double> distance;  // from the side's curve (implicit local parameters; patch::FieldId::Distance)
+  };
+  // One curve that the h of a side is formed from, with the point's distance
+  // from it and its weight there (patch::FieldId::ViewDistance, ViewWeight).
+  struct Curve {
+    patch::Evaluation::ImplicitEntry entry;
+    double distance = 0, weight = 0;
   };
 
   af::MeshPoint at;
@@ -30,6 +37,10 @@ struct Examined {
   af::Vec2 domain = af::Vec2::Zero();
   af::Vec3 position = af::Vec3::Zero();
   std::vector<Side> sides;  // in the order of patch::Evaluation::outline
+  // With implicit local parameters: what the h of side `viewSide` of loop
+  // `viewLoop` is formed from (patch::Evaluation::implicitView).
+  int viewLoop = 0, viewSide = 0;
+  std::vector<Curve> view;
   bool hasBlends = true;  // false: the patch is not blended (the biharmonic surface); `blend` means nothing
   bool hasDeficiency = false;
   // Blend of the control point selected for editing (patch::FieldId::ControlBlend), if there is one.
@@ -71,10 +82,11 @@ inline af::MeshPoint snapped(af::MeshPoint at) {
 }
 
 // Everything at a point of the evaluated patch.  `controlPoint`: the control
-// point selected for editing, if any.  Throws af::Error if the triangle does
-// not exist.
+// point selected for editing, if any; `loop`, `side`: the side whose view is
+// given where the local parameters are the implicit ones.  Throws af::Error
+// if the triangle does not exist.
 inline Examined examine(const patch::Evaluation& e, const af::MeshPoint& at,
-                        const std::optional<patch::Handle>& controlPoint) {
+                        const std::optional<patch::Handle>& controlPoint, int loop = 0, int side = 0) {
   const auto& triangles = e.surface.triangles;
   if (at.triangle >= triangles.size()) throw af::Error("the patch has no such triangle");
   const std::array<af::Index, 3>& corners = triangles[at.triangle];
@@ -103,8 +115,22 @@ inline Examined examine(const patch::Evaluation& e, const af::MeshPoint& at,
       if (first) side.plain = values[k].plain ? std::optional<double>(weight * *values[k].plain) : std::nullopt;
       else if (side.plain && values[k].plain) *side.plain += weight * *values[k].plain;
       else side.plain.reset();
+      if (first) side.distance = values[k].distance ? std::optional<double>(weight * *values[k].distance) : std::nullopt;
+      else if (side.distance && values[k].distance) *side.distance += weight * *values[k].distance;
+      else side.distance.reset();
     }
     first = false;
+  }
+
+  if (e.has(patch::FieldId::ViewDistance) && loop >= 0 && loop < e.loops() && side >= 0 && side < e.sides(loop)) {
+    result.viewLoop = loop;
+    result.viewSide = side;
+    const std::vector<patch::Evaluation::ImplicitEntry> view = e.implicitView(loop, side);
+    for (std::size_t k = 0; k < view.size(); ++k)
+      result.view.push_back(
+          {view[k],
+           af::interpolate<double>(at, triangles, e.field({patch::FieldId::ViewDistance, loop, side, 0, int(k)})),
+           af::interpolate<double>(at, triangles, e.field({patch::FieldId::ViewWeight, loop, side, 0, int(k)}))});
   }
 
   if (controlPoint && (controlPoint->kind == patch::Handle::Control || controlPoint->kind == patch::Handle::Net) &&

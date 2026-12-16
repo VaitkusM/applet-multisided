@@ -135,6 +135,12 @@ std::vector<double> Evaluation::field(const FieldId& id) const {
   return source->field(id);
 }
 
+std::vector<Evaluation::ImplicitEntry> Evaluation::implicitView(int loop, int side) const {
+  if (loop < 0 || loop >= loops() || side < 0 || side >= sides(loop)) throw af::Error("the patch has no such side");
+  if (!has(FieldId::ViewDistance)) return {};
+  return source->implicitView(loop, side);
+}
+
 std::vector<SideValues> Evaluation::sideValues(std::size_t vertex) const {
   if (!source || vertex >= surface.points.size()) throw af::Error("the patch has no such vertex");
   return source->sideValues(vertex);

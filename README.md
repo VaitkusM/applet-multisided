@@ -196,6 +196,22 @@ selected control point or control vector with its coordinates.
   (*2D*) separately. While the weight
   deficiency is shown, its minimum and maximum are printed too. *Level surf.*
   lifts the domain by one of the shown fields (a level surface).
+  With the implicit local parameters three more rows show what `s` and `h`
+  are formed from, measured the way *Distance* in the Patch tab says:
+  *d-lines* (orange), the distance of a point from a side's curve in the
+  simplified domain — its straight line or parabola, a hole's circle —, for
+  the selected side, its neighbours or all sides (`s` is the distance from
+  the previous side over the sum of those from the previous and the next
+  one); *d for h* (brown), the distances as the `h` of the selected side
+  takes them: from the pieces its neighbours are cut into at its h-widths,
+  and for the far sides shortened by the pullback; *w for h* (green), the
+  weights of those curves as shares of their sum — of a piece of the
+  perimeter `1 / (d of the piece before it * its d)`, of a hole `1 / d^2`
+  —, from which `h = 1 - (w of the side + w of the next piece)`, for a hole
+  `sqrt(1 - w of the hole)`. In these two rows the columns choose among the
+  curves: the side itself, the pieces of the previous and of the next side,
+  or all of them, holes included. (The values are those before the
+  deformation of the parameters, where that is switched on.)
 - **Examines a point.** With *Pick & Examine* switched on, a click on the
   surface or in the Domain window picks the point there (a drag still moves
   the view), marks it in both in red, and a window lists what the patch is made of
@@ -204,7 +220,11 @@ selected control point or control vector with its coordinates.
   Bezier and curved-domain patches; the one blend of the side for the other
   types), the sum with `mu` also normalized, that is, divided by the sum over
   all sides;
-  the weight deficiency; the blend of the selected control point. The
+  the weight deficiency; the blend of the selected control point. With the
+  implicit local parameters there is also the distance `d` of every side's
+  curve, and a second table with the curves that the `h` of the side
+  selected in the *Inspect* tab is formed from, each with its distance and
+  its weight. The
   libraries compute these at the vertices of the mesh: inside a triangle the
   values of its corners are interpolated linearly, as for the iso-lines, and
   *Snap to mesh vertex* shows the computed values of the nearest vertex

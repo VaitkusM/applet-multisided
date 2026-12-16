@@ -18,6 +18,8 @@ public:
   /// `kind` is available, `loop` valid, and so is `side` except for
   /// ControlBlend; throws af::Error for other bad indices.
   virtual std::vector<double> field(const FieldId& id) const = 0;
+  /// See Evaluation::implicitView(); `loop` and `side` are valid.
+  virtual std::vector<Evaluation::ImplicitEntry> implicitView(int, int) const { return {}; }
   /// See Evaluation::sideValues(); `vertex` is valid.
   virtual std::vector<SideValues> sideValues(std::size_t vertex) const = 0;
   /// See Evaluation::ribbonSurfaces(); the arguments are valid.

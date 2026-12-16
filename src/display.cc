@@ -369,7 +369,9 @@ void Multisided::showFields() {
 
   // Mark the selected side while something is shown for it.
   sideMark_->clear();
-  const bool perSide = inspector_.h.any() || inspector_.s.any() || inspector_.sideBlend.any();
+  const bool perSide = inspector_.h.any() || inspector_.s.any() || inspector_.sideBlend.any() ||
+                       ((inspector_.distance.any() || inspector_.viewDistance.any() || inspector_.viewWeight.any()) &&
+                        e.has(patch::FieldId::Distance));
   if (perSide && inspector_.side < int(e.outline.size()))
     sideMark_->addPolyline(flat(e.outline[std::size_t(inspector_.side)]));
   refreshExamination();  // (the picked point sits on the domain as it is drawn now)
@@ -387,7 +389,8 @@ void Multisided::refreshExamination() {
   if (hasPatch_ && evaluation_ && pick_) {
     try {
       const patch::Evaluation& e = *evaluation_;
-      examined_ = examine(e, snapPick_ ? snapped(*pick_) : *pick_, selectedControlPoint());
+      const SideRef viewed = sideRef(e, std::clamp(inspector_.side, 0, std::max(sideCount(e) - 1, 0)));
+      examined_ = examine(e, snapPick_ ? snapped(*pick_) : *pick_, selectedControlPoint(), viewed.loop, viewed.side);
       pickDomain_ = af::interpolate<af::Vec2>(*pick_, e.surface.triangles, e.domain);
     } catch (const af::Error&) {
       pick_.reset();  // not a point of this mesh

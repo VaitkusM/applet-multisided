@@ -326,6 +326,10 @@ public:
       case FieldId::ControlBlend: return bezier_ != nullptr || !indices_.empty();
       case FieldId::Deficiency: return deficient_;
       case FieldId::SideBlend: return blends_.blended();
+      // (Of the implicit parameters of the curved domain.)
+      case FieldId::Distance:
+      case FieldId::ViewDistance:
+      case FieldId::ViewWeight: return false;
       default: return true;
     }
   }

@@ -2,7 +2,9 @@
 //
 // A patch construction has, per side, the local parameters s and h and (for
 // most types) a blend function; some types add a blend function per control
-// point and a "deficiency" (what the blends lack to sum to 1).  The user
+// point and a "deficiency" (what the blends lack to sum to 1); the implicit
+// local parameters of the curved domain add the distances and weights they
+// are formed from.  The user
 // ticks what to see: for the per-side fields the selected side, its two
 // neighbours, or all sides.  This file turns those choices into the list of
 // fields to draw and the levels to draw them at; it knows nothing about
@@ -24,12 +26,14 @@
 
 // The kinds of field the inspector distinguishes, in display order.  Each has
 // its own colour and its own iso-line levels.
-enum class FieldType { H, S, SideBlend, ControlBlend, Deficiency };
-inline constexpr int kFieldTypes = 5;
+enum class FieldType { H, S, SideBlend, ControlBlend, Deficiency, Distance, ViewDistance, ViewWeight };
+inline constexpr int kFieldTypes = 8;
 
 constexpr patch::FieldId::Kind fieldKind(FieldType type) {
   constexpr patch::FieldId::Kind kinds[] = {patch::FieldId::H, patch::FieldId::S, patch::FieldId::SideBlend,
-                                           patch::FieldId::ControlBlend, patch::FieldId::Deficiency};
+                                           patch::FieldId::ControlBlend, patch::FieldId::Deficiency,
+                                           patch::FieldId::Distance,     patch::FieldId::ViewDistance,
+                                           patch::FieldId::ViewWeight};
   return kinds[int(type)];
 }
 
@@ -93,21 +97,42 @@ inline int runningIndex(const patch::Evaluation& e, SideRef ref) {
 struct Inspector {
   int side = 0;  // the selected side: running number over all loops of the evaluated patch
   SideScope h, s, sideBlend;
+  // Of the implicit local parameters.  `distance`: the distances of the
+  // sides in the scope.  `viewDistance`, `viewWeight`: what the h of the
+  // SELECTED side is formed from (patch::Evaluation::implicitView) — the
+  // scope then chooses among the curves of that view: the side itself, the
+  // pieces of the previous and of the next side, or all of them.
+  SideScope distance, viewDistance, viewWeight;
   bool controlBlend = false;  // blend of the control point selected for editing
   bool deficiency = false;
   // Blends of sides and of control points share their levels.
   Levels hLevels, sLevels, blendLevels, deficiencyLevels;
+  // The two kinds of distance share their levels.
+  Levels distanceLevels, weightLevels;
   // The field that lifts the domain to a height field ("level surface"), if any.
   std::optional<FieldType> height;
 
   const SideScope* scope(FieldType type) const {
-    return type == FieldType::H ? &h : type == FieldType::S ? &s : type == FieldType::SideBlend ? &sideBlend : nullptr;
+    switch (type) {
+      case FieldType::H: return &h;
+      case FieldType::S: return &s;
+      case FieldType::SideBlend: return &sideBlend;
+      case FieldType::Distance: return &distance;
+      case FieldType::ViewDistance: return &viewDistance;
+      case FieldType::ViewWeight: return &viewWeight;
+      default: return nullptr;
+    }
   }
   const Levels& levels(FieldType type) const {
-    return type == FieldType::H            ? hLevels
-           : type == FieldType::S          ? sLevels
-           : type == FieldType::Deficiency ? deficiencyLevels
-                                           : blendLevels;
+    switch (type) {
+      case FieldType::H: return hLevels;
+      case FieldType::S: return sLevels;
+      case FieldType::Deficiency: return deficiencyLevels;
+      case FieldType::Distance:
+      case FieldType::ViewDistance: return distanceLevels;
+      case FieldType::ViewWeight: return weightLevels;
+      default: return blendLevels;
+    }
   }
   bool shows(FieldType type) const {
     if (const SideScope* sides = scope(type)) return sides->any();
@@ -129,7 +154,7 @@ struct Inspector {
     if (count == 0) return result;
     const SideRef chosen = sideRef(e, std::clamp(side, 0, count - 1));
     const int inLoop = e.sides(chosen.loop);
-    for (FieldType type : {FieldType::H, FieldType::S, FieldType::SideBlend}) {
+    for (FieldType type : {FieldType::H, FieldType::S, FieldType::SideBlend, FieldType::Distance}) {
       const SideScope& sides = *scope(type);
       if (!sides.any() || !e.has(fieldKind(type))) continue;
       // The selected side first; no side twice.
@@ -148,6 +173,23 @@ struct Inspector {
         result.push_back({type, {fieldKind(type), ref.loop, ref.side, 0, 0},
                           ref.loop == chosen.loop && ref.side == chosen.side});
     }
+    // What the h of the selected side is formed from: the curves of its
+    // view that the scope names.  The side's own curve counts as selected.
+    for (FieldType type : {FieldType::ViewDistance, FieldType::ViewWeight}) {
+      const SideScope& curves = *scope(type);
+      if (!curves.any() || !e.has(fieldKind(type))) continue;
+      const std::vector<patch::Evaluation::ImplicitEntry> view = e.implicitView(chosen.loop, chosen.side);
+      const int previous = (chosen.side + inLoop - 1) % inLoop, next = (chosen.side + 1) % inLoop;
+      for (std::size_t k = 0; k < view.size(); ++k) {
+        // (All the sides of a hole have the one circle.)
+        const bool sameLoop = view[k].loop == chosen.loop;
+        const bool own = sameLoop && (chosen.loop > 0 || view[k].side == chosen.side);
+        const bool shown = curves.all || (curves.selected && own) ||
+                           (chosen.loop == 0 && sameLoop &&
+                            ((curves.previous && view[k].side == previous) || (curves.next && view[k].side == next)));
+        if (shown) result.push_back({type, {fieldKind(type), chosen.loop, chosen.side, 0, int(k)}, own});
+      }
+    }
     if (controlBlend && controlPoint &&
         (controlPoint->kind == patch::Handle::Control || controlPoint->kind == patch::Handle::Net) &&
         e.has(patch::FieldId::ControlBlend))
@@ -162,8 +204,8 @@ struct Inspector {
 
   // The levels at which a field of `type` with the given values is drawn:
   // the listed ones, or `count` evenly spaced ones — over [0, 1] for the
-  // parameters, between 0 and the maximum for blends, between the extremes
-  // for the deficiency.
+  // parameters, between 0 and the maximum for blends, distances and
+  // weights, between the extremes for the deficiency.
   std::vector<double> levelsFor(FieldType type, const std::vector<double>& values) const {
     const Levels& chosen = levels(type);
     std::vector<double> listed = parseLevels(chosen.list);

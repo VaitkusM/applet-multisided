@@ -42,6 +42,7 @@ void Multisided::examinedValues(const Examined& x) {
   // One row per side.  Where the blends carry the weights mu: the side's
   // sum without and with them, the latter also as a share of its total.
   const bool mu = !x.sides.empty() && x.sides.front().plain.has_value();
+  const bool distances = !x.sides.empty() && x.sides.front().distance.has_value();
   const double blendTotal = x.blendTotal();
   const auto cell = [number](std::optional<double> value) {
     ImGui::TableNextColumn();
@@ -49,10 +50,11 @@ void Multisided::examinedValues(const Examined& x) {
     else ImGui::TextDisabled("-");
   };
   const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
-  if (ImGui::BeginTable("sides", mu ? 6 : x.hasBlends ? 4 : 3, flags)) {
+  if (ImGui::BeginTable("sides", (mu ? 6 : x.hasBlends ? 4 : 3) + (distances ? 1 : 0), flags)) {
     ImGui::TableSetupColumn("side");
     ImGui::TableSetupColumn("s");
     ImGui::TableSetupColumn("h");
+    if (distances) ImGui::TableSetupColumn("d");
     if (mu) {
       ImGui::TableSetupColumn("no mu");
       ImGui::TableSetupColumn("with mu");
@@ -69,6 +71,7 @@ void Multisided::examinedValues(const Examined& x) {
       ImGui::Text("%d", int(i));
       cell(side.s);
       cell(side.h);
+      if (distances) cell(side.distance);
       if (mu) {
         const auto blendShare = Examined::share(side.blend, blendTotal);
         blendShares += blendShare.value_or(0.0);
@@ -88,6 +91,7 @@ void Multisided::examinedValues(const Examined& x) {
     ImGui::TextUnformatted("sum");
     ImGui::TableNextColumn();
     ImGui::TableNextColumn();
+    if (distances) ImGui::TableNextColumn();
     if (mu) {
       cell(x.plainTotal());
       cell(blendTotal);
@@ -105,6 +109,38 @@ void Multisided::examinedValues(const Examined& x) {
         "points, without and with the weights mu that share the control points\n"
         "near a corner between the two sides meeting there.\n"
         "with mu, norm.: the sum with mu divided by its sum over all sides.");
+  }
+  // Implicit local parameters: what the h of the selected side is formed from.
+  if (!x.view.empty()) {
+    ImGui::Text("h of side %d is formed from", runningIndex(e, {x.viewLoop, x.viewSide}));
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    ImGui::SetItemTooltip(
+        "The curves of the simplified domain as the h of the side selected in the\n"
+        "Inspect tab takes them: its neighbours cut in two at its h-widths, the\n"
+        "far sides nearer by the pullback.\n"
+        "d: the distance from the curve.\n"
+        "w: the weight of the curve as a share of all weights - of a piece of the\n"
+        "perimeter 1 / (d of the curve before it * its d), of a hole 1 / d^2.\n"
+        "h = 1 - (w of the first two rows); of a hole sqrt(1 - w of the hole).\n"
+        "(Before the deformation of the parameters, if there is one.)");
+    if (ImGui::BeginTable("view", 3, flags)) {
+      ImGui::TableSetupColumn("curve");
+      ImGui::TableSetupColumn("d");
+      ImGui::TableSetupColumn("w");
+      ImGui::TableHeadersRow();
+      for (const Examined::Curve& curve : x.view) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        if (curve.entry.loop > 0) ImGui::Text("hole %d", curve.entry.loop);
+        else if (curve.entry.from > 0.0 || curve.entry.to < 1.0)
+          ImGui::Text("side %d [%.3g, %.3g]", curve.entry.side, curve.entry.from, curve.entry.to);
+        else ImGui::Text("side %d", curve.entry.side);
+        cell(curve.distance);
+        cell(curve.weight);
+      }
+      ImGui::EndTable();
+    }
   }
   if (const std::optional<double> deficiency = x.deficiency()) ImGui::Text("Weight deficiency: %.6g", *deficiency);
   if (x.controlBlend) {
@@ -1052,6 +1088,27 @@ void Multisided::inspectTab() {
     if (e.has(patch::FieldId::S)) changed |= scopeRow(kFieldNames[int(FieldType::S)].label, inspector_.s);
     if (e.has(patch::FieldId::SideBlend))
       changed |= scopeRow(kFieldNames[int(FieldType::SideBlend)].label, inspector_.sideBlend);
+    // What the implicit local parameters are formed from.
+    if (e.has(patch::FieldId::Distance)) {
+      changed |= scopeRow(kFieldNames[int(FieldType::Distance)].label, inspector_.distance,
+                          "Implicit parameters: the distance of a point from the side's curve in the\n"
+                          "simplified domain - its straight line or parabola, a hole's circle -,\n"
+                          "measured as Distance in the Patch tab says. s is formed from the\n"
+                          "distances of the two neighbours: d of the previous / (that + d of the next).");
+      changed |= scopeRow(kFieldNames[int(FieldType::ViewDistance)].label, inspector_.viewDistance,
+                          "Implicit parameters: the distances that the h of the SELECTED side is formed\n"
+                          "from - as d-lines, but its neighbours are cut in two at its h-widths, and the\n"
+                          "far sides are nearer by the pullback.\n"
+                          "side: from the side itself; -1, +1: from the pieces of the previous and of\n"
+                          "the next side; all: from every curve, the holes included.");
+      changed |= scopeRow(kFieldNames[int(FieldType::ViewWeight)].label, inspector_.viewWeight,
+                          "Implicit parameters: the weights that the h of the SELECTED side is formed from,\n"
+                          "as shares of their sum: of a piece of the perimeter 1 / (d of the piece before\n"
+                          "it * its d) - the weight of the corner it starts at -, of a hole 1 / d^2, with\n"
+                          "the distances of the row above.\n"
+                          "h = 1 - (w of the side + w of the next piece); of a hole sqrt(1 - w of the hole).\n"
+                          "side, -1, +1, all: the curves, as in the row above.");
+    }
     ImGui::EndTable();
   }
   if (e.has(patch::FieldId::ControlBlend))
@@ -1071,6 +1128,10 @@ void Multisided::inspectTab() {
     changed |= levelControls("s", inspector_.sLevels, levelText_[1]);
     changed |= levelControls("Blends", inspector_.blendLevels, levelText_[2]);
     changed |= levelControls("Deficiency", inspector_.deficiencyLevels, levelText_[3]);
+    if (e.has(patch::FieldId::Distance)) {
+      changed |= levelControls("Distances", inspector_.distanceLevels, levelText_[4]);
+      changed |= levelControls("Weights", inspector_.weightLevels, levelText_[5]);
+    }
     ImGui::TreePop();
   }
 
@@ -1137,6 +1198,12 @@ void Multisided::appearanceSection() {
       look_.fieldColors[int(FieldType::ControlBlend)] = look_.fieldColors[int(FieldType::SideBlend)];
     ImGui::SameLine();
     af::panels::color("deficiency", look_.fieldColors[int(FieldType::Deficiency)]);
+    // Of the implicit local parameters.
+    af::panels::color("d", look_.fieldColors[int(FieldType::Distance)]);
+    ImGui::SameLine();
+    af::panels::color("d for h", look_.fieldColors[int(FieldType::ViewDistance)]);
+    ImGui::SameLine();
+    af::panels::color("w for h", look_.fieldColors[int(FieldType::ViewWeight)]);
 
     // One swatch per side of the model, in the order of the sides.
     ImGui::TextUnformatted("Side colours");
