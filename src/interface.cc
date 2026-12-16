@@ -553,7 +553,8 @@ void Multisided::patchTab() {
       ImGui::BeginDisabled(settings_.deformPerSide);
       changed |= slider("Deformation", settings_.deformValue, kMinDeformValue, kMaxDeformValue);
       ImGui::EndDisabled();
-      ImGui::SetItemTooltip("0: h leaves the middle of a side at half the speed (libcdgbs's default)\n"
+      ImGui::SetItemTooltip("-0.25: h leaves the middle of a side at a quarter of the speed\n"
+                            "0: at half the speed (libcdgbs's default)\n"
                             "0.5: no change\n1: at one and a half times the speed");
       changed |= ImGui::Checkbox("Per side", &settings_.deformPerSide);
       ImGui::SetItemTooltip("A value for every side; then any side can be deformed, whatever its ribbon\n"

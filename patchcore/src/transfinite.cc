@@ -353,6 +353,10 @@ public:
           return 1.0 - std::accumulate(blends.begin(), blends.end(), 0.0);
         };
         break;
+      case FieldId::Distance:
+      case FieldId::ViewDistance:
+      case FieldId::ViewWeight:
+        throw af::Error("this patch type has no such field");  // (see has())
       case FieldId::ControlBlend: {
         if (!indices_.empty()) {
           const auto& barycentric = dynamic_cast<const ParameterizationBarycentric&>(*surface_->parameterization());

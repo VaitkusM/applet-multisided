@@ -302,7 +302,8 @@ selected control point or control vector with its coordinates.
   libcdgbs can make a side's `h` leave the boundary slower or faster in the
   middle of the side — on sides whose ribbons have more control points than
   their degree plus one — which at its own default, 0, halves the
-  cross-derivative there. *Per side* gives every side a value of its own
+  cross-derivative there (the value goes from -0.25, a quarter, through
+  0.5, no change, to 1, one and a half times). *Per side* gives every side a value of its own
   (0.5 leaves it as it is), and then any side can be deformed. A GBS patch absorbs that in its blends; the
   biharmonic surface, which is shaped by the cross-derivatives alone, is
   visibly flatter along such sides with it.

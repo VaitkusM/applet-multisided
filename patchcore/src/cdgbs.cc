@@ -133,7 +133,7 @@ struct Input {
     params.target_length = length / double(count) / settings.resolution;
     params.use_h_widths = settings.hWidths != HWidths::Off;
     // (1/2 is the identity; the library's own default, 0, deforms.)
-    params.deform_value = settings.deformParameters ? std::clamp(settings.deformValue, 0.0, 1.0) : 0.5;
+    params.deform_value = settings.deformParameters ? std::clamp(settings.deformValue, Settings::kMinDeformValue, Settings::kMaxDeformValue) : 0.5;
     params.base_refined_mu = settings.baseRefinedMu;
     params.displacement = settings.displacement;
     // The exterior of a Hybrid GBS patch is the GBS patch whose cross-degree
@@ -537,7 +537,7 @@ private:
   // library's own rule stands (InputParams::deform_value, see rebuild()).
   static void setDeformation(SurfGBS& surf, const Settings& settings) {
     if (!settings.deformParameters || !settings.deformPerSide) return;
-    const double common = std::clamp(settings.deformValue, 0.0, 1.0);
+    const double common = std::clamp(settings.deformValue, Settings::kMinDeformValue, Settings::kMaxDeformValue);
     auto value = settings.deformValues.begin();
     surf.deform_centers.assign(surf.num_loops, {});
     for (std::size_t loop = 0; loop < surf.num_loops; ++loop)
@@ -547,7 +547,7 @@ private:
         // it than its degree plus one.
         const auto& loaded = surf.direction_ribbon(loop, side);
         double h = loaded.numControlPoints()[0] > loaded.basisU().degree() + 1 ? common : 0.5;
-        if (value != settings.deformValues.end()) h = std::clamp(*value++, 0.0, 1.0);
+        if (value != settings.deformValues.end()) h = std::clamp(*value++, Settings::kMinDeformValue, Settings::kMaxDeformValue);
         // (A closed side is never deformed, and the library says so if asked to.)
         if (surf.periodic[loop]) h = 0.5;
         surf.deform_centers[loop].push_back({0.5, h});

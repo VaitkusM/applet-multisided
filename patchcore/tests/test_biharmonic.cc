@@ -276,10 +276,25 @@ TEST_CASE("the deformation of the parameters is a setting, off by default") {
     CHECK(samples::distance(plain->surface.points, Evaluator().evaluate(model, identity)->surface.points) == 0);
     CHECK(samples::distance(plain->surface.points, Evaluator().evaluate(model, faster)->surface.points) > 1e-3 * size);
     // Out of range is clamped, and the value does not count while the setting is off.
-    Settings beyond = on, unused = off;
+    // Below 0 down to -1/4: slower still.
+    Settings beyond = on, unused = off, lowest = on;
     beyond.deformValue = -3;
     unused.deformValue = 0.8;
-    CHECK(samples::distance(deformed->surface.points, Evaluator().evaluate(model, beyond)->surface.points) == 0);
+    lowest.deformValue = -0.25;
+    const auto slowest = Evaluator().evaluate(model, lowest);
+    CHECK(slowest->deformValues == std::vector<double>(8, -0.25));
+    CHECK(samples::distance(deformed->surface.points, slowest->surface.points) > 1e-3 * size);
+    CHECK(samples::distance(slowest->surface.points, Evaluator().evaluate(model, beyond)->surface.points) == 0);
+    for (int i = 0; i < slowest->sides(0); ++i) {
+      // h stays in [0, 1], below the undeformed one, and zero on the side only.
+      const auto h = slowest->field({FieldId::H, 0, i}), h0 = plain->field({FieldId::H, 0, i});
+      REQUIRE(h.size() == h0.size());
+      std::size_t wrong = 0;
+      for (std::size_t v = 0; v < h.size(); ++v)
+        // (To rounding: the library takes h through the deformation spline.)
+        wrong += !(h[v] >= -1e-12 && h[v] <= 1 + 1e-12 && h[v] <= h0[v] + 1e-12 && (h[v] < 1e-12) == (h0[v] < 1e-12));
+      CHECK(wrong == 0);
+    }
     CHECK(samples::distance(plain->surface.points, Evaluator().evaluate(model, unused)->surface.points) == 0);
     Settings invalid = on;
     invalid.deformValue = std::nan("");
@@ -380,6 +395,9 @@ TEST_CASE("the deformation of the parameters, side by side") {
     CHECK(samples::distance(Evaluator().evaluate(model, perSide)->surface.points, one->surface.points) == 0);
     perSide.deformValues = {0.5, 0.2, 0.5, 0.5, 0.5, 0.5, 0.5, 7.0};
     CHECK(Evaluator().evaluate(model, perSide)->deformValues.back() == 1.0);
+    perSide.deformValues = {-0.1, -7.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5};
+    CHECK(Evaluator().evaluate(model, perSide)->deformValues ==
+          std::vector<double>{-0.1, -0.25, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5});
     perSide.deformValues = {0.5, std::nan("")};
     CHECK_THROWS_AS(Evaluator().evaluate(model, perSide), af::Error);
     // The values do not count while either switch is off.

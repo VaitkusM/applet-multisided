@@ -89,9 +89,12 @@ struct Settings {
   /// (> 1/2) in the middle of the side and as before at its ends; 1/2
   /// changes nothing.  At 0, libcdgbs's own default, the cross-derivative
   /// of such a side is halved at its middle — which the blends of a GBS
-  /// patch absorb, and which shapes a biharmonic surface directly.  Off:
+  /// patch absorb, and which shapes a biharmonic surface directly; at the
+  /// lowest value, -1/4, it is a quarter.  Off:
   /// the parameters are the harmonic ones (the library is given 1/2).
-  /// deformValue is clamped to [0, 1]; not-a-number is an error.
+  /// deformValue is clamped to [kMinDeformValue, kMaxDeformValue] = [-1/4, 1]
+  /// (h still increases across the side there); not-a-number is an error.
+  static constexpr double kMinDeformValue = -0.25, kMaxDeformValue = 1.0;
   bool deformParameters = false;
   double deformValue = 0.0;
   /// A deformation value of its own for every side (with deformParameters):

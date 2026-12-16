@@ -297,9 +297,9 @@ Arguments (all optional):
   hWidthRatio: number, 0.25 to 3 - for "automatic": the length ratio
   hWidthValues: list of [previous, next] - for "manual": two numbers from 0.05 to 1 per side
   deformParameters: true or false - curved domain: deform the local parameters (default false)
-  deformValue: number from 0 to 1 - how: 0.5 changes nothing, 0 is the library's own value
+  deformValue: number from -0.25 to 1 - how: 0.5 changes nothing, 0 is the library's own value; below 0.5 h leaves the middle of a side slower (at -0.25 at a quarter of its speed), above faster
   deformPerSide: true or false - use deformValues instead of the one value
-  deformValues: list of numbers from 0 to 1 - one per side; 0.5 leaves a side as it is
+  deformValues: list of numbers from -0.25 to 1 - one per side; 0.5 leaves a side as it is
   baseRefinedMu: true or false - GBS blends: base-refined weights instead of the corner-based ones
   displacement: true or false - GBS blends: displacement evaluation
   depth: integer, 4 to 10 - the types with a template: the depth of the template

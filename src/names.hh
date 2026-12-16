@@ -263,7 +263,8 @@ inline constexpr std::array kControlNetNames{
 inline constexpr double kMinHWidth = 0.05, kMaxHWidth = 1.0;
 inline constexpr double kMinHWidthAngle = 15.0, kMaxHWidthAngle = 90.0;
 inline constexpr double kMinHWidthRatio = 0.25, kMaxHWidthRatio = 3.0;
-inline constexpr double kMinDeformValue = 0.0, kMaxDeformValue = 1.0;
+inline constexpr double kMinDeformValue = patch::Settings::kMinDeformValue,
+                        kMaxDeformValue = patch::Settings::kMaxDeformValue;
 inline constexpr double kMinImplicitPullback = 0.0, kMaxImplicitPullback = 10.0;
 inline constexpr int kMaxIsolines = 30;
 

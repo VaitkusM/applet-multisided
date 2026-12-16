@@ -47,7 +47,7 @@ const char* const kUsage =
     "                       with the distance from a parabola measured this way\n"
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
     "  --deform <v>         the patches over the curved domain: deform the local parameters,\n"
-    "                       0 ... 1 (0.5 changes nothing; default: not deformed)\n"
+    "                       -0.25 ... 1 (0.5 changes nothing; default: not deformed)\n"
     "  --alpha <a>, --beta <b>  constrained ribbons: constant scaling and shearing of\n"
     "                       the cross-derivatives of all sides (default 1, 0)\n"
     "  --place alphabeta|alpha  constrained ribbons: initial placement of the ribbons,\n"
@@ -213,8 +213,8 @@ int run(int argc, char** argv) {
   if (!deform.empty()) {
     char* end = nullptr;
     settings.deformValue = std::strtod(deform.c_str(), &end);
-    if (end == deform.c_str() || *end != 0 || !(settings.deformValue >= 0 && settings.deformValue <= 1))
-      throw af::Error("--deform takes a number from 0 to 1");
+    if (end == deform.c_str() || *end != 0 || !(settings.deformValue >= patch::Settings::kMinDeformValue && settings.deformValue <= patch::Settings::kMaxDeformValue))
+      throw af::Error("--deform takes a number from -0.25 to 1");
     settings.deformParameters = true;
   }
   if (form != "g1" && form != "ng1") throw af::Error("unknown form '" + form + "'");
