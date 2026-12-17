@@ -503,6 +503,10 @@ private:
                                     ? libcdgbs::SimpleDomain::Distance::Radial
                                     : libcdgbs::SimpleDomain::Distance::Algebraic;
       surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);
+      surf->implicit_side_parameter = settings.implicitS == Settings::ImplicitS::Foot
+                                          ? libcdgbs::SimpleDomain::SideParameter::Foot
+                                          : libcdgbs::SimpleDomain::SideParameter::Blended;
+      surf->implicit_foot_softness = std::clamp(settings.implicitFootSoftness, 0.0, Settings::kMaxFootSoftness);
       // The library says on std::cerr when it falls back to the harmonic
       // parameters; Evaluation::implicitParameters tells that, for every
       // evaluation on this domain, so that line is left out of the messages.

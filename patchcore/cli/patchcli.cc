@@ -46,6 +46,9 @@ const char* const kUsage =
     "  --implicit euc|alg|rad  the same: implicit local parameters on the simplified domain,\n"
     "                       with the distance from a parabola measured this way\n"
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
+    "  --foot-s             with --implicit: s of a side mixed with the parameter of its\n"
+    "                       point nearest to the point (default: the blended s alone)\n"
+    "  --foot-softness <x>  with --foot-s: 0 ... 2 (default 0.5)\n"
     "  --deform <v>         the patches over the curved domain: deform the local parameters,\n"
     "                       -0.25 ... 1 (0.5 changes nothing; default: not deformed)\n"
     "  --alpha <a>, --beta <b>  constrained ribbons: constant scaling and shearing of\n"
@@ -113,7 +116,8 @@ int run(int argc, char** argv) {
   int pins = 0;  // of the placement: Evaluator::placeRibbons
   bool constant = false, simpleDomain = false;
   std::string implicit;  // --implicit
-  double pullback = patch::Settings().implicitPullback;
+  double pullback = patch::Settings().implicitPullback, footSoftness = patch::Settings().implicitFootSoftness;
+  bool footS = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto value = [&]() -> std::string {
@@ -133,6 +137,8 @@ int run(int argc, char** argv) {
     else if (arg == "--simple-domain") simpleDomain = true;
     else if (arg == "--implicit") implicit = value();
     else if (arg == "--pullback") pullback = std::atof(value().c_str());
+    else if (arg == "--foot-s") footS = true;
+    else if (arg == "--foot-softness") footSoftness = std::atof(value().c_str());
     else if (arg == "--deform") deform = value();
     else if (arg == "--alpha" || arg == "--beta") {
       (arg == "--alpha" ? alpha : beta) = std::atof(value().c_str());
@@ -209,6 +215,9 @@ int run(int argc, char** argv) {
                                                     : patch::Settings::ImplicitDistance::Radial;
     if (!(pullback >= 0 && pullback <= 10)) throw af::Error("--pullback takes a number from 0 to 10");
     settings.implicitPullback = pullback;
+    if (!(footSoftness >= 0 && footSoftness <= patch::Settings::kMaxFootSoftness)) throw af::Error("--foot-softness takes a number from 0 to 2");
+    settings.implicitS = footS ? patch::Settings::ImplicitS::Foot : patch::Settings::ImplicitS::Blended;
+    settings.implicitFootSoftness = footSoftness;
   }
   if (!deform.empty()) {
     char* end = nullptr;

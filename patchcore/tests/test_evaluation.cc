@@ -1109,6 +1109,120 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
   CHECK_FALSE(fresh(samples::load("cagd86.lop"), polygonal)->has(FieldId::Distance));
 }
 
+TEST_CASE("implicit local parameters: the foot point parameter as s") {
+  using Local = Settings::LocalParameters;
+  using S = Settings::ImplicitS;
+  CHECK(Settings().implicitS == S::Blended);  // the defaults
+  CHECK(Settings().implicitFootSoftness == 0.5);
+  int tried = 0;
+  for (const auto& sample : samples::kSamples) {
+    if (std::find(sample.types.begin(), sample.types.end(), PatchType::CurvedDomainGBS) == sample.types.end()) continue;
+    INFO(std::string(sample.file));
+    const PatchModel model = samples::load(sample.file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    // Without the implicit parameters the choice changes nothing.
+    {
+      Settings harmonic = settings;
+      harmonic.implicitS = S::Foot;
+      CHECK(samples::distance(fresh(model, harmonic)->surface.points, fresh(model, settings)->surface.points) == 0);
+    }
+    settings.localParameters = Local::Implicit;
+    const auto blended = fresh(model, settings);
+    REQUIRE(blended->implicitParameters.has_value());
+    if (!blended->implicitParameters->applied) continue;
+    for (const auto distance : {Settings::ImplicitDistance::Euclidean, Settings::ImplicitDistance::Algebraic,
+                                Settings::ImplicitDistance::Radial}) {
+      CAPTURE(int(distance));
+      Settings plain = settings;
+      plain.implicitDistance = distance;
+      const auto b = fresh(model, plain);
+      Settings footSettings = plain;
+      footSettings.implicitS = S::Foot;
+      const auto e = fresh(model, footSettings);
+      REQUIRE(e->implicitParameters.has_value());
+      REQUIRE(e->implicitParameters->applied);
+      ++tried;
+      // The patch is evaluated and on its boundary curves as before.
+      checkEvaluation(model, footSettings, *e);
+      CHECK(e->domain == b->domain);
+      // h is the same; on the perimeter s is another function, in [0, 1].
+      double changed = 0;
+      for (int i = 0; i < e->sides(0); ++i) {
+        CAPTURE(i);
+        {
+          // (To rounding: the library takes h through the deformation of the
+          // parameters, here the identity, which is evaluated with s.)
+          const auto h = e->field({FieldId::H, 0, i}), hb = b->field({FieldId::H, 0, i});
+          REQUIRE(h.size() == hb.size());
+          double off = 0;
+          for (std::size_t v = 0; v < h.size(); ++v) off = std::max(off, std::abs(h[v] - hb[v]));
+          CHECK(off < 1e-12);
+        }
+        const auto s = e->field({FieldId::S, 0, i}), sb = b->field({FieldId::S, 0, i});
+        REQUIRE(s.size() == e->domain.size());
+        std::size_t outside = 0;
+        for (std::size_t v = 0; v < s.size(); ++v) {
+          outside += !(s[v] >= -1e-12 && s[v] <= 1 + 1e-12);
+          changed = std::max(changed, std::abs(double(s[v]) - double(sb[v])));
+        }
+        CHECK(outside == 0);
+        // On the side itself s is the parameter of its line or parabola: the
+        // samples of the side are at uniform parameters.
+        const auto& own = e->outline[std::size_t(i)];
+        REQUIRE(own.size() >= 2);
+        std::size_t found = 0;
+        double worst = 0, worstBlended = 0;
+        for (std::size_t v = 0; v < e->domain.size(); ++v)
+          for (std::size_t k = 0; k < own.size(); ++k)
+            if (e->domain[v] == own[k]) {
+              ++found;
+              const double u = double(k) / double(own.size() - 1);
+              worst = std::max(worst, std::abs(double(s[v]) - u));
+              worstBlended = std::max(worstBlended, std::abs(double(sb[v]) - u));
+            }
+        CHECK(found >= own.size());
+        CHECK(worst < 1e-12);
+        (void)worstBlended;
+        // On the two neighbours it is the blended s: 0 and 1.
+        const int n = e->sides(0);
+        for (const int neighbour : {(i + n - 1) % n, (i + 1) % n}) {
+          const auto& other = e->outline[std::size_t(neighbour)];
+          for (std::size_t v = 0; v < e->domain.size(); ++v)
+            for (std::size_t k = 0; k < other.size(); ++k)
+              if (e->domain[v] == other[k]) REQUIRE(std::abs(s[v] - sb[v]) < 1e-12);
+        }
+      }
+      CHECK(changed > 1e-3);
+      CHECK(samples::distance(e->surface.points, b->surface.points) > 0);
+      // The softness counts, and is kept within its range.
+      Settings hard = footSettings;
+      hard.implicitFootSoftness = 0.0;
+      CHECK(samples::distance(fresh(model, hard)->surface.points, e->surface.points) > 0);
+      Settings beyond = footSettings, most = footSettings;
+      beyond.implicitFootSoftness = 7.0;
+      most.implicitFootSoftness = Settings::kMaxFootSoftness;
+      CHECK(samples::distance(fresh(model, beyond)->surface.points, fresh(model, most)->surface.points) == 0);
+      beyond.implicitFootSoftness = -3.0;
+      CHECK(samples::distance(fresh(model, beyond)->surface.points, fresh(model, hard)->surface.points) == 0);
+    }
+    // The other patches over the curved domain take it too.
+    for (PatchType type : {PatchType::TemplateGBS, PatchType::CurvedDomainBiharmonic}) {
+      if (std::find(sample.types.begin(), sample.types.end(), type) == sample.types.end()) continue;
+      CAPTURE(int(type));
+      Settings other = samples::settingsFor(type, 8);
+      other.localParameters = Local::Implicit;
+      const auto b = fresh(model, other);
+      other.implicitS = S::Foot;
+      const auto o = fresh(model, other);
+      REQUIRE(o->implicitParameters.has_value());
+      CHECK(o->implicitParameters->applied);
+      checkEvaluation(model, other, *o);
+      CHECK(samples::distance(o->surface.points, b->surface.points) > 0);
+    }
+  }
+  CHECK(tried == 3 * 8);
+}
+
 TEST_CASE("the medial template") {
   const PatchModel model = samples::load("cagd86.gbp");
   Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);

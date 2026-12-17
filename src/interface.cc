@@ -542,6 +542,24 @@ void Multisided::patchTab() {
                               "nearer the farther a point is from the side, so that its h reaches 1 sooner.\n"
                               "2 by default, 0: off. No effect on sides whose h-widths are both 1.\n"
                               "(This is not the drawback of the blend functions.)");
+        static const std::vector<patch::Settings::ImplicitS> kSParameters{patch::Settings::ImplicitS::Blended,
+                                                                          patch::Settings::ImplicitS::Foot};
+        changed |= combo("s parameter", settings_.implicitS, kSParameters, kImplicitSNames);
+        ImGui::SetItemTooltip("What s of a side of the perimeter is:\n"
+                              "Blended: d of the previous side / (that + d of the next side). 0 and 1 on the two\n"
+                              "neighbours, but on the side itself not the parameter of its curve.\n"
+                              "Foot point: that, mixed with the parameter of the point of the side's line or parabola\n"
+                              "that the distance is measured to, by the weight\n"
+                              "d previous * d next / (d previous * d next + d of the side squared):\n"
+                              "on the side s is the parameter of its curve and the s-lines leave it at right angles;\n"
+                              "on the two neighbours it is the blended s. The patch keeps its boundary; its interior\n"
+                              "changes.");
+        if (settings_.implicitS == patch::Settings::ImplicitS::Foot) {
+          changed |= slider("Softness", settings_.implicitFootSoftness, kMinFootSoftness, kMaxFootSoftness);
+          ImGui::SetItemTooltip("Foot point: how softly the foot parameter is kept within the side beyond the normals\n"
+                                "at its ends - over a width of this times the distance from the side. 0 clamps it,\n"
+                                "which leaves a bend in the s-lines along those normals. 0.5 by default.");
+        }
       }
     }
     changed |= ImGui::Checkbox("Deform parameters", &settings_.deformParameters);
@@ -1095,7 +1113,9 @@ void Multisided::inspectTab() {
                           "Implicit parameters: the distance of a point from the side's curve in the\n"
                           "simplified domain - its straight line or parabola, a hole's circle -,\n"
                           "measured as Distance in the Patch tab says. s is formed from the\n"
-                          "distances of the two neighbours: d of the previous / (that + d of the next).");
+                          "distances of the two neighbours: d of the previous / (that + d of the next);\n"
+                          "with the s parameter Foot point, mixed with the parameter of the nearest\n"
+                          "point of the side, the more the smaller the side's own d is.");
       changed |= scopeRow(kFieldNames[int(FieldType::ViewDistance)].label, inspector_.viewDistance,
                           "Implicit parameters: the distances that the h of the SELECTED side is formed\n"
                           "from - as d-lines, but its neighbours are cut in two at its h-widths, and the\n"

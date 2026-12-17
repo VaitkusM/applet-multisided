@@ -202,7 +202,8 @@ selected control point or control vector with its coordinates.
   simplified domain — its straight line or parabola, a hole's circle —, for
   the selected side, its neighbours or all sides (`s` is the distance from
   the previous side over the sum of those from the previous and the next
-  one); *d for h* (brown), the distances as the `h` of the selected side
+  one — with the *s parameter* *Foot point*, mixed with the parameter of
+  the side's nearest point); *d for h* (brown), the distances as the `h` of the selected side
   takes them: from the pieces its neighbours are cut into at its h-widths,
   and for the far sides shortened by the pullback; *w for h* (green), the
   weights of those curves as shares of their sum — of a piece of the
@@ -283,11 +284,25 @@ selected control point or control vector with its coordinates.
   with an h-width below 1 only: the sides beyond the two neighbours count as
   nearer the farther a point is from the side, so that its `h` reaches 1
   sooner (2 by default; 0: off). It has nothing to do with the *drawback* of the blend
-  functions in libcdgbs. The h-widths cut the neighbouring sides as for the
+  functions in libcdgbs. *s parameter* chooses what `s` of a side of the
+  perimeter is: *Blended* (the default), the distance from the previous side
+  over the sum of those from the previous and the next one, which is 0 and 1
+  on the two neighbours but on the side itself not the parameter of its
+  curve; or *Foot point*, that mixed with the parameter of the point of the
+  side's line or parabola that the distance is measured to, by the weight
+  `d previous * d next / (d previous * d next + d of the side^2)`: on the
+  side `s` is then the parameter of its curve and the s-lines leave the side
+  at right angles, on the two neighbours it is the blended `s` as before.
+  *Softness* (0.5 by default) rounds the bend that the s-lines would have
+  along the normals at the ends of a side, where the foot point stops at the
+  end of the side; 0 leaves it. The patch interpolates its boundary either
+  way; its interior differs, and on the samples the *Foot point* surfaces
+  are not the fairer ones — the choice is there for study
+  (`implicitS`, `implicitFootSoftness` of `patch.set`). The h-widths cut the neighbouring sides as for the
   harmonic parameters. Implicit parameters need a perimeter of three sides
   or more and holes without corners (of the samples, `threeloops.mlp` has
   holes with corners); where they cannot be had the harmonic ones are used,
-  with a note. On the perimeter the implicit `s` is not the curve parameter
+  with a note. On the perimeter the implicit `s` (the blended one) is not the curve parameter
   of the boundary samples, so the surface mesh has its boundary vertices on
   the boundary curves but not at the same places as with the harmonic
   parameters. See *Implicit local parameters* in libcdgbs's README.

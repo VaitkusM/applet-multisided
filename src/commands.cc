@@ -167,7 +167,7 @@ Returns:
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
-  simpleDomain, localParameters, implicitDistance, implicitPullback: as patch.set takes them
+  simpleDomain, localParameters, implicitDistance, implicitPullback, implicitS, implicitFootSoftness: as patch.set takes them
   implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones) and problem (why, if they are the harmonic ones)
   simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
@@ -209,6 +209,8 @@ Returns:
         r["localParameters"] = kLocalParameterNames[std::size_t(settings_.localParameters)].key;
         r["implicitDistance"] = kImplicitDistanceNames[std::size_t(settings_.implicitDistance)].key;
         r["implicitPullback"] = settings_.implicitPullback;
+        r["implicitS"] = kImplicitSNames[std::size_t(settings_.implicitS)].key;
+        r["implicitFootSoftness"] = settings_.implicitFootSoftness;
         if (const auto& implicit = evaluation_->implicitParameters)
           r["implicitParameters"] = {{"applied", implicit->applied}, {"problem", implicit->problem}};
         if (const auto& simple = evaluation_->simpleDomain) {
@@ -292,6 +294,8 @@ Arguments (all optional):
   localParameters: "harmonic" or "implicit" - curved domain: the local parameters solved for on the mesh (default), or in closed form from the distances to the curves of the simplified domain, which is then used whatever simpleDomain says; see patch.info's implicitParameters
   implicitDistance: "euclidean", "algebraic" or "radial" - for "implicit": how the distance from a parabolic side is measured (default "radial")
   implicitPullback: number from 0 to 10 - for "implicit", on sides with an h-width below 1: how much nearer the sides beyond the two neighbours count with the distance from the side (default 2; 0: not at all); not the drawback of the blend functions
+  implicitS: "blended" or "foot" - for "implicit": s of a side of the perimeter as the distance from the previous side over the sum of those from the previous and the next (default), or that mixed with the parameter of the point of the side nearest to the point, so that on the side s is the parameter of its curve
+  implicitFootSoftness: number from 0 to 2 - for implicitS "foot": how softly the foot parameter is kept within the side beyond the normals at its ends (default 0.5; 0: clamped)
   hWidths: "off", "automatic" or "manual" - curved domain: how far a side's h reaches along its neighbours
   hWidthAngle: number, 15 to 90 - for "automatic": the turning angle in degrees
   hWidthRatio: number, 0.25 to 3 - for "automatic": the length ratio
@@ -338,6 +342,10 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
                                                                            "distance");
         next.implicitPullback =
             std::clamp(args.value("implicitPullback", next.implicitPullback), kMinImplicitPullback, kMaxImplicitPullback);
+        if (args.contains("implicitS"))
+          next.implicitS = parse<patch::Settings::ImplicitS>(args["implicitS"], kImplicitSNames, "s parameter");
+        next.implicitFootSoftness =
+            std::clamp(args.value("implicitFootSoftness", next.implicitFootSoftness), kMinFootSoftness, kMaxFootSoftness);
         next.deformParameters = args.value("deformParameters", next.deformParameters);
         next.deformValue = std::clamp(args.value("deformValue", next.deformValue), kMinDeformValue, kMaxDeformValue);
         next.deformPerSide = args.value("deformPerSide", next.deformPerSide);

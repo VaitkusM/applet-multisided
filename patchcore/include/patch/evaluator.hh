@@ -145,6 +145,23 @@ struct Settings {
   /// (libcdgbs::SimpleDomain::ParameterOptions::pullback); 0: not at all.
   /// From 0 to 10.  This is not the drawback of the blend functions.
   double implicitPullback = 2.0;
+  /// Implicit parameters: what s of a side of the perimeter is
+  /// (libcdgbs::SimpleDomain::SideParameter).  Blended: the distance from
+  /// the previous side over the sum of those from the previous and the next
+  /// one.  Foot: that, mixed with the parameter of the foot point — the
+  /// point of the side's line or parabola that the distance is measured to
+  /// —, so that on the side s is the parameter of the side's curve and its
+  /// isolines leave the side at right angles, while on the two neighbours it
+  /// stays the blended s, 0 and 1.
+  enum class ImplicitS { Blended, Foot };
+  ImplicitS implicitS = ImplicitS::Blended;
+  /// For ImplicitS::Foot: how softly the foot parameter is kept within the
+  /// side beyond the normals at its ends
+  /// (libcdgbs::SimpleDomain::ParameterOptions::foot_softness); 0: clamped,
+  /// which leaves a bend in s along those normals.  From 0 to
+  /// kMaxFootSoftness.
+  static constexpr double kMaxFootSoftness = 2.0;
+  double implicitFootSoftness = 0.5;
   // TemplateGBS and HybridGBS (the fields of libcdgbs::TemplatePatchOptions).
   /// Depth of the template the patch is built on, 4 to 10; 4 is the lowest
   /// that has interior control points.  For HybridGBS the ribbons are loaded

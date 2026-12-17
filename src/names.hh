@@ -194,6 +194,11 @@ inline constexpr std::array kImplicitDistanceNames{
     Name{"Algebraic", "algebraic"},
     Name{"Radial", "radial"},
 };
+// What the implicit s of a side of the perimeter is.
+inline constexpr std::array kImplicitSNames{
+    Name{"Blended", "blended"},
+    Name{"Foot point", "foot"},
+};
 // What can be drawn under the medial template; patch.show's templateOverlay
 // takes one of these keys ("none": nothing).
 inline constexpr std::array kOverlayNames{
@@ -266,6 +271,7 @@ inline constexpr double kMinHWidthRatio = 0.25, kMaxHWidthRatio = 3.0;
 inline constexpr double kMinDeformValue = patch::Settings::kMinDeformValue,
                         kMaxDeformValue = patch::Settings::kMaxDeformValue;
 inline constexpr double kMinImplicitPullback = 0.0, kMaxImplicitPullback = 10.0;
+inline constexpr double kMinFootSoftness = 0.0, kMaxFootSoftness = patch::Settings::kMaxFootSoftness;
 inline constexpr int kMaxIsolines = 30;
 
 // Limits of the controls of the constrained ribbons.
