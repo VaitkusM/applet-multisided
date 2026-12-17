@@ -164,6 +164,8 @@ Returns:
   handles: integer - the number of control points that can be moved
   transparent: true or false - the surface is transparent (patch.show)
   controlNets: "none", "boundary" or "full" - how much of the control nets is shown, as patch.show takes it
+  mergeSmoothCorners: true or false - as patch.set takes it
+  mergedCorners: integer - how many sides fewer the patch has because smooth corners were merged when its file was read
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
@@ -195,6 +197,8 @@ Returns:
         r["types"] = af::Json::array();
         for (patch::PatchType type : offeredTypes()) r["types"].push_back(kTypeNames[std::size_t(type)].key);
         r["sides"] = sideCount(*evaluation_);
+        r["mergeSmoothCorners"] = mergeSmoothCorners_;
+        r["mergedCorners"] = mergedCorners_;
         r["vertices"] = evaluation_->surface.points.size();
         r["triangles"] = evaluation_->surface.triangles.size();
         r["handles"] = controls_->patchHandles().size();
@@ -289,7 +293,7 @@ Arguments (all optional):
   resolution: integer, 1 to 1000 - how finely the surface is meshed
   domain: "regular", "circular" or "angular" - the polygon of the types over a polygonal domain
   parameterization: "bilinear", "barycentric", "meanValue", "interconnected", "parallel" or "constrainedBarycentric" - as far as the type has it
-  mergeSmoothCorners: true or false - curved domain: treat sides that join smoothly as one
+  mergeSmoothCorners: true or false - how files of ribbons are read: sides that join smoothly as ONE side and a hole without a corner as one closed side (default true). Changing it reads the file of the patch again FIRST - what was edited since it was opened is lost - and the other arguments apply to the patch as read
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
   localParameters: "harmonic" or "implicit" - curved domain: the local parameters solved for on the mesh (default), or in closed form from the distances to the curves of the simplified domain, which is then used whatever simpleDomain says; see patch.info's implicitParameters
   implicitDistance: "euclidean", "algebraic" or "radial" - for "implicit": how the distance from a parabolic side is measured (default "radial")
@@ -323,6 +327,11 @@ Example: {"type": "biharmonic", "resolution": 40}
 Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5, 0.2]})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
+        // How the file is read comes first: it replaces the patch.
+        if (args.contains("mergeSmoothCorners") && args["mergeSmoothCorners"].get<bool>() != mergeSmoothCorners_) {
+          if (!lastFile_) throw af::Error("there is no file to read again");
+          if (!setMergeSmoothCorners(args["mergeSmoothCorners"].get<bool>(), false)) throw af::Error(error_);
+        }
         // Read everything first: a bad request must change nothing.
         patch::Settings next = settings_;
         if (args.contains("type")) next = withType(parse<patch::PatchType>(args["type"], kTypeNames, "patch type"));
@@ -332,7 +341,6 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
         next.resolution = args.value("resolution", next.resolution);
         next.baseRefinedMu = args.value("baseRefinedMu", next.baseRefinedMu);
         next.displacement = args.value("displacement", next.displacement);
-        next.mergeSmoothCorners = args.value("mergeSmoothCorners", next.mergeSmoothCorners);
         next.simpleDomain = args.value("simpleDomain", next.simpleDomain);
         if (args.contains("localParameters"))
           next.localParameters = parse<patch::Settings::LocalParameters>(args["localParameters"], kLocalParameterNames,
@@ -715,7 +723,7 @@ Returns:
   sides: a list with one object per side, described below
   firstHandle: integer - the handle of the first control vector's tip in the object "control points" (they are shown with patch.show {"controlVectors": true})
   handles: list of [side, vector] - handles[k] is handle firstHandle + k
-A side has: loop, side (where it is in the patch) and ribbons (the sides of the file it consists of); unavailable (why it cannot be constrained, or empty); given and constrained (true or false: it came with scalar functions; it is scaled or sheared now); alpha, beta ([min, max] of the functions); degree, knots, alphaCoefficients, betaCoefficients, periodic (the functions as B-splines); crossDegree, ribbonDegree, ribbonColumns (the ribbon the patch is blended from); built, exact, withinTolerance, endDerivativesKept (true or false), maxAngle, meanAngle (degrees) and refinements (how the constrained ribbon came out); vectors: a list with s, base, tip, alpha, beta, corner and fromEnd for each control vector.)",
+A side has: loop, side (where it is in the patch) and ribbons (its running number among the sides of the model, as a list of one); unavailable (why it cannot be constrained, or empty); given and constrained (true or false: it came with scalar functions; it is scaled or sheared now); alpha, beta ([min, max] of the functions); degree, knots, alphaCoefficients, betaCoefficients, periodic (the functions as B-splines); crossDegree, ribbonDegree, ribbonColumns (the ribbon the patch is blended from); built, exact, withinTolerance, endDerivativesKept (true or false), maxAngle, meanAngle (degrees) and refinements (how the constrained ribbon came out); vectors: a list with s, base, tip, alpha, beta, corner and fromEnd for each control vector.)",
       [this](const af::Json&, const af::Arrays&) {
         requirePatch();
         af::Reply reply;

@@ -281,9 +281,8 @@ TEST_CASE("control point blends") {
   SUBCASE("CD-GBS: the blends of a side's control points sum to the side's blend") {
     for (const char* file : {"patch-1.mgbs", "DoubleVB.gbs", "VShape_hole.mgbs"}) {
       INFO(std::string(file));
-      const PatchModel model = samples::load(file);
+      const PatchModel model = samples::loadRaw(file);
       Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 6);
-      settings.mergeSmoothCorners = false;
       const auto e = fresh(model, settings);
       for (std::size_t l = 0; l < model.loops.size(); ++l)
         for (std::size_t i = 0; i < model.loops[l].size(); ++i) {
@@ -312,9 +311,8 @@ TEST_CASE("the blend of a control point is how the patch follows it") {
   const af::Vec3 offset(3, -2, 5);
   const auto check = [&](const char* file, PatchType type, bool merge) {
     INFO(std::string(file));
-    const PatchModel model = samples::load(file);
+    const PatchModel model = merge ? samples::load(file) : samples::loadRaw(file);
     Settings settings = samples::settingsFor(type, 6);
-    settings.mergeSmoothCorners = merge;
     Evaluator evaluator;
     const auto before = evaluator.evaluate(model, settings);
     std::vector<double> sum(before->domain.size(), 1.0);
@@ -577,12 +575,10 @@ TEST_CASE("h-widths are reported per evaluated side") {
       CHECK(off->hWidths == Widths(off->outline.size(), {1.0, 1.0}));
     }
   }
-  // The sides are those of the patch as evaluated: two fewer where smooth corners are merged.
-  const PatchModel smooth = samples::load("pd-pocket.mgbs");
+  // The sides are those of the model: two fewer where smooth corners were merged.
   Settings settings = withHWidths(HWidths::Automatic);
-  CHECK(fresh(smooth, settings)->hWidths.size() == 6);
-  settings.mergeSmoothCorners = false;
-  CHECK(fresh(smooth, settings)->hWidths.size() == 8);
+  CHECK(fresh(samples::load("pd-pocket.mgbs"), settings)->hWidths.size() == 6);
+  CHECK(fresh(samples::loadRaw("pd-pocket.mgbs"), settings)->hWidths.size() == 8);
 }
 
 TEST_CASE("h-widths: the window is where h rises from 0 to 1 along the neighbouring sides") {
@@ -866,11 +862,15 @@ TEST_CASE("the simplified domain: straight lines, parabolas and circles in place
 TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances on the simplified domain") {
   using Local = Settings::LocalParameters;
   using Distance = Settings::ImplicitDistance;
-  int implicit = 0;
-  for (const auto& sample : samples::kSamples) {
+  int implicit = 0, refused = 0;
+  for (const auto& sample : samples::kSamples)
+   // (threeloops.mlp also as it is in the file, every ribbon a side: see below.)
+   for (const bool raw : {false, true}) {
     if (std::find(sample.types.begin(), sample.types.end(), PatchType::CurvedDomainGBS) == sample.types.end()) continue;
+    if (raw && std::string(sample.file) != "threeloops.mlp") continue;
     INFO(std::string(sample.file));
-    const PatchModel model = samples::load(sample.file);
+    CAPTURE(raw);
+    const PatchModel model = raw ? samples::loadRaw(sample.file) : samples::load(sample.file);
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     const auto harmonic = fresh(model, settings);
     CHECK_FALSE(harmonic->implicitParameters.has_value());
@@ -896,9 +896,11 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
       REQUIRE(e->implicitParameters.has_value());
       REQUIRE(e->simpleDomain.has_value());
       CHECK(e->simpleDomain->applied == simple->simpleDomain->applied);
-      // The holes of threeloops.mlp have corners: harmonic parameters, on
-      // the simplified domain, with the reason.
-      const bool expected = std::string(sample.file) != "threeloops.mlp";
+      // The holes of threeloops.mlp are four ribbons each that join smoothly:
+      // merged into closed sides they have the implicit parameters; as they
+      // are in the file they are holes with corners: harmonic parameters,
+      // on the simplified domain, with the reason.
+      const bool expected = !raw;
       CHECK(e->implicitParameters->applied == expected);
       CHECK(e->implicitParameters->problem.empty() == expected);
       CHECK((e->warning.find("No implicit parameters") == std::string::npos) == expected);
@@ -909,6 +911,7 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
       if (!expected) {
         CHECK_FALSE(e->has(FieldId::Distance));  // only with the implicit parameters in effect
         CHECK(samples::distance(e->surface.points, simple->surface.points) == 0);
+        ++refused;
         continue;
       }
       ++implicit;
@@ -1091,7 +1094,8 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
       checkEvaluation(model, other, *o);
     }
   }
-  CHECK(implicit == 3 * 8);
+  CHECK(implicit == 3 * 9);
+  CHECK(refused == 3);
   // DoubleVB has narrowed windows and eight sides: there the pullback counts.
   {
     const PatchModel model = samples::load("DoubleVB.gbs");
@@ -1220,7 +1224,7 @@ TEST_CASE("implicit local parameters: the foot point parameter as s") {
       CHECK(samples::distance(o->surface.points, b->surface.points) > 0);
     }
   }
-  CHECK(tried == 3 * 8);
+  CHECK(tried == 3 * 9);
 }
 
 TEST_CASE("the medial template") {

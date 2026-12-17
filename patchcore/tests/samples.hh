@@ -60,7 +60,14 @@ inline std::string read(const std::string& file) {
   return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-inline patch::PatchModel load(const std::string& file) { return patch::load(read(file), af::formatOf(file)); }
+/// The file as it is: every ribbon a side.
+inline patch::PatchModel loadRaw(const std::string& file) { return patch::load(read(file), af::formatOf(file)); }
+/// The file as the applet opens it by default: smooth corners merged.
+inline patch::PatchModel load(const std::string& file) {
+  patch::PatchModel model = loadRaw(file);
+  patch::mergeSmoothCorners(model);
+  return model;
+}
 
 inline af::Vec3 vec(const Geometry::Point3D& p) { return {p[0], p[1], p[2]}; }
 inline Geometry::Point3D point(const af::Vec3& p) { return {p.x(), p.y(), p.z()}; }

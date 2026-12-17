@@ -113,11 +113,6 @@ struct Settings {
   // (The fields of libcdgbs::SurfGBS::InputParams of the same names.)
   bool baseRefinedMu = true;       ///< corner weights refined from the base patch (false: on the ribbon's own columns)
   bool displacement = false;       ///< Displacement GBS: base patch plus the displacements of the ribbons
-  /// Treat sides of loop 0 that join smoothly as one side.  Only if all its
-  /// sides are Bezier ribbons of one degree and one number of rows.  At such
-  /// a joint the merged side has the control points of the earlier side, so
-  /// rows >= 1 of the later side's column 0 have no effect.
-  bool mergeSmoothCorners = true;
   /// The simplified domain of libcdgbs (SimpleDomain.hpp) in place of the
   /// curved one: every side of the perimeter becomes the straight line
   /// between its ends or, where it curves into the domain by enough, a
@@ -302,9 +297,9 @@ std::vector<ParamType> parameterizations(PatchType type);
 Settings defaults(const PatchModel& model);
 
 /// A scalar function on the patch.  `side` counts the sides of the evaluated
-/// patch (Evaluation::sides), which are those of the model unless
-/// Settings::mergeSmoothCorners merged some; `row` and `column` are used by
-/// ControlBlend only.
+/// patch (Evaluation::sides), which are those of the model (smooth corners
+/// are merged in the model, when a file is read: patch::mergeSmoothCorners);
+/// `row` and `column` are used by ControlBlend only.
 struct FieldId {
   enum Kind {
     /// Parameter along the side: 0 at its start, 1 at its end.
@@ -493,8 +488,8 @@ struct Evaluation {
   /// The types overCurvedDomain(): the h-widths in effect (see HWidths), {towards the
   /// previous side, towards the next side} per evaluated side in the order of
   /// `outline` ({1, 1} everywhere when they are off); empty for the other
-  /// types.  On a neighbour that Settings::mergeSmoothCorners merged from n
-  /// sides, libcdgbs moreover ends the window with the neighbour's first
+  /// types.  On a neighbour that was merged from n sides at smooth corners
+  /// (patch::mergeSmoothCorners), libcdgbs moreover ends the window with the neighbour's first
   /// (last) part: there the window is the smaller of the width and 1 / n,
   /// which these values do not show.
   std::vector<std::array<double, 2>> hWidths;

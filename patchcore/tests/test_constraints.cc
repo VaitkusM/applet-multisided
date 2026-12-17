@@ -85,7 +85,9 @@ std::function<void(SurfGBS&)> constraintsOf(const PatchModel& model) {
       for (std::size_t side = 0; side < surf.ribbons[loop].size(); ++side) {
         std::vector<libcdgbs::RibbonScalars> pieces;
         std::size_t degree = 3;
-        for (std::size_t input : surf.side_inputs[loop][side]) {
+        // (A model that was merged when it was read has the library's sides.)
+        const bool same = model.loops[loop].size() == surf.ribbons[loop].size();
+        for (std::size_t input : same ? std::vector<std::size_t>{side} : surf.side_inputs[loop][side]) {
           const std::size_t index = first + input;
           pieces.push_back(toLib(index < model.constraints.size() ? model.constraints[index] : Scalars{}));
           if (!pieces.back().empty()) degree = pieces.back().degree;
@@ -206,12 +208,11 @@ const char* const kTwoRowFiles[] = {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.
 TEST_CASE("constraints: a patch as loaded has none, and control vectors on its ribbons") {
   for (const char* file : kTwoRowFiles) {
     INFO(std::string(file));
-    const PatchModel model = samples::load(file);
+    const PatchModel model = samples::loadRaw(file);  // (every ribbon a side)
     CHECK(model.constraints.empty());
     for (PatchType type : {PatchType::CurvedDomainGBS, PatchType::TemplateGBS, PatchType::HybridGBS}) {
       CAPTURE(int(type));
       Settings settings = samples::settingsFor(type, 8);
-      settings.mergeSmoothCorners = false;
       if (type == PatchType::HybridGBS) settings.patchDepth = hybridDepth(model);
       const auto e = Evaluator().evaluate(model, settings);
       REQUIRE(e->constraints.size() == e->outline.size());
@@ -492,9 +493,8 @@ TEST_CASE("constraints: edited patches evaluate as libcdgbs evaluates them, in b
       CAPTURE(int(test.type));
       CAPTURE(test.merge);
       CAPTURE(int(form));
-      PatchModel model = samples::load(test.file);
+      PatchModel model = test.merge ? samples::load(test.file) : samples::loadRaw(test.file);
       Settings settings = samples::settingsFor(test.type, 8);
-      settings.mergeSmoothCorners = test.merge;
       settings.constraintForm = form;
       settings.ng1Refinements = 3;  // enough for the tolerance, which is checked below
       settings.patchDepth = 4;
@@ -845,8 +845,8 @@ TEST_CASE("constraints: constant scalars on every side") {
     }
     // Every ribbon is sheared: its far row moved along the side, the boundary not.
     const auto strips = e->ribbonSurfaces(1.0, 5, 2);
-    REQUIRE(strips.size() == 8);
-    for (std::size_t ribbon = 0; ribbon < 8; ++ribbon)
+    REQUIRE(strips.size() == 6);
+    for (std::size_t ribbon = 0; ribbon < 6; ++ribbon)
       for (std::size_t i = 0; i < 5; ++i) {
         CHECK((strips[ribbon].points[i] - plain[ribbon].points[i]).norm() < 1e-9 * size);
         CHECK((strips[ribbon].points[5 + i] - plain[ribbon].points[5 + i]).norm() > 1e-4 * size);
@@ -857,94 +857,55 @@ TEST_CASE("constraints: constant scalars on every side") {
 }
 
 TEST_CASE("constraints: sides merged at smooth corners") {
+  // Smooth corners are merged when the file is read: the model has the
+  // merged sides, and the constraints are theirs.
+  const PatchModel raw = samples::loadRaw("pd-pocket.mgbs");
   const PatchModel original = samples::load("pd-pocket.mgbs");
+  REQUIRE(raw.loops[0].size() == 8);
+  REQUIRE(original.loops[0].size() == 6);
+  CHECK(original.loops[0][1].segments == 3);  // sides 1, 2 and 3 of the file
+  CHECK(original.loops[0][1].columns() == 10);  // three cubic pieces, C0 at the joints
+  CHECK(original.constraints.empty());
   Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
   Evaluator evaluator;
   const auto before = evaluator.evaluate(original, settings);
   const double size = sizeOf(*before);
   REQUIRE(before->constraints.size() == 6);
-  CHECK(before->constraintStructure != sideStructure(original));
-  // Sides 1, 2 and 3 of the model are side 1 of the patch.
+  CHECK(before->constraintStructure == sideStructure(original));
   const Evaluation::Constraint& merged = before->constraints[1];
   CHECK(merged.ribbon == 1);
-  CHECK(before->constraints[2].ribbon == 4);
-  REQUIRE(merged.vectors.size() == 10);  // three cubic pieces, C0 at the joints
+  CHECK(before->constraints[2].ribbon == 2);
+  REQUIRE(merged.vectors.size() == 10);
+  // The patch is the one libcdgbs makes of the file, merging by itself.
+  CHECK(samples::distance(before->surface.points, reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, {}).points) <
+        1e-9 * size);
 
-  SUBCASE("its control vectors, and its ribbon in three parts") {
+  SUBCASE("its control vectors, and its ribbon") {
     PatchModel model = original;
     // A vector of the middle piece.
     const Evaluation::ControlVector& v = merged.vectors[4];
     CHECK(v.s == doctest::Approx(1.0 / 3 + 1.0 / 9));
     const af::Vec3 target = scaled(v, 1.5);
     moveControlVector(model, *before, 1, 4, target);
+    REQUIRE(model.constraints.size() == 6);  // per side of the model, which is the merged one
+    CHECK(model.constraintStructure == sideStructure(model));
+    for (std::size_t side = 0; side < 6; ++side) CHECK(model.constraints[side].empty() == (side != 1));
     const auto after = evaluator.evaluate(model, settings, Change::Interior);
     CHECK(after->warning.empty());
     CHECK((after->constraints[1].vectors[4].tip - target).norm() < 1e-9 * size);
     const Reference expected = reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, constraintsOf(model));
     CHECK(samples::distance(after->surface.points, expected.points) < 1e-9 * size);
-    // The ribbons of the three sides of the model are the three parts of
-    // the constrained ribbon: continuous, and through the moved vector
-    // (the middle part has s = 1/3 + t/3: the vector is at t = 1/3).
-    const int along = 10;
+    // One ribbon per side of the model, through the moved vector.
+    const int along = 28;
     const auto strips = after->ribbonSurfaces(1.0, along, 2);
     const auto plain = before->ribbonSurfaces(1.0, along, 2);
-    REQUIRE(strips.size() == 8);
-    for (std::size_t ribbon = 1; ribbon < 3; ++ribbon)
-      for (std::size_t row = 0; row < 2; ++row)
-        CHECK((strips[ribbon].points[row * along + along - 1] - strips[ribbon + 1].points[row * along]).norm() <
-              1e-9 * size);
-    CHECK((strips[2].points[std::size_t(along + 3)] - target).norm() < 1e-9 * size);
-    // Away from the edit the constrained ribbon is the given one.
-    CHECK(samples::distance(strips[1].points, plain[1].points) < 1e-9 * size);
-    CHECK(samples::distance(strips[3].points, plain[3].points) < 1e-9 * size);
-    CHECK(samples::distance(strips[2].points, plain[2].points) > 1e-3 * size);
-    for (std::size_t ribbon : {0u, 4u, 5u, 6u, 7u})
+    REQUIRE(strips.size() == 6);
+    CHECK(samples::distance(strips[1].points, plain[1].points) > 1e-3 * size);
+    for (std::size_t ribbon : {0u, 2u, 3u, 4u, 5u})
       CHECK(samples::distance(strips[ribbon].points, plain[ribbon].points) == 0);
-
-    SUBCASE("the constraints are those of the model's sides: they stay when the sides are not merged") {
-      // Kept per side of the model: the edit of the merged side is in its middle one.
-      REQUIRE(model.constraints.size() == 8);
-      CHECK(model.constraintStructure == sideStructure(model));
-      for (std::size_t ribbon = 0; ribbon < 8; ++ribbon) CHECK(model.constraints[ribbon].empty() == (ribbon < 1 || ribbon > 3));
-      CHECK(toLib(model.constraints[1]).isIdentity());
-      CHECK(toLib(model.constraints[3]).isIdentity());
-      CHECK_FALSE(toLib(model.constraints[2]).isIdentity());
-
-      settings.mergeSmoothCorners = false;
-      const auto unmerged = evaluator.evaluate(model, settings);
-      CHECK(unmerged->warning.empty());
-      REQUIRE(unmerged->constraints.size() == 8);
-      for (std::size_t side = 0; side < 8; ++side) CHECK(unmerged->constraints[side].constrained == (side == 2));
-      // The same control vector, now the second of side 2 (s = 1/3 there).
-      REQUIRE(unmerged->constraints[2].vectors.size() == 4);
-      CHECK(unmerged->constraints[2].vectors[1].s == doctest::Approx(1.0 / 3));
-      CHECK((unmerged->constraints[2].vectors[1].tip - target).norm() < 1e-9 * size);
-      CHECK(samples::distance(unmerged->surface.points, Evaluator().evaluate(original, settings)->surface.points) >
-            1e-4 * size);
-      const Reference separate = reference(samples::path("pd-pocket.mgbs"), settings.resolution, [] {
-        SurfGBS::InputParams params;
-        params.merge_smooth_corners = false;
-        return params;
-      }(), constraintsOf(model));
-      CHECK(samples::distance(unmerged->surface.points, separate.points) < 1e-9 * size);
-
-      // An edit there, and merged again: both edits are in the merged side.
-      PatchModel again = model;
-      setControlValues(again, *unmerged, 3, 0.5, 1.2, 0.0);
-      CHECK(again.constraints[2] == model.constraints[2]);
-      CHECK_FALSE(toLib(again.constraints[3]).isIdentity());
-      settings.mergeSmoothCorners = true;
-      const auto merged = evaluator.evaluate(again, settings);
-      CHECK(merged->warning.empty());
-      REQUIRE(merged->constraints.size() == 6);
-      const libcdgbs::RibbonScalars joined = toLib(merged->constraints[1].scalars);
-      CHECK(joined.alphaAt(1.0 / 3 + 1.0 / 9) == doctest::Approx(1.5).epsilon(1e-9));       // the first edit
-      CHECK(joined.alphaAt(2.0 / 3 + 0.5 / 3) == doctest::Approx(1.2).epsilon(1e-9));       // the second, at s = 0.5 of the third part
-      CHECK((merged->constraints[1].vectors[4].tip - target).norm() < 1e-9 * size);
-    }
   }
-  SUBCASE("constraints of the model's own sides are joined") {
-    // Bezier functions on the sides of the model, as an .ngbs file gives them.
+  SUBCASE("constraints of the file's sides are joined when the corners are merged") {
+    // Bezier functions on the sides of the file, as an .ngbs file gives them.
     const auto bezier = [](std::vector<double> alpha) {
       Scalars scalars;
       scalars.knots = {0, 0, 0, 0, 1, 1, 1, 1};
@@ -952,58 +913,69 @@ TEST_CASE("constraints: sides merged at smooth corners") {
       scalars.beta.assign(4, 0.0);
       return scalars;
     };
-    PatchModel model = original;
-    model.constraints.resize(8);
-    model.constraints[2] = bezier({1.0, 1.3, 1.3, 1.0});  // the middle one of the merged three
-    model.constraints[5] = bezier({1.0, 0.8, 0.8, 1.0});  // a side by itself: side 3 of the patch
-    model.constraintStructure = sideStructure(model);
+    PatchModel file = raw;
+    file.constraints.resize(8);
+    file.constraints[2] = bezier({1.0, 1.3, 1.3, 1.0});  // the middle one of the three that merge
+    file.constraints[5] = bezier({1.0, 0.8, 0.8, 1.0});  // a side by itself: side 3 of the merged model
+    file.constraintStructure = sideStructure(file);
+    PatchModel model = file;
+    std::string note;
+    CHECK(mergeSmoothCorners(model, &note) == 2);
+    CHECK(note.empty());
+    REQUIRE(model.loops[0].size() == 6);
+    REQUIRE(model.constraints.size() == 6);
+    CHECK(model.constraintStructure == sideStructure(model));
+    for (std::size_t side = 0; side < 6; ++side) CHECK(model.constraints[side].empty() == (side != 1 && side != 3));
+    CHECK(model.constraints[1].alpha == std::vector<double>{1, 1, 1, 1, 1.3, 1.3, 1, 1, 1, 1});
+    CHECK(model.constraints[3] == file.constraints[5]);
     const auto e = evaluator.evaluate(model, settings);
     CHECK(e->warning.empty());
     REQUIRE(e->constraints.size() == 6);
     for (std::size_t side = 0; side < 6; ++side) CHECK(e->constraints[side].constrained == (side == 1 || side == 3));
-    CHECK(e->constraints[1].scalars.alpha == std::vector<double>{1, 1, 1, 1, 1.3, 1.3, 1, 1, 1, 1});
-    CHECK(e->constraints[3].scalars == model.constraints[5]);
+    CHECK(e->constraints[1].scalars == model.constraints[1]);
     // As the library joins them.
     const Reference expected = reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, [&](SurfGBS& surf) {
       libcdgbs::RibbonScalars joined;
       const libcdgbs::RibbonScalars one = toLib(bezier({1, 1, 1, 1}));
-      REQUIRE(libcdgbs::joinScalars({one, toLib(model.constraints[2]), one}, joined));
+      REQUIRE(libcdgbs::joinScalars({one, toLib(file.constraints[2]), one}, joined));
       REQUIRE(surf.set_constraint(0, 1, joined));
-      REQUIRE(surf.set_constraint(0, 3, toLib(model.constraints[5])));
+      REQUIRE(surf.set_constraint(0, 3, toLib(file.constraints[5])));
     });
     CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
-    // Unmerged, each side has its own.
-    settings.mergeSmoothCorners = false;
-    const auto unmerged = evaluator.evaluate(model, settings);
+    // Not merged, each side of the file has its own.
+    const auto unmerged = evaluator.evaluate(file, settings);
     CHECK(unmerged->warning.empty());
+    REQUIRE(unmerged->constraints.size() == 8);
     for (std::size_t side = 0; side < 8; ++side) {
       CHECK(unmerged->constraints[side].constrained == (side == 2 || side == 5));
-      if (side == 2 || side == 5) CHECK(unmerged->constraints[side].scalars == model.constraints[side]);
+      if (side == 2 || side == 5) CHECK(unmerged->constraints[side].scalars == file.constraints[side]);
     }
-    settings.mergeSmoothCorners = true;
+    const Reference separate = reference(samples::path("pd-pocket.mgbs"), settings.resolution, [] {
+      SurfGBS::InputParams params;
+      params.merge_smooth_corners = false;
+      return params;
+    }(), constraintsOf(file));
+    CHECK(samples::distance(unmerged->surface.points, separate.points) < 1e-9 * size);
 
     SUBCASE("an edit of another side leaves them as they are") {
       PatchModel edited = model;
       setControlValues(edited, *e, 0, 0.5, 1.2, 0.0);
       CHECK(edited.constraintStructure == sideStructure(edited));
-      REQUIRE(edited.constraints.size() == 8);
+      REQUIRE(edited.constraints.size() == 6);
       CHECK_FALSE(edited.constraints[0].empty());
-      CHECK(edited.constraints[2] == model.constraints[2]);
-      CHECK(edited.constraints[5] == model.constraints[5]);
+      CHECK(edited.constraints[1] == model.constraints[1]);
+      CHECK(edited.constraints[3] == model.constraints[3]);
       const auto after = evaluator.evaluate(edited, settings, Change::Interior);
       CHECK(after->warning.empty());
       CHECK(after->constraints[0].constrained);
       CHECK(after->constraints[1].scalars == e->constraints[1].scalars);
     }
-    SUBCASE("an edit of the merged side is split over its sides, and joins to the same again") {
+    SUBCASE("an edit of the merged side changes its own functions") {
       PatchModel edited = model;
       const Evaluation::ControlVector& v = e->constraints[1].vectors[7];  // in the third part
       moveControlVector(edited, *e, 1, 7, scaled(v, 1.4));
-      REQUIRE(edited.constraints.size() == 8);
-      CHECK(edited.constraints[1].empty() == false);           // the three parts are written, each as its own functions
-      CHECK(toLib(edited.constraints[1]).isIdentity());
-      CHECK_FALSE(toLib(edited.constraints[3]).isIdentity());
-      CHECK(edited.constraints[5] == model.constraints[5]);
+      REQUIRE(edited.constraints.size() == 6);
+      CHECK(edited.constraints[3] == model.constraints[3]);
       const auto after = evaluator.evaluate(edited, settings, Change::Interior);
       CHECK(after->warning.empty());
       CHECK((after->constraints[1].vectors[7].tip - scaled(v, 1.4)).norm() < 1e-9 * size);
@@ -1013,25 +985,44 @@ TEST_CASE("constraints: sides merged at smooth corners") {
       CHECK(samples::distance(after->surface.points, expected2.points) < 1e-9 * size);
     }
     SUBCASE("functions with interior knots are joined as well") {
-      model.constraints[2].knots = {0, 0, 0, 0, 0.5, 1, 1, 1, 1};
-      model.constraints[2].alpha = {1.0, 1.3, 1.3, 1.3, 1.0};
-      model.constraints[2].beta.assign(5, 0.0);
-      const auto knotted = evaluator.evaluate(model, settings);
-      CHECK(knotted->warning.empty());
-      CHECK(knotted->constraints[1].constrained);
-      CHECK(toLib(knotted->constraints[1].scalars).alphaAt(0.5) == doctest::Approx(toLib(model.constraints[2]).alphaAt(0.5)));
+      file.constraints[2].knots = {0, 0, 0, 0, 0.5, 1, 1, 1, 1};
+      file.constraints[2].alpha = {1.0, 1.3, 1.3, 1.3, 1.0};
+      file.constraints[2].beta.assign(5, 0.0);
+      PatchModel knotted = file;
+      CHECK(mergeSmoothCorners(knotted, &note) == 2);
+      CHECK(note.empty());
+      REQUIRE(knotted.constraints.size() == 6);
+      CHECK(toLib(knotted.constraints[1]).alphaAt(0.5) == doctest::Approx(toLib(file.constraints[2]).alphaAt(0.5)));
+      const auto shown = evaluator.evaluate(knotted, settings);
+      CHECK(shown->warning.empty());
+      CHECK(shown->constraints[1].constrained);
     }
-    SUBCASE("functions of different degrees cannot be joined: the side stays as it is, with a note") {
-      model.constraints[1] = bezier({1.0, 1.1, 1.1, 1.0});
-      model.constraints[2].degree = 2;
-      model.constraints[2].knots = {0, 0, 0, 1, 1, 1};
-      model.constraints[2].alpha = {1.0, 1.3, 1.0};
-      model.constraints[2].beta.assign(3, 0.0);
-      const auto refused = evaluator.evaluate(model, settings);
-      CHECK(refused->warning.find("cannot be joined") != std::string::npos);
-      CHECK_FALSE(refused->constraints[1].constrained);
-      CHECK(refused->constraints[3].constrained);
+    SUBCASE("functions of different degrees cannot be joined: the side has its ribbons as they are, with a note") {
+      file.constraints[1] = bezier({1.0, 1.1, 1.1, 1.0});
+      file.constraints[2].degree = 2;
+      file.constraints[2].knots = {0, 0, 0, 1, 1, 1};
+      file.constraints[2].alpha = {1.0, 1.3, 1.0};
+      file.constraints[2].beta.assign(3, 0.0);
+      PatchModel refused = file;
+      CHECK(mergeSmoothCorners(refused, &note) == 2);
+      CHECK(note.find("cannot be joined") != std::string::npos);
+      REQUIRE(refused.constraints.size() == 6);
+      CHECK(refused.constraints[1].empty());
+      CHECK(refused.constraints[3] == file.constraints[5]);  // the other side keeps its own
+      const auto shown = evaluator.evaluate(refused, settings);
+      CHECK_FALSE(shown->constraints[1].constrained);
+      CHECK(shown->constraints[3].constrained);
     }
+  }
+  SUBCASE("constraints that belong to other sides are not carried over") {
+    PatchModel file = raw;
+    file.constraints.resize(8);
+    file.constraints[2].knots = {0, 0, 0, 0, 1, 1, 1, 1};
+    file.constraints[2].alpha = {1.0, 1.3, 1.3, 1.0};
+    file.constraints[2].beta.assign(4, 0.0);
+    file.constraintStructure = sideStructure(file) + 1;
+    CHECK(mergeSmoothCorners(file) == 2);
+    CHECK(file.constraints.empty());
   }
 }
 

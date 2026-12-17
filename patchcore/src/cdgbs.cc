@@ -105,6 +105,129 @@ std::vector<std::vector<af::Vec3>> boundaryCurves(const PatchModel& model, int s
   return curves;
 }
 
+int mergeSmoothCorners(PatchModel& model, std::string* note) {
+  if (note) note->clear();
+  if (model.net || model.spatch || model.loops.empty()) return 0;
+  std::size_t before = 0;
+  Ribbons ribbons;
+  std::vector<std::vector<std::size_t>> crossDegrees;
+  std::vector<bool> closedLoops;
+  for (const auto& loop : model.loops) {
+    if (loop.empty()) return 0;
+    auto& ribbons_ = ribbons.emplace_back();
+    auto& degrees = crossDegrees.emplace_back();
+    for (const Side& side : loop) {
+      if (side.rows.size() < 2 || side.columns() == 0) return 0;
+      ribbons_.push_back(toRibbon(side));
+      degrees.push_back(std::size_t(side.crossDegree));
+      ++before;
+    }
+    closedLoops.push_back(loop[0].closed);
+  }
+  // The library merges as it loads; nothing else of it is used here.
+  SurfGBS surf;
+  SurfGBS::InputParams params;
+  params.merge_smooth_corners = true;
+  {
+    Quiet quiet;
+    if (!surf.load_ribbons(ribbons, params, crossDegrees, nullptr, closedLoops)) return 0;
+  }
+  std::size_t after = 0;
+  bool closedNow = false;
+  for (std::size_t loop = 0; loop < surf.ribbons.size(); ++loop) {
+    after += surf.ribbons[loop].size();
+    closedNow = closedNow || (surf.periodic_ribbon[loop] && !closedLoops[loop]);
+  }
+  if (surf.ribbons.size() != model.loops.size() || (after == before && !closedNow)) return 0;
+
+  std::ostringstream notes;
+  const bool constrained =
+      std::any_of(model.constraints.begin(), model.constraints.end(), [](const Scalars& c) { return !c.empty(); }) &&
+      model.constraintStructure == sideStructure(model);
+  const auto given = [&](std::size_t index) {
+    return constrained && index < model.constraints.size() ? model.constraints[index] : Scalars{};
+  };
+  std::vector<std::vector<Side>> loops;
+  std::vector<Scalars> constraints;
+  std::size_t first = 0, running = 0;  // of the model's sides of the loop; of the merged side
+  for (std::size_t loop = 0; loop < surf.ribbons.size(); first += model.loops[loop].size(), ++loop) {
+    auto& sides = loops.emplace_back();
+    const bool closed = surf.periodic_ribbon[loop];
+    for (std::size_t s = 0; s < surf.ribbons[loop].size(); ++s, ++running) {
+      const SurfGBS::Ribbon& ribbon = surf.ribbons[loop][s];
+      const std::vector<std::size_t>& inputs = surf.side_inputs[loop][s];
+      const Side& head = model.loops[loop][inputs.front()];
+      Side side;
+      side.degree = int(ribbon.basisU().degree());
+      side.closed = closed;
+      side.crossDegree = loop < surf.input_deg_h.size() && s < surf.input_deg_h[loop].size()
+                             ? int(surf.input_deg_h[loop][s])
+                             : head.crossDegree;
+      side.multiplier = head.multiplier;
+      if (inputs.size() == 1) side.handler = head.handler;
+      side.segments = int(surf.num_segments[loop][s]);
+      const std::size_t rows = ribbon.numControlPoints()[1];
+      side.rows.resize(rows);
+      if (closed) {
+        Geometry::DoubleVector knots;
+        Geometry::PointVector points;  // the distinct columns, one after the other
+        SurfGBS::periodicRibbonData(ribbon, knots, points);
+        side.knots.assign(knots.begin(), knots.end());
+        for (std::size_t c = 0; c * rows < points.size(); ++c)
+          for (std::size_t r = 0; r < rows; ++r) side.rows[r].push_back(fromGeom(points[c * rows + r]));
+      } else {
+        const auto& knots = ribbon.basisU().knots();
+        side.knots.assign(knots.begin(), knots.end());
+        for (std::size_t c = 0; c < ribbon.numControlPoints()[0]; ++c)
+          for (std::size_t r = 0; r < rows; ++r) side.rows[r].push_back(fromGeom(ribbon.controlPoint(c, r)));
+      }
+      sides.push_back(std::move(side));
+
+      // The scalar functions: those of the one side, or of the sides joined.
+      std::vector<libcdgbs::RibbonScalars> pieces;
+      std::size_t degree = 0;
+      bool any = false;
+      for (std::size_t input : inputs) {
+        pieces.push_back(toLib(given(first + input)));
+        if (!any && !pieces.back().empty()) degree = pieces.back().degree;
+        any = any || !pieces.back().empty();
+      }
+      Scalars scalars;
+      if (any && pieces.size() == 1) {
+        scalars = given(first + inputs.front());
+      } else if (any) {
+        for (libcdgbs::RibbonScalars& piece : pieces)
+          if (piece.empty()) piece = identityPiece(degree);
+        libcdgbs::RibbonScalars joined;
+        if (closed)
+          notes << "Side " << running << ": the alpha/beta functions of the sides merged into this closed side are "
+                << "not joined; it has its ribbons as they are.\n";
+        else if (libcdgbs::joinScalars(pieces, joined))
+          scalars = fromLib(joined);
+        else
+          notes << "Side " << running << ": the alpha/beta functions of the sides merged into it cannot be "
+                << "joined (they need one degree); it has its ribbons as they are.\n";
+      }
+      constraints.push_back(std::move(scalars));
+    }
+  }
+  model.loops = std::move(loops);
+  if (std::any_of(constraints.begin(), constraints.end(), [](const Scalars& c) { return !c.empty(); })) {
+    model.constraints = std::move(constraints);
+    model.constraintStructure = sideStructure(model);
+  } else {
+    model.constraints.clear();
+    model.constraintStructure = 0;
+  }
+  model.templatePoints.clear();
+  model.templateStructure = 0;
+  if (note) {
+    *note = notes.str();
+    while (!note->empty() && note->back() == '\n') note->pop_back();
+  }
+  return closedNow && after == before ? 1 : int(before - after);
+}
+
 namespace {
 
 // The model and the settings as the arguments of SurfGBS::load_ribbons().
@@ -120,11 +243,13 @@ struct Input {
     for (const auto& loop : model.loops) {
       auto& ribbons_ = ribbons.emplace_back();
       auto& degrees = crossDegrees.emplace_back();
+      auto& parts = segments.emplace_back();
       for (const Side& side : loop) {
         ribbons_.push_back(toRibbon(side));
         degrees.push_back(std::size_t(side.crossDegree));
+        parts.push_back(std::size_t(std::max(side.segments, 1)));
         length += sideLength(ribbons_.back());
-        ++count;
+        count += parts.back();  // (the mean length is that of the ribbons of the file)
       }
       closedLoops.push_back(loop[0].closed);
     }
@@ -145,17 +270,24 @@ struct Input {
     params.ng1_tolerance = settings.ng1Tolerance;
     params.ng1_max_refinements = std::size_t(settings.ng1Refinements);
     params.ng1_keep_end_derivatives = settings.ng1KeepEndDerivatives;
-    // SurfGBS::merge_smooth_corners() assumes what it merges to be Bezier
-    // ribbons of one degree and one number of rows, without checking it all.
-    const std::vector<Side>& outer = model.loops[0];
-    params.merge_smooth_corners =
-        settings.mergeSmoothCorners && std::all_of(outer.begin(), outer.end(), [&](const Side& side) {
-          return side.degree == outer[0].degree && side.columns() == side.degree + 1 &&
-                 side.rows.size() == outer[0].rows.size();
-        });
+    // The sides are those of the model: smooth corners are merged when a
+    // file is read, if at all (patch::mergeSmoothCorners).
+    params.merge_smooth_corners = false;
   }
 
-  bool load(SurfGBS& surf) const { return surf.load_ribbons(ribbons, params, crossDegrees, nullptr, closedLoops); }
+  // (The parts of the sides that were merged when the file was read: the
+  // library keeps them for the sides it merges itself, and is told here.)
+  bool load(SurfGBS& surf) const {
+    if (!surf.load_ribbons(ribbons, params, crossDegrees, nullptr, closedLoops)) return false;
+    if (std::any_of(segments.begin(), segments.end(), [](const auto& loop) {
+          return std::any_of(loop.begin(), loop.end(), [](std::size_t n) { return n > 1; });
+        })) {
+      surf.num_segments = segments;
+      surf.init_data();
+    }
+    return true;
+  }
+  std::vector<std::vector<std::size_t>> segments;
 };
 
 bool sameShape(const Ribbons& a, const Ribbons& b) {
@@ -207,21 +339,11 @@ Frame makeFrame(const SurfGBS& surf, const PatchModel& model) {
   // (TemplateDomain leaves `loops` empty for a single loop with corners.)
   if (frame.loops.empty()) frame.loops.push_back({0, surf.num_sides[0], false});
 
-  // merge_smooth_corners() joins runs of consecutive sides of loop 0 into one
-  // side each (num_segments of them, sharing the end columns), where the run
-  // of side 0 may begin with the last sides of the loop.  Its first control
-  // point tells where.
-  const std::vector<Side>& outer = model.loops[0];
-  const std::size_t n = outer.size();
-  const auto& runs = surf.num_segments[0];
-  std::size_t first = 0;
-  const Geometry::Point3D start = surf.ribbons[0][0].controlPoint(0, 0);
-  while (first + 1 < runs[0] && (fromGeom(start) - outer[(n - first) % n].rows[0][0]).norm() > 0) ++first;
-  frame.outerSides.resize(n);
-  std::size_t side = (n - first) % n;
-  for (std::size_t run = 0; run < runs.size(); ++run)
-    for (std::size_t segment = 0; segment < runs[run]; ++segment, side = (side + 1) % n)
-      frame.outerSides[side] = {run, segment * std::size_t(outer[side].degree)};
+  // The sides of the patch are those of the model, column for column:
+  // smooth corners are merged in the model, if at all (mergeSmoothCorners()),
+  // and never by the library here.
+  frame.outerSides.resize(model.loops[0].size());
+  for (std::size_t side = 0; side < frame.outerSides.size(); ++side) frame.outerSides[side] = {side, 0};
 
   // (A closed loop is one side for the library as for the frame.)
   for (const auto& loop : surf.h_widths)

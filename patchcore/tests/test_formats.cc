@@ -15,7 +15,7 @@ TEST_CASE("the formats are known by their extension") {
 TEST_CASE("every sample loads with its structure") {
   for (const auto& sample : samples::kSamples) {
     INFO(std::string(sample.file));
-    const PatchModel model = samples::load(sample.file);
+    const PatchModel model = samples::loadRaw(sample.file);  // (as it is in the file)
     CHECK(int(model.loops.size()) == sample.loops);
     CHECK(int(model.loops[0].size()) == sample.outerSides);
     CHECK(availableTypes(model) == sample.types);
@@ -29,6 +29,97 @@ TEST_CASE("every sample loads with its structure") {
         CHECK((side.rows[0].front() - previous.rows[0].back()).norm() < 1e-4);  // to the digits of the file
       }
   }
+}
+
+TEST_CASE("smooth corners are merged in the model, once, when a file is read") {
+  for (const auto& sample : samples::kSamples) {
+    INFO(std::string(sample.file));
+    const PatchModel raw = samples::loadRaw(sample.file);
+    PatchModel model = raw;
+    std::string note = "?";
+    const int merged = mergeSmoothCorners(model, &note);
+    CHECK(note.empty());
+    std::size_t before = 0, after = 0;
+    for (const auto& loop : raw.loops) before += loop.size();
+    for (const auto& loop : model.loops) after += loop.size();
+    CHECK(merged == int(before - after));
+    REQUIRE(model.loops.size() == raw.loops.size());
+    if (merged == 0) {
+      // Untouched, to the last bit.
+      for (std::size_t l = 0; l < raw.loops.size(); ++l) {
+        REQUIRE(model.loops[l].size() == raw.loops[l].size());
+        for (std::size_t i = 0; i < raw.loops[l].size(); ++i) {
+          CHECK(model.loops[l][i].rows == raw.loops[l][i].rows);
+          CHECK(model.loops[l][i].knots == raw.loops[l][i].knots);
+          CHECK(model.loops[l][i].segments == 1);
+        }
+      }
+      continue;
+    }
+    // A model with a net of its own is never merged.
+    CHECK_FALSE(raw.net.has_value());
+    CHECK_FALSE(raw.spatch.has_value());
+    // Again: nothing more to merge.
+    PatchModel again = model;
+    CHECK(mergeSmoothCorners(again) == 0);
+    // The merged sides: as many parts as the sides of the file, the same
+    // boundary curves, and a loop that is still closed.
+    for (std::size_t l = 0; l < model.loops.size(); ++l) {
+      int parts = 0;
+      for (const Side& side : model.loops[l]) {
+        parts += side.segments;
+        CHECK(side.rows.size() == raw.loops[l][0].rows.size());
+        if (!side.closed) CHECK(side.columns() == side.segments * side.degree + 1);
+        else CHECK(side.columns() == side.segments * side.degree);
+      }
+      CHECK(parts == int(raw.loops[l].size()));
+      // A loop that keeps a corner keeps sides enough for its parameters.
+      if (!model.loops[l][0].closed) CHECK(model.loops[l].size() >= (l == 0 ? 2u : 3u));
+    }
+    const auto curvesBefore = boundaryCurves(raw, 9), curvesAfter = boundaryCurves(model, 9);
+    double size = 0;
+    for (const auto& curve : curvesBefore)
+      for (const af::Vec3& p : curve) size = std::max(size, (p - curvesBefore[0][0]).norm());
+    // (Every corner of the file is still a point of the merged boundary.)
+    for (const auto& curve : curvesBefore) {
+      double nearest = std::numeric_limits<double>::infinity();
+      for (const auto& merged_ : boundaryCurves(model, 200))
+        for (const af::Vec3& p : merged_) nearest = std::min(nearest, (p - curve.front()).norm());
+      CHECK(nearest < 2e-2 * size);
+    }
+    CHECK(curvesAfter.size() == after);
+  }
+  // The holes of threeloops.mlp: four ribbons each that join smoothly, one closed side each.
+  PatchModel holes = samples::loadRaw("threeloops.mlp");
+  REQUIRE(holes.loops.size() == 3);
+  CHECK(holes.loops[1].size() == 4);
+  CHECK(mergeSmoothCorners(holes) == 6);
+  for (std::size_t l = 1; l < 3; ++l) {
+    REQUIRE(holes.loops[l].size() == 1);
+    CHECK(holes.loops[l][0].closed);
+    CHECK(holes.loops[l][0].segments == 4);
+    CHECK(holes.loops[l][0].knots.size() == std::size_t(holes.loops[l][0].columns()) + 1);
+  }
+  CHECK(holes.loops[0].size() == 4);  // the perimeter has corners
+  const auto types = availableTypes(holes);
+  CHECK(std::find(types.begin(), types.end(), PatchType::CurvedDomainGBS) != types.end());
+  // pd-pocket.mgbs: sides 1, 2 and 3 of the file are one side.
+  PatchModel pocket = samples::loadRaw("pd-pocket.mgbs");
+  CHECK(mergeSmoothCorners(pocket) == 2);
+  REQUIRE(pocket.loops[0].size() == 6);
+  CHECK(pocket.loops[0][1].segments == 3);
+  CHECK(pocket.loops[0][1].knots == std::vector<double>{0, 0, 0, 0, 1.0 / 3, 1.0 / 3, 1.0 / 3, 2.0 / 3, 2.0 / 3, 2.0 / 3, 1, 1, 1, 1});
+  // Template points placed by hand belonged to the sides of the file.
+  PatchModel placed = samples::loadRaw("pd-pocket.mgbs");
+  placed.templatePoints[{0, 2, 1}] = af::Vec3(1, 2, 3);
+  placed.templateStructure = 7;
+  CHECK(mergeSmoothCorners(placed) == 2);
+  CHECK(placed.templatePoints.empty());
+  // Curve loops (one row) and control nets are left as they are.
+  PatchModel curves = samples::loadRaw("cagd86.lop");
+  CHECK(mergeSmoothCorners(curves) == 0);
+  PatchModel net = samples::loadRaw("cagd86.gbp");
+  CHECK(mergeSmoothCorners(net) == 0);
 }
 
 TEST_CASE("format details") {

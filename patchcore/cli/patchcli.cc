@@ -41,6 +41,9 @@ const char* const kUsage =
     "  --res <n>            resolution (default 30)\n"
     "  --template <depth>   cdgbs: also build the medial template\n"
     "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
+    "  --no-merge           read every ribbon of the file as a side (default: sides that\n"
+    "                       join smoothly are read as one, a hole without a corner as\n"
+    "                       one closed side)\n"
     "  --simple-domain      the patches over the curved domain: the simplified domain, of\n"
     "                       straight lines, parabolas and circles\n"
     "  --implicit euc|alg|rad  the same: implicit local parameters on the simplified domain,\n"
@@ -114,7 +117,7 @@ int run(int argc, char** argv) {
   int resolution = 30, repeat = 1, templateDepth = 0, patchDepth = 0, smoothing = 3;
   double alpha = 1.0, beta = 0.0;
   int pins = 0;  // of the placement: Evaluator::placeRibbons
-  bool constant = false, simpleDomain = false;
+  bool constant = false, simpleDomain = false, merge = true;
   std::string implicit;  // --implicit
   double pullback = patch::Settings().implicitPullback, footSoftness = patch::Settings().implicitFootSoftness;
   bool footS = false;
@@ -135,6 +138,7 @@ int run(int argc, char** argv) {
     else if (arg == "--guide-smooth") guideSmooth = value();
     else if (arg == "--hwidths") hWidths = value();
     else if (arg == "--simple-domain") simpleDomain = true;
+    else if (arg == "--no-merge") merge = false;
     else if (arg == "--implicit") implicit = value();
     else if (arg == "--pullback") pullback = std::atof(value().c_str());
     else if (arg == "--foot-s") footS = true;
@@ -159,6 +163,9 @@ int run(int argc, char** argv) {
   if (!in) throw af::Error("cannot read " + file);
   const std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   patch::PatchModel model = patch::load(data, af::formatOf(file));
+  std::string mergeNote;
+  const int mergedCorners = merge ? patch::mergeSmoothCorners(model, &mergeNote) : 0;
+
 
   patch::Settings settings = patch::defaults(model);
   if (!type.empty()) {
@@ -252,6 +259,8 @@ int run(int argc, char** argv) {
 
   const af::TriMesh& mesh = evaluation->surface;
   std::printf("file       %s: %zu loop(s), %zu side(s) in loop 0\n", file.c_str(), model.loops.size(), model.loops[0].size());
+  if (mergedCorners > 0) std::printf("merged     %d smooth corner(s)\n", mergedCorners);
+  if (!mergeNote.empty()) std::printf("note       %s\n", mergeNote.c_str());
   std::printf("type       %s, resolution %d\n", nameOf(settings.type), resolution);
   std::printf("mesh       %zu vertices, %zu triangles\n", mesh.points.size(), mesh.triangles.size());
   std::printf("time       %.3f ms full, %.3f ms interior update\n", 1e3 * full, 1e3 * interior);

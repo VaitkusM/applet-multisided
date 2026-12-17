@@ -508,7 +508,18 @@ void Multisided::patchTab() {
       settings_.baseRefinedMu = mu == 1;
       changed |= ImGui::Checkbox("Displacement eval.", &settings_.displacement);
     }
-    changed |= ImGui::Checkbox("Merge smooth corners", &settings_.mergeSmoothCorners);
+    {
+      // Not a setting of the patch but of how its file is read: the file is
+      // read again, and what follows knows only the sides as read.
+      bool merge = mergeSmoothCorners_;
+      ImGui::BeginDisabled(!lastFile_.has_value());
+      if (ImGui::Checkbox("Merge smooth corners", &merge)) setMergeSmoothCorners(merge, true);
+      ImGui::EndDisabled();
+      ImGui::SetItemTooltip("Sides that join smoothly are read as ONE side, and a hole without a corner as one\n"
+                            "closed side; the patch, its control nets and everything else then know only these.\n"
+                            "(A hole that keeps a corner keeps three sides.)\n"
+                            "Changing this reads the file again: what was edited since it was opened is lost.");
+    }
     {
       // Implicit parameters are those of the simplified domain: it is used
       // then, whatever this switch says.
@@ -588,7 +599,7 @@ void Multisided::patchTab() {
       if (settings_.deformPerSide && !wasPerSide && evaluation_) settings_.deformValues = evaluation_->deformValues;
       if (settings_.deformPerSide && evaluation_) {
         // Sides without a value of their own (the number of sides can change,
-        // e.g. with "Merge smooth corners") take the value in effect.
+        // with the type) take the value in effect.
         for (std::size_t i = settings_.deformValues.size(); i < evaluation_->deformValues.size(); ++i)
           settings_.deformValues.push_back(evaluation_->deformValues[i]);
         settings_.deformValues.resize(evaluation_->deformValues.size());
@@ -867,7 +878,7 @@ void Multisided::hWidthControls() {
   } else if (settings_.hWidths == patch::HWidths::Manual) {
     // One row per side: the width towards the previous and towards the next side.
     // Sides without a value of their own (the number of sides can change,
-    // e.g. with "Merge smooth corners") take the width in effect.
+    // with the type) take the width in effect.
     for (std::size_t i = settings_.hWidthValues.size(); i < evaluation_->hWidths.size(); ++i)
       settings_.hWidthValues.push_back(evaluation_->hWidths[i]);
     settings_.hWidthValues.resize(evaluation_->hWidths.size());

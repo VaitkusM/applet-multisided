@@ -168,8 +168,17 @@ std::string defect(const PatchModel& model) {
         if (l == 0 || loop.size() != 1) return bad("a closed side must be the only side of a hole loop");
         if (columns < 3 || knots != columns + 1)
           return bad("a closed side needs at least 3 control points per row and one knot more than that");
-        if (std::adjacent_find(side.knots.begin(), side.knots.end(), std::greater_equal<>()) != side.knots.end())
-          return bad("the knots of a closed side must increase strictly");
+        // (As libcdgbs's makePeriodicRibbon takes them: a knot may repeat up
+        // to `degree` times — the joints of sides merged at smooth corners
+        // do — and the period closes with a new knot.)
+        if (std::adjacent_find(side.knots.begin(), side.knots.end(), std::greater<>()) != side.knots.end())
+          return bad("the knots of a closed side must not decrease");
+        if (!(side.knots[std::size_t(knots) - 2] < side.knots.back()))
+          return bad("the last knot of a closed side must be greater than the one before");
+        for (int k = 0, run = 1; k + 1 < knots; ++k) {
+          run = side.knots[std::size_t(k) + 1] == side.knots[std::size_t(k)] ? run + 1 : 1;
+          if (run > side.degree) return bad("a knot of a closed side is repeated more often than the degree");
+        }
         continue;
       }
       if (columns < side.degree + 1) return bad("too few control points for the degree");

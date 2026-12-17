@@ -39,6 +39,19 @@ selected control point or control vector with its coordinates.
   browser's storage for this page — files above 512 kB for the session
   only. The *x* before a file takes it off the list, *Clear this list*
   empties it.
+- **Merges smooth corners as it reads** (*Merge smooth corners* in the Patch
+  tab, on by default; `mergeSmoothCorners` of `patch.set`): ribbons of a
+  file that join smoothly are read as ONE side — a B-spline ribbon with a
+  knot of full multiplicity where they joined — and a hole on which no
+  corner is left as one closed side (the two holes of `threeloops.mlp`, four
+  ribbons each). The patch, the control nets in the 3D view, the sides and
+  their numbers, the constraints and the scripts then know only the sides
+  as read: the ribbons of the file are forgotten. A hole that keeps a
+  corner keeps three sides, and Bezier ribbons of one degree and one number
+  of rows are the ones that merge. The switch is about how the file is
+  read: changing it reads the file again, so what was edited since the file
+  was opened is lost (the settings stay). The patch is the one libcdgbs
+  makes when it merges the ribbons itself.
 - **Shows the same data as different patches.** *Type* switches between
   side-based, generalized Coons, midpoint, composite ribbon, C0 Coons,
   elastic, harmonic, Generalized Bezier, Hybrid GB, S-patch, biharmonic
@@ -182,7 +195,10 @@ selected control point or control vector with its coordinates.
   neighbour's second row) is part of the neighbour's net and stays a handle. The sides that are not scaled or sheared are blended from
   their given ribbons, which are drawn and edited as ever. `.ngbs` files store `alpha` and `beta` with every ribbon;
   they are applied when the file is loaded. Sides merged at smooth corners
-  and closed sides (holes) are constrained like the others.
+  and closed sides (holes) are constrained like the others; where ribbons
+  with functions are merged as the file is read, their functions are joined
+  (not into a closed side, and not if their degrees differ: such a side has
+  its ribbons as they are, with a note).
 - **Inspects the construction.** The *Domain* window shows the parametric
   domain, in white, and its mesh on request (*Wireframe*). In the *Inspect* tab, tick what to see as iso-lines, on the
   surface and in the domain at once: the distance parameter `h` and the side
@@ -414,10 +430,8 @@ scaled or sheared takes the control points it has to itself out of them (unless
 
 - Constrained ribbons need ribbons with exactly two rows (a Generalized
   Bezier net of degree 5 has three). The constraints are kept per side of
-  the model: where *Merge smooth corners* merges sides, their functions are
-  joined, and an edit of the merged side is split over them again, so they
-  stay whichever way the switch is. (Functions of different degrees cannot
-  be joined; such a side keeps its ribbons, with a note.) In the exact
+  the model, which is the merged one where *Merge smooth corners* has merged
+  ribbons: reading the file again the other way starts without them. In the exact
   form a side's ribbon changes its degree the moment it is constrained, and
   the patch with it, slightly, even where `alpha` and `beta` are still 1 and
   0: the weights that share control points between two sides at a corner

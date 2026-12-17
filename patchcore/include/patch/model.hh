@@ -108,7 +108,8 @@ constexpr bool hasTemplateNet(PatchType type) {
 struct Side {
   int degree = 3;             ///< degree along the side
   /// Clamped side: columns + degree + 1 non-decreasing knots spanning [0, 1].
-  /// Closed side: columns + 1 strictly increasing knots of one period; the
+  /// Closed side: columns + 1 non-decreasing knots of one period (a knot at
+  /// most `degree` times, the last one greater than the one before); the
   /// basis function of column j is centred on knot j (libcdgbs's convention).
   std::vector<double> knots;
   std::vector<std::vector<af::Vec3>> rows;
@@ -127,6 +128,13 @@ struct Side {
   /// The types hasCrossTangents(): direction of the cross-tangent at the middle of the
   /// side (any length; projected into the tangent plane); nullopt = automatic.
   std::optional<af::Vec3> handler;
+
+  /// The types overCurvedDomain(): the number of Bezier ribbons that were
+  /// merged into this side at smooth corners (mergeSmoothCorners()), each a
+  /// 1 / segments part of its parameter; 1: none.  libcdgbs samples such a
+  /// side part by part and ends the windows of its neighbours' parameters
+  /// with its first and last part, as it does for the sides it merges itself.
+  int segments = 1;
 
   /// Number of control points per row.
   int columns() const { return rows.empty() ? 0 : int(rows.front().size()); }
@@ -216,12 +224,10 @@ struct PatchModel {
   ///
   /// One entry per side of the MODEL, in ribbonIndex() order (empty Scalars:
   /// alpha = 1, beta = 0; fewer entries than sides: the rest likewise), or
-  /// empty: no side is constrained.  Where an evaluation merges sides at
-  /// smooth corners, their functions are joined into those of the merged
-  /// side (they need one degree for that; an empty entry fits any), and the
-  /// editing functions of evaluator.hh split what they change back into the
-  /// functions of the model's sides — so the constraints stay whichever way
-  /// the sides are merged.
+  /// empty: no side is constrained.  The sides of an evaluation are those
+  /// of the model; where mergeSmoothCorners() merges sides of the model, it
+  /// joins their functions into those of the merged side (they need one
+  /// degree for that; an empty entry fits any).
   ///
   /// `constraintStructure` says which sides the entries were made for: it
   /// must be sideStructure(model) (load() and the editing functions set
@@ -266,6 +272,32 @@ bool isPatchFormat(std::string_view format);
 /// same surface as the library the format belongs to.  Throws af::Error with a
 /// message for the user if the format is unknown or the data is malformed.
 PatchModel load(std::string_view data, std::string_view format);
+
+/// Merges the sides of every loop that join smoothly (libcdgbs's
+/// merge_smooth_corners), in place: such sides become ONE side, a B-spline
+/// ribbon with a knot of full multiplicity where they joined, and a hole on
+/// which no corner is left ONE closed side (Side::closed).  What follows the
+/// reading of a file works with the merged model and knows nothing of the
+/// sides it was made from.
+///
+///  - Only Bezier ribbons (single spans along the side) of one degree and one
+///    number of rows are merged, in models whose sides all have two rows or
+///    more; a model with a control net of its own (`net`, `spatch`) is left
+///    as it is.
+///  - A loop that keeps a corner keeps enough sides for its local parameters:
+///    a hole three, the perimeter two (three if all its sides would merge).
+///  - The cross-degree of a merged side is that of its first side, and the
+///    rows of the others are rescaled to it.  Its scalar functions (see
+///    PatchModel::constraints) are those of its sides joined; they are dropped
+///    — with a line in `note` — if they cannot be joined, or belong to a
+///    side that became closed.
+///  - Template points placed by hand belong to the sides as they were and
+///    are dropped.
+///
+/// Returns the number of sides the model has fewer now (0: nothing was
+/// merged, and the model is untouched) — or, if only a single side was
+/// closed, 1.
+int mergeSmoothCorners(PatchModel& model, std::string* note = nullptr);
 
 /// The types `model` can be shown as, in the order of PatchType:
 ///  - the types fromBoundaryCurves(): a single loop of 3 or more clamped

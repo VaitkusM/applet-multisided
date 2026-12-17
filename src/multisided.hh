@@ -47,6 +47,13 @@ private:
   // --- The patch -----------------------------------------------------------------------
 
   std::string fileName_;
+  // How files of ribbons are read (patch::mergeSmoothCorners), the file of
+  // the patch as it was read — to read it again the other way — and how
+  // many sides the merging took away.
+  bool mergeSmoothCorners_ = true;
+  std::optional<af::File> lastFile_;
+  bool lastSample_ = false;
+  int mergedCorners_ = 0;
   bool hasPatch_ = false;  // false: nothing, or a plain mesh / Bezier surface is shown
   patch::PatchModel model_;
   patch::Settings settings_;
@@ -218,7 +225,16 @@ private:
     const std::string format = af::formatOf(file.name);
     try {
       if (patch::isPatchFormat(format)) {
-        showPatch(patch::load(file.data, format), file.name);
+        patch::PatchModel model = patch::load(file.data, format);
+        // Smooth corners are merged here, once: all that follows has the
+        // merged sides and knows nothing of the ones in the file.
+        std::string note;
+        const int merged = mergeSmoothCorners_ ? patch::mergeSmoothCorners(model, &note) : 0;
+        showPatch(std::move(model), file.name);
+        mergedCorners_ = merged;
+        lastFile_ = file;
+        lastSample_ = sample;
+        if (!note.empty()) say(note);
       } else if (format == "bzr") {
         showObject(std::make_shared<af::SurfaceObject>(file.name, af::readBZR(file.data)), file.name);
       } else if (af::isMeshFormat(format)) {
@@ -230,6 +246,36 @@ private:
       throw af::Error("Could not open " + file.name + ": " + e.what());
     }
     if (remember) recent_.add(file, sample);
+  }
+
+  // Read the file of the patch again with smooth corners merged or not, and
+  // show it with the settings it had as far as they still apply (those per
+  // side start afresh: the sides are others).  What was edited since the file
+  // was opened is lost.  False, with the patch and the choice as they were,
+  // if the file cannot be shown that way (error_ says why; `tell`: also said).
+  bool setMergeSmoothCorners(bool merge, bool tell) {
+    if (merge == mergeSmoothCorners_ || !lastFile_ || !hasPatch_) return false;
+    const af::File file = *lastFile_;
+    const bool sample = lastSample_;
+    patch::Settings wanted = settings_;
+    wanted.deformPerSide = false;
+    wanted.deformValues.clear();
+    if (wanted.hWidths == patch::HWidths::Manual) wanted.hWidths = patch::HWidths::Automatic;
+    wanted.hWidthValues.clear();
+    mergeSmoothCorners_ = merge;
+    try {
+      load(file, sample, false);
+    } catch (const af::Error& e) {
+      mergeSmoothCorners_ = !merge;
+      error_ = e.what();
+      if (tell) say(error_);
+      return false;
+    }
+    // (The type may not be there for the sides as read now: then the patch
+    // stays as a fresh file is shown.)
+    const auto offered = patch::availableTypes(model_);
+    if (std::find(offered.begin(), offered.end(), wanted.type) != offered.end()) setSettings(wanted);
+    return true;
   }
 
   // load() for the interface: a failure is shown instead of thrown.
