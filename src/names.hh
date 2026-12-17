@@ -283,7 +283,7 @@ inline constexpr int kMaxNg1Refinements = 6;
 inline const af::Vec3 kDomainBackground{0.13, 0.14, 0.17};
 inline const af::Vec3 kDomainColor{1.0, 1.0, 1.0};
 inline const af::Vec3 kNeutralColor{0.85, 0.85, 0.85};  // sides of a patch whose colours mean something else
-inline const af::Vec3 kSideColor{1.0, 0.45, 0.7};       // the selected side, in the domain
+inline const af::Vec3 kSideColor{1.0, 0.45, 0.7};       // the selected side, in the domain, where sides have no colours of their own
 // The parametric medial axis under the template: dark, on the light surface
 // and on the white domain.
 inline const af::Vec3 kSurfaceAxisColor{0.2, 0.2, 0.2};

@@ -33,11 +33,12 @@ selected control point or control vector with its coordinates.
   ribbon files (`.mgbs`, `.gbs`, `.ngbs`, `.cgb`, `.mlp`), as the two libraries define
   them; also meshes (`.obj`, `.ply`, `.stl`, `.off`) and Bezier surfaces
   (`.bzr`), which are simply displayed. Open a file, drop it onto the page, or
-  pick one of the bundled samples. *File > Recent* lists the last eight
+  pick one of the bundled samples. *File > Recent* lists the last twenty
   files, also those of earlier sessions: the list is kept on your computer,
   with the files' contents (a page cannot be given a path to reopen), in the
   browser's storage for this page — files above 512 kB for the session
-  only — and *Clear this list* empties it.
+  only. The *x* before a file takes it off the list, *Clear this list*
+  empties it.
 - **Shows the same data as different patches.** *Type* switches between
   side-based, generalized Coons, midpoint, composite ribbon, C0 Coons,
   elastic, harmonic, Generalized Bezier, Hybrid GB, S-patch, biharmonic

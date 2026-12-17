@@ -372,8 +372,10 @@ void Multisided::showFields() {
   const bool perSide = inspector_.h.any() || inspector_.s.any() || inspector_.sideBlend.any() ||
                        ((inspector_.distance.any() || inspector_.viewDistance.any() || inspector_.viewWeight.any()) &&
                         e.has(patch::FieldId::Distance));
-  if (perSide && inspector_.side < int(e.outline.size()))
+  if (perSide && inspector_.side < int(e.outline.size())) {
+    sideMark_->color = selectedSideColor();
     sideMark_->addPolyline(flat(e.outline[std::size_t(inspector_.side)]));
+  }
   refreshExamination();  // (the picked point sits on the domain as it is drawn now)
   requestRedraw();
 }

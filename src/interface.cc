@@ -265,12 +265,18 @@ void Multisided::menuBar() {
     // The files opened lately, here and in earlier sessions (af/recent.hh).
     if (ImGui::BeginMenu("Recent", !recent_.entries().empty())) {
       std::optional<af::RecentFiles::Entry> chosen;  // opened after the loop: opening reorders the list
+      std::optional<std::size_t> removed;            // likewise
       for (std::size_t i = 0; i < recent_.entries().size(); ++i) {
         const af::RecentFiles::Entry& entry = recent_.entries()[i];
         ImGui::PushID(int(i));
+        // (A button does not close the menu: several can be removed in a row.)
+        if (ImGui::SmallButton("x")) removed = i;
+        ImGui::SetItemTooltip("Remove from this list");
+        ImGui::SameLine();
         if (ImGui::MenuItem(entry.name.c_str(), entry.sample ? "sample" : nullptr)) chosen = entry;
         ImGui::PopID();
       }
+      if (removed) recent_.remove(*removed);
       ImGui::Separator();
       if (ImGui::MenuItem("Clear this list")) recent_.clear();
       ImGui::SetItemTooltip("The list, with the files in it, is kept on this computer between sessions:\n"
@@ -1335,6 +1341,10 @@ void Multisided::domainWindow() {
     // Number the sides at the middle of their outline.
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const bool marked = !sideMark_->bounds().empty();
+    // (The number of the selected side in a light tone of the side's colour.)
+    const af::Vec3 markTone = Look::light(selectedSideColor() / 0.85);
+    const ImU32 markText = IM_COL32(int(255 * std::min(markTone.x(), 1.0)), int(255 * std::min(markTone.y(), 1.0)),
+                                    int(255 * std::min(markTone.z(), 1.0)), 255);
     for (std::size_t i = 0; i < evaluation_->outline.size(); ++i) {
       const auto& side = evaluation_->outline[i];
       if (side.empty()) continue;
@@ -1346,8 +1356,7 @@ void Multisided::domainWindow() {
       for (const ImVec2 offset : {ImVec2{-1, 0}, ImVec2{1, 0}, ImVec2{0, -1}, ImVec2{0, 1}})
         drawList->AddText({at.x + offset.x, at.y + offset.y}, IM_COL32(20, 20, 20, 255), label.c_str());
       drawList->AddText(at,
-                        marked && int(i) == inspector_.side ? IM_COL32(255, 130, 190, 255)
-                                                            : IM_COL32(240, 240, 240, 255),
+                        marked && int(i) == inspector_.side ? markText : IM_COL32(240, 240, 240, 255),
                         label.c_str());
     }
   }

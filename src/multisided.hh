@@ -187,6 +187,14 @@ private:
   bool isCurvedDomain() const { return patch::overCurvedDomain(settings_.type); }
   bool hasTemplateNet() const { return patch::hasTemplateNet(settings_.type); }
 
+  // The colour that marks the selected side in the domain: its own colour, a
+  // little deeper, so that the wide mark reads as that side on the white
+  // domain; the common colour where the sides have none of their own.
+  af::Vec3 selectedSideColor() const {
+    if (patch::grouping(shown_.type) != patch::Grouping::Ribbon) return kSideColor;
+    return 0.85 * look_.color(patch::Grouping::Ribbon, inspector_.side, kSideColor);
+  }
+
   // The control vector selected for editing, if one is: {side, index in the side}.
   std::optional<std::pair<int, std::size_t>> selectedControlVector() const {
     if (!controls_ || editor.selectedObject() != controls_) return std::nullopt;
