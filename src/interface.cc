@@ -582,7 +582,8 @@ void Multisided::patchTab() {
                             "0.5: no change\n1: at one and a half times the speed");
       changed |= ImGui::Checkbox("Per side", &settings_.deformPerSide);
       ImGui::SetItemTooltip("A value for every side; then any side can be deformed, whatever its ribbon\n"
-                            "(0.5 leaves a side as it is). A closed side is never deformed.");
+                            "(0.5 leaves a side as it is). A closed side - a hole without corners - is\n"
+                            "deformed in h alone, all around it the way another side is in its middle.");
       // The values per side start from the ones in effect.
       if (settings_.deformPerSide && !wasPerSide && evaluation_) settings_.deformValues = evaluation_->deformValues;
       if (settings_.deformPerSide && evaluation_) {

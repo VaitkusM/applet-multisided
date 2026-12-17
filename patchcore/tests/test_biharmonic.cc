@@ -419,18 +419,55 @@ TEST_CASE("the deformation of the parameters, side by side") {
     CHECK(samples::distance(bezierOne->surface.points, bezierPlain->surface.points) >
           1e-4 * bezierPlain->surface.bounds().diagonal());
   }
-  // A closed side is never deformed, whatever is asked for it.
+  // A closed side (a hole without corners) is deformed too: in h alone, the
+  // same all around it.
   const PatchModel hole = samples::load("VShape_hole.mgbs");
-  Settings settings = samples::settingsFor(kBiharmonic, 10);
-  settings.deformParameters = settings.deformPerSide = true;
-  const std::size_t sides = Evaluator().evaluate(hole, settings)->deformValues.size();
-  settings.deformValues.assign(sides, 0.5);
-  const auto before = Evaluator().evaluate(hole, settings);
-  settings.deformValues.back() = 0.0;  // the hole
-  const auto after = Evaluator().evaluate(hole, settings);
-  CHECK(after->deformValues.back() == 0.5);
-  CHECK(samples::distance(after->surface.points, before->surface.points) == 0);
-  CHECK(after->warning == before->warning);
+  for (const PatchType type : {kBiharmonic, PatchType::CurvedDomainGBS}) {
+    CAPTURE(int(type));
+    Settings settings = samples::settingsFor(type, 10);
+    const auto off = Evaluator().evaluate(hole, settings);  // not deformed at all
+    settings.deformParameters = settings.deformPerSide = true;
+    const std::size_t sides = Evaluator().evaluate(hole, settings)->deformValues.size();
+    const int loop = 1, holeSide = int(sides) - 1;
+    settings.deformValues.assign(sides, 0.5);
+    const auto before = Evaluator().evaluate(hole, settings);
+    CHECK(samples::distance(before->surface.points, off->surface.points) == 0);
+    for (const double value : {0.0, -0.25, 1.0}) {
+      CAPTURE(value);
+      settings.deformValues.back() = value;  // the hole
+      const auto after = Evaluator().evaluate(hole, settings);
+      CHECK(after->deformValues.back() == value);
+      CHECK(after->warning == before->warning);
+      CHECK(samples::distance(after->surface.points, before->surface.points) > 1e-4 * before->surface.bounds().diagonal());
+      // h of the hole is h + (value - 1/2) h (1 - h), s as it was; the sides of the perimeter untouched.
+      const auto h0 = before->field({FieldId::H, loop, 0}), h1 = after->field({FieldId::H, loop, 0});
+      REQUIRE(h0.size() == h1.size());
+      double worst = 0;
+      for (std::size_t v = 0; v < h0.size(); ++v) worst = std::max(worst, std::abs(h1[v] - (h0[v] + (value - 0.5) * h0[v] * (1 - h0[v]))));
+      CHECK(worst < 1e-12);
+      CHECK(after->field({FieldId::S, loop, 0}) == before->field({FieldId::S, loop, 0}));
+      for (int i = 0; i < before->sides(0); ++i) CHECK(after->field({FieldId::H, 0, i}) == before->field({FieldId::H, 0, i}));
+      // The boundary of the patch stays where it was.
+      const auto edges = samples::boundaryEdges(before->surface);
+      double moved = 0;
+      for (const auto& edge : edges) moved = std::max(moved, (after->surface.points[edge[0]] - before->surface.points[edge[0]]).norm());
+      CHECK(moved < 1e-9 * before->surface.bounds().diagonal());
+      (void)holeSide;
+    }
+    // Out of range: clamped.
+    settings.deformValues.back() = -3.0;
+    const auto low = Evaluator().evaluate(hole, settings);
+    settings.deformValues.back() = -0.25;
+    CHECK(samples::distance(low->surface.points, Evaluator().evaluate(hole, settings)->surface.points) == 0);
+    // One value for all: the closed ribbon has more control points than its
+    // degree plus one, so it is deformed with the others.
+    Settings common = samples::settingsFor(type, 10);
+    common.deformParameters = true;
+    common.deformValue = 0.1;
+    const auto all = Evaluator().evaluate(hole, common);
+    REQUIRE(all->deformValues.size() == sides);
+    CHECK(all->deformValues.back() == 0.1);
+  }
 
   // The other types have no such values.
   CHECK(Evaluator().evaluate(samples::load("cagd86.lop"), samples::settingsFor(PatchType::Midpoint, 8))->deformValues.empty());

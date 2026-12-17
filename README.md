@@ -320,7 +320,10 @@ selected control point or control vector with its coordinates.
   their degree plus one — which at its own default, 0, halves the
   cross-derivative there (the value goes from -0.25, a quarter, through
   0.5, no change, to 1, one and a half times). *Per side* gives every side a value of its own
-  (0.5 leaves it as it is), and then any side can be deformed. A GBS patch absorbs that in its blends; the
+  (0.5 leaves it as it is), and then any side can be deformed. A closed side — a hole
+  without corners — is deformed too, in `h` alone and the same all around
+  it: `h + (value - 0.5) h (1 - h)`, which is what another side has in its
+  middle. A GBS patch absorbs that in its blends; the
   biharmonic surface, which is shaped by the cross-derivatives alone, is
   visibly flatter along such sides with it.
 - **Analyses the surface** with the framework's display modes: mean and

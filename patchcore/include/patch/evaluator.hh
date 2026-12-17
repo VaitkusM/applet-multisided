@@ -100,12 +100,14 @@ struct Settings {
   /// A deformation value of its own for every side (with deformParameters):
   /// one per side of the EVALUATED patch, in the running order of
   /// Evaluation::outline, each clamped to [0, 1]; not-a-number is an error.
-  /// Here any side with corners can be deformed, whatever its ribbon; 1/2
+  /// Here any side can be deformed, whatever its ribbon; 1/2
   /// leaves a side as it is.  Sides without an entry (the vector is shorter)
   /// are deformed as without this setting — by deformValue, if their ribbon
   /// has more control points than its degree plus one; entries beyond the
-  /// last side are ignored.  A closed side is never deformed: its entry has
-  /// no effect.  Evaluation::deformValues has the values in effect.
+  /// last side are ignored.  A closed side (a hole without corners) is
+  /// deformed in h alone, the same all around it: h + (value - 1/2) h (1 - h),
+  /// what another side has in its middle.  Evaluation::deformValues has the
+  /// values in effect.
   bool deformPerSide = false;
   std::vector<double> deformValues;
   // (The fields of libcdgbs::SurfGBS::InputParams of the same names.)

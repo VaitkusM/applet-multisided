@@ -552,8 +552,6 @@ private:
         const auto& loaded = surf.direction_ribbon(loop, side);
         double h = loaded.numControlPoints()[0] > loaded.basisU().degree() + 1 ? common : 0.5;
         if (value != settings.deformValues.end()) h = std::clamp(*value++, Settings::kMinDeformValue, Settings::kMaxDeformValue);
-        // (A closed side is never deformed, and the library says so if asked to.)
-        if (surf.periodic[loop]) h = 0.5;
         surf.deform_centers[loop].push_back({0.5, h});
       }
   }
