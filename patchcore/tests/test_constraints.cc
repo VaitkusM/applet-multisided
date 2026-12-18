@@ -6,6 +6,7 @@
 #include "reference.hh"
 #include "samples.hh"
 
+#include <array>
 #include <limits>
 #include <libcdgbs/SurfGBS.hpp>
 #include <libcdgbs/TemplatePatch.hpp>
@@ -990,44 +991,101 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
       CHECK_THROWS_AS(Evaluator().evaluate(model, bad), af::Error);
     }
   }
-  // restrict_params: h along a merged neighbour within its first ribbon.  It
-  // matters where a side was merged (pd-pocket.mgbs: one of three ribbons)
-  // and nowhere else, and not for the implicit parameters.
+  // restrict_params: the h-widths from the knots.  Towards a neighbour, its
+  // knot span at the shared corner: the ribbon at the corner of a merged
+  // side, the first or last span of another B-spline side, all of a Bezier
+  // side.  They replace the widths of `hWidths`, whatever that is.
+  CHECK(Settings().restrictParams == false);
   CHECK(Settings().restrictParams == SurfGBS::InputParams().restrict_params);
-  for (const char* file : {"pd-pocket.mgbs", "patch-1.mgbs", "threeloops.mlp", "DoubleVB.gbs"}) {
+  for (const char* file : {"pd-pocket.mgbs", "patch-1.mgbs", "threeloops.mlp", "DoubleVB.gbs", "VShape_hole.mgbs"}) {
     INFO(std::string(file));
     const PatchModel model = samples::load(file);
-    bool merged = false;
+    // What the widths are to be, from the knots of the model's sides.
+    const auto spans = [](const Side& side) {
+      std::array<double, 2> ends{1.0, 1.0};
+      const std::size_t d = std::size_t(side.degree), n = side.knots.size();
+      const double a = side.knots[d], b = side.knots[n - 1 - d];
+      for (std::size_t i = d + 1; i < n - d; ++i)
+        if (side.knots[i] > a + 1e-9 * (b - a)) {
+          ends[0] = (side.knots[i] - a) / (b - a);
+          break;
+        }
+      for (std::size_t i = n - 1 - d; i-- > d;)
+        if (side.knots[i] < b - 1e-9 * (b - a)) {
+          ends[1] = (b - side.knots[i]) / (b - a);
+          break;
+        }
+      return ends;
+    };
+    std::vector<std::array<double, 2>> expected;
+    bool anyBelowOne = false;
     for (const auto& loop : model.loops)
-      for (const Side& side : loop) merged = merged || (side.segments > 1 && !side.closed);
-    CHECK(merged == (std::string(file) == "pd-pocket.mgbs"));
+      for (std::size_t i = 0; i < loop.size(); ++i) {
+        std::array<double, 2> widths{1.0, 1.0};
+        if (!loop[i].closed) {
+          widths[0] = spans(loop[(i + loop.size() - 1) % loop.size()])[1];
+          widths[1] = spans(loop[(i + 1) % loop.size()])[0];
+        }
+        anyBelowOne = anyBelowOne || widths[0] < 1.0 || widths[1] < 1.0;
+        expected.push_back(widths);
+      }
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
-    const auto on = Evaluator().evaluate(model, settings);
-    const double size = sizeOf(*on);
-    settings.restrictParams = false;
-    const auto off = Evaluator().evaluate(model, settings);
-    SurfGBS::InputParams params;
-    params.restrict_params = false;
-    CHECK(samples::distance(off->surface.points, reference(samples::path(file), settings.resolution, params, {}).points) <
-          1e-9 * size);
-    const double change = samples::distance(on->surface.points, off->surface.points);
-    CAPTURE(change / size);
-    if (merged) CHECK(change > 1e-6 * size);
-    else CHECK(change == 0.0);
-    // Without h-widths the window is the whole neighbour, and the first ribbon is always shorter.
-    settings.hWidths = HWidths::Off;
-    const auto wide = Evaluator().evaluate(model, settings);
+    const auto automatic = Evaluator().evaluate(model, settings);
+    const double size = sizeOf(*automatic);
     settings.restrictParams = true;
-    const double changeWide = samples::distance(Evaluator().evaluate(model, settings)->surface.points, wide->surface.points);
-    if (merged) CHECK(changeWide > 1e-6 * size);
-    else CHECK(changeWide == 0.0);
-    // The implicit parameters do not know of it.
+    const auto restricted = Evaluator().evaluate(model, settings);
+    REQUIRE(restricted->hWidths.size() == expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+      CAPTURE(i);
+      CHECK(restricted->hWidths[i][0] == doctest::Approx(expected[i][0]).epsilon(1e-12));
+      CHECK(restricted->hWidths[i][1] == doctest::Approx(expected[i][1]).epsilon(1e-12));
+    }
+    // pd-pocket.mgbs has a side merged of three ribbons, DoubleVB.gbs sides of several spans.
+    if (std::string(file) == "pd-pocket.mgbs" || std::string(file) == "DoubleVB.gbs") CHECK(anyBelowOne);
+    if (std::string(file) == "patch-1.mgbs") CHECK_FALSE(anyBelowOne);
+    // The patch is the one the library makes with its parameter ...
+    SurfGBS::InputParams params;
+    params.restrict_params = true;
+    CHECK(samples::distance(restricted->surface.points,
+                            reference(samples::path(file), settings.resolution, params, {}).points) < 1e-9 * size);
+    // ... and another one than with the automatic widths, unless those are the same.
+    const bool sameWidths = automatic->hWidths == restricted->hWidths;
+    const double change = samples::distance(restricted->surface.points, automatic->surface.points);
+    CAPTURE(change / size);
+    if (sameWidths) CHECK(change == 0.0);
+    else CHECK(change > 1e-9 * size);
+    // Whatever the h-widths are set to: off, automatic with other thresholds, or by hand.
+    for (int variant = 0; variant < 3; ++variant) {
+      CAPTURE(variant);
+      Settings other = settings;
+      if (variant == 0) other.hWidths = HWidths::Off;
+      if (variant == 1) other.hWidthAngle = 80.0, other.hWidthRatio = 0.5;
+      if (variant == 2) {
+        other.hWidths = HWidths::Manual;
+        other.hWidthValues.assign(expected.size(), {0.37, 0.61});
+      }
+      const auto e = Evaluator().evaluate(model, other);
+      CHECK(e->hWidths == restricted->hWidths);
+      CHECK(samples::distance(e->surface.points, restricted->surface.points) == 0.0);
+    }
+    // The implicit parameters read the same widths.
     Settings implicit = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     implicit.localParameters = Settings::LocalParameters::Implicit;
-    const auto a = Evaluator().evaluate(model, implicit);
-    if (a->implicitParameters && a->implicitParameters->applied) {
-      implicit.restrictParams = false;
-      CHECK(samples::distance(a->surface.points, Evaluator().evaluate(model, implicit)->surface.points) == 0.0);
+    const auto plain = Evaluator().evaluate(model, implicit);
+    if (plain->implicitParameters && plain->implicitParameters->applied) {
+      implicit.restrictParams = true;
+      const auto e = Evaluator().evaluate(model, implicit);
+      REQUIRE(e->hWidths.size() == expected.size());
+      for (std::size_t i = 0; i < model.loops[0].size(); ++i) {
+        CHECK(e->hWidths[i][0] == doctest::Approx(expected[i][0]).epsilon(1e-12));
+        CHECK(e->hWidths[i][1] == doctest::Approx(expected[i][1]).epsilon(1e-12));
+      }
+      const bool sameImplicit = plain->hWidths == e->hWidths;
+      const double changed = samples::distance(e->surface.points, plain->surface.points);
+      if (sameImplicit) CHECK(changed == 0.0);
+      else CHECK(changed > 1e-9 * size);
+      implicit.hWidths = HWidths::Off;
+      CHECK(samples::distance(Evaluator().evaluate(model, implicit)->surface.points, e->surface.points) == 0.0);
     }
   }
   // The simplified domain: how far a side must curve in to be a parabola.

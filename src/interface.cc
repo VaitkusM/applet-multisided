@@ -886,10 +886,18 @@ void Multisided::ribbonsTab() {
 }
 
 void Multisided::hWidthControls() {
+  // The h-widths from the knots take the place of the ones chosen below.
+  bool changed = ImGui::Checkbox("Restrict h to first knot span", &settings_.restrictParams);
+  ImGui::SetItemTooltip("The h-widths from the knots: h of a side rises along each neighbour within the\n"
+                        "neighbour's knot span at the shared corner (its first span of non-zero length from\n"
+                        "there) and is 1 beyond. That is the ribbon at the corner of a side merged of several,\n"
+                        "the first or last span of another B-spline side, and all of a Bezier side.\n"
+                        "These widths replace the h-widths chosen below.");
+  ImGui::BeginDisabled(settings_.restrictParams);
   const patch::HWidths before = settings_.hWidths;
   static const std::vector<patch::HWidths> kModes{patch::HWidths::Off, patch::HWidths::Automatic,
                                                   patch::HWidths::Manual};
-  bool changed = combo("h-widths", settings_.hWidths, kModes, kHWidthNames);
+  changed |= combo("h-widths", settings_.hWidths, kModes, kHWidthNames);
   ImGui::SetItemTooltip("How far a side's distance parameter h reaches along its two neighbouring sides,\n"
                         "as a fraction of the neighbour (1 = all of it)");
   // Manual widths start from the ones in effect.
@@ -927,18 +935,7 @@ void Multisided::hWidthControls() {
       }
     }
   }
-  {
-    const bool implicit = settings_.localParameters == patch::Settings::LocalParameters::Implicit;
-    ImGui::BeginDisabled(implicit);
-    changed |= ImGui::Checkbox("Restrict h to first knot span", &settings_.restrictParams);
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Next to a side that was merged of several ribbons at smooth corners: h of a side rises\n"
-                          "along that neighbour within its first ribbon only - the knot span of the merged side\n"
-                          "at the shared corner - if that is shorter than the h-width in effect.\n"
-                          "Off: over the h-width, as along any other side.\n"
-                          "No effect next to a side that was not merged (whatever its knots), nor with implicit\n"
-                          "parameters.");
-  }
+  ImGui::EndDisabled();
   if (changed) evaluate(patch::Change::Everything);
 }
 

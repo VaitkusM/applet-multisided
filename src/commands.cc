@@ -337,7 +337,7 @@ Arguments (all optional):
   deformValue: number from -0.25 to 1 - how: 0.5 changes nothing, 0 is the library's own value; below 0.5 h leaves the middle of a side slower (at -0.25 at a quarter of its speed), above faster
   deformPerSide: true or false - use deformValues instead of the one value
   deformValues: list of numbers from -0.25 to 1 - one per side; 0.5 leaves a side as it is (a closed side, a hole without corners, is deformed in h alone, the same all around it)
-  restrictParams: true or false - curved domain, harmonic parameters: where a neighbour of a side was merged of several ribbons at smooth corners, the side's h rises along it within the first of them only (the knot span of the merged side at the shared corner), if that is shorter than the h-width in effect (default true). No effect next to a side that was not merged, nor with implicit parameters
+  restrictParams: true or false - curved domain: the h-widths from the knots (default false). The width of a side towards each neighbour is then the neighbour's knot span at the shared corner - its first span of non-zero length from there: the ribbon at the corner of a side merged of several, the first or last span of another B-spline side, all of a Bezier side. These widths replace those of hWidths, whatever it is (also "off"), on the perimeter and on holes with corners; patch.info's hWidths has them
   baseRefinedMu: true or false - GBS blends: base-refined weights instead of the corner-based ones
   displacement: true or false - GBS blends: displacement evaluation
   depth: integer, 4 to 10 - the types with a template: the depth of the template

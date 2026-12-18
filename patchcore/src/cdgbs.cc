@@ -370,7 +370,7 @@ Frame makeFrame(const SurfGBS& surf, const PatchModel& model) {
 
   // (A closed loop is one side for the library as for the frame.)
   for (const auto& loop : surf.h_widths)
-    for (const auto& widths : loop) frame.hWidths.push_back(surf.use_h_widths ? widths : std::array{1.0, 1.0});
+    for (const auto& widths : loop) frame.hWidths.push_back(surf.h_widths_in_effect() ? widths : std::array{1.0, 1.0});
   // The deformation of each side's parameters: the h of the centre of its
   // deformation spline (libcdgbs puts it into control point (1, 1), h first);
   // 1/2 is the identity.

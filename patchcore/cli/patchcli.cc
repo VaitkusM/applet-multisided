@@ -52,9 +52,9 @@ const char* const kUsage =
     "                       one closed side)\n"
     "  --simple-domain      the patches over the curved domain: the simplified domain, of\n"
     "                       straight lines, parabolas and circles\n"
-    "  --no-restrict        the patches over the curved domain, harmonic parameters: h of a\n"
-    "                       side rises along a merged neighbour over its h-width (default:\n"
-    "                       within the neighbour's first ribbon, if that is shorter)\n"
+    "  --restrict           the patches over the curved domain: the h-widths from the knots -\n"
+    "                       towards a neighbour, its knot span at the shared corner -\n"
+    "                       in place of those of --hwidths (default: not)\n"
     "  --min-bulge <x>      with --simple-domain or --implicit: a side becomes a parabola if\n"
     "                       it curves in by this fraction of its chord, 0 ... 2 (default 0.1)\n"
     "  --no-arclength       the patches over the curved domain: the samples of the boundary\n"
@@ -182,7 +182,7 @@ int run(int argc, char** argv) {
     else if (arg == "--implicit") implicit = value();
     else if (arg == "--min-bulge") domain.simpleDomainMinBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
     else if (arg == "--no-arclength") domain.arcLengthSampling = false;
-    else if (arg == "--no-restrict") domain.restrictParams = false;
+    else if (arg == "--restrict") domain.restrictParams = true;
     else if (arg == "--holes") {
       const std::string how = value();
       if (how != "projected" && how != "scaled" && how != "fitted") throw af::Error("--holes takes projected, scaled or fitted");
