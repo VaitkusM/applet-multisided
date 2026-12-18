@@ -1120,6 +1120,156 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
   }
 }
 
+TEST_CASE("the fit of the parabolas and the parameter along a side are those of libcdgbs") {
+  using S = Settings::ImplicitS;
+  using Fit = Settings::ParabolaFit;
+  using LibS = libcdgbs::SimpleDomain::SideParameter;
+  using LibFit = libcdgbs::SimpleDomain::Options::Fit;
+  // The defaults are the library's.
+  {
+    const Settings s;
+    const SurfGBS::InputParams p;
+    CHECK(s.implicitS == S::Blended);
+    CHECK(p.implicit_side_parameter == LibS::Blended);
+    CHECK(s.implicitArcLength == p.implicit_arc_length);
+    CHECK(s.implicitBlendPower == p.implicit_blend_power);
+    CHECK(s.simpleDomainFit == Fit::Parameter);
+    CHECK(p.simple_domain_fit == LibFit::Parameter);
+    CHECK(s.simpleDomainArcSamples == p.simple_domain_arc_samples);
+  }
+  struct Case {
+    const char* name;
+    void (*set)(Settings&);
+    void (*library)(SurfGBS::InputParams&);
+  };
+  const Case cases[] = {
+      {"confocal", [](Settings& s) { s.implicitS = S::Confocal; },
+       [](SurfGBS::InputParams& p) { p.implicit_side_parameter = LibS::Confocal; }},
+      {"confocal by arc length",
+       [](Settings& s) {
+         s.implicitS = S::Confocal;
+         s.implicitArcLength = true;
+       },
+       [](SurfGBS::InputParams& p) {
+         p.implicit_side_parameter = LibS::Confocal;
+         p.implicit_arc_length = true;
+       }},
+      {"foot by arc length, blend power 2",
+       [](Settings& s) {
+         s.implicitS = S::Foot;
+         s.implicitArcLength = true;
+         s.implicitBlendPower = 2.0;
+       },
+       [](SurfGBS::InputParams& p) {
+         p.implicit_side_parameter = LibS::Foot;
+         p.implicit_arc_length = true;
+         p.implicit_blend_power = 2.0;
+       }},
+      {"fitted by distance", [](Settings& s) { s.simpleDomainFit = Fit::Distance; },
+       [](SurfGBS::InputParams& p) { p.simple_domain_fit = LibFit::Distance; }},
+      {"samples by arc length", [](Settings& s) { s.simpleDomainArcSamples = true; },
+       [](SurfGBS::InputParams& p) { p.simple_domain_arc_samples = true; }},
+      {"all of it",
+       [](Settings& s) {
+         s.implicitS = S::Confocal;
+         s.implicitArcLength = true;
+         s.implicitBlendPower = 0.5;
+         s.simpleDomainFit = Fit::Distance;
+         s.simpleDomainArcSamples = true;
+       },
+       [](SurfGBS::InputParams& p) {
+         p.implicit_side_parameter = LibS::Confocal;
+         p.implicit_arc_length = true;
+         p.implicit_blend_power = 0.5;
+         p.simple_domain_fit = LibFit::Distance;
+         p.simple_domain_arc_samples = true;
+       }},
+  };
+  // (Both have parabolic sides; the algebraic distance is defined everywhere.)
+  for (const char* file : {"DoubleVB.gbs", "Pocket.cgb"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Settings::LocalParameters::Implicit;
+    settings.implicitDistance = Settings::ImplicitDistance::Algebraic;
+    const auto base = Evaluator().evaluate(model, settings);
+    REQUIRE(base->implicitParameters.has_value());
+    REQUIRE(base->implicitParameters->applied);
+    const double size = sizeOf(*base);
+    SurfGBS::InputParams implicit;
+    implicit.implicit_parameters = true;
+    implicit.implicit_distance = libcdgbs::SimpleDomain::Distance::Algebraic;
+    CHECK(samples::distance(base->surface.points, reference(samples::path(file), settings.resolution, implicit, {}).points) <
+          1e-9 * size);
+    for (const Case& c : cases) {
+      INFO(std::string(c.name));
+      Settings changed = settings;
+      c.set(changed);
+      CHECK(changed != settings);
+      const auto e = Evaluator().evaluate(model, changed);
+      REQUIRE(e->implicitParameters.has_value());
+      CHECK(e->implicitParameters->applied);
+      SurfGBS::InputParams params = implicit;
+      c.library(params);
+      const Reference expected = reference(samples::path(file), settings.resolution, params, {});
+      REQUIRE(e->surface.points.size() == expected.points.size());
+      CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+      // ... which is another patch.
+      CHECK((e->surface.points.size() != base->surface.points.size() ||
+             samples::distance(e->surface.points, base->surface.points) > 1e-9 * size));
+      // The patch is on its boundary curves all the same.
+      CHECK(e->warning.find("boundary") == std::string::npos);
+    }
+    // The arc length and the blend power are for a parameter along the side: not for the blended s.
+    {
+      Settings changed = settings;
+      changed.implicitArcLength = true;
+      changed.implicitBlendPower = 3.0;
+      CHECK(samples::distance(Evaluator().evaluate(model, changed)->surface.points, base->surface.points) == 0.0);
+    }
+    // A blend power beyond its range is the nearest end of it; one that is no number is an error.
+    {
+      Settings a = settings, b = settings;
+      a.implicitS = b.implicitS = S::Confocal;
+      a.implicitBlendPower = 100.0;
+      b.implicitBlendPower = Settings::kMaxBlendPower;
+      CHECK(samples::distance(Evaluator().evaluate(model, a)->surface.points, Evaluator().evaluate(model, b)->surface.points) == 0.0);
+      a.implicitBlendPower = std::numeric_limits<double>::quiet_NaN();
+      CHECK_THROWS_AS(Evaluator().evaluate(model, a), af::Error);
+    }
+    // The fit and the samples are of the simplified domain, with harmonic parameters too.
+    {
+      Settings harmonic = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+      harmonic.simpleDomain = true;
+      const auto plain = Evaluator().evaluate(model, harmonic);
+      harmonic.simpleDomainFit = Fit::Distance;
+      harmonic.simpleDomainArcSamples = true;
+      const auto fitted = Evaluator().evaluate(model, harmonic);
+      REQUIRE(plain->simpleDomain.has_value());
+      REQUIRE(fitted->simpleDomain.has_value());
+      CHECK(fitted->simpleDomain->applied);
+      REQUIRE(plain->simpleDomain->sides.size() == fitted->simpleDomain->sides.size());
+      bool moved = false;
+      for (std::size_t i = 0; i < plain->simpleDomain->sides.size(); ++i) {
+        const auto& before = plain->simpleDomain->sides[i];
+        const auto& after = fitted->simpleDomain->sides[i];
+        CHECK(before.parabola == after.parabola);  // which sides are parabolas is the same
+        CHECK(before.points[0] == after.points[0]);
+        CHECK(before.points[2] == after.points[2]);
+        if (before.parabola) moved = moved || (before.points[1] - after.points[1]).norm() > 1e-9 * size;
+        else CHECK(before.points[1] == after.points[1]);
+      }
+      CHECK(moved);
+      SurfGBS::InputParams params;
+      params.simple_domain = true;
+      params.simple_domain_fit = LibFit::Distance;
+      params.simple_domain_arc_samples = true;
+      CHECK(samples::distance(fitted->surface.points, reference(samples::path(file), harmonic.resolution, params, {}).points) <
+            1e-9 * size);
+    }
+  }
+}
+
 TEST_CASE("constraints: sides merged at smooth corners") {
   // Smooth corners are merged when the file is read: the model has the
   // merged sides, and the constraints are theirs.

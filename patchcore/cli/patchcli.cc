@@ -73,7 +73,16 @@ const char* const kUsage =
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
     "  --foot-s             with --implicit: s of a side mixed with the parameter of its\n"
     "                       point nearest to the point (default: the blended s alone)\n"
-    "  --foot-softness <x>  with --foot-s: 0 ... 2 (default 0.5)\n"
+    "  --confocal-s         ... or with the confocal parameter of a parabolic side (one\n"
+    "                       expression; next to the side the same)\n"
+    "  --foot-softness <x>  with --foot-s or --confocal-s: 0 ... 2 (default 0.5)\n"
+    "  --arc-s              ... that parameter by arc length along the side\n"
+    "  --blend-power <k>    ... the exponent of its weight against the blended s,\n"
+    "                       0.25 ... 4 (default 1)\n"
+    "  --fit-by-distance    with --simple-domain or --implicit: the parabolas fitted to the\n"
+    "                       shape of the sides (default: to their samples at given parameters)\n"
+    "  --arc-samples        ... the samples of a parabolic side at equal arc lengths\n"
+    "                       (default: at uniform parameters)\n"
     "  --deform <v>         the patches over the curved domain: deform the local parameters,\n"
     "                       -0.25 ... 1 (0.5 changes nothing; default: not deformed)\n"
     "  --alpha <a>, --beta <b>  constrained ribbons: constant scaling and shearing of\n"
@@ -157,7 +166,7 @@ int run(int argc, char** argv) {
     return x;
   };
   bool mergeC1 = true;
-  bool footS = false;
+  bool footS = false, confocalS = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto value = [&]() -> std::string {
@@ -203,6 +212,12 @@ int run(int argc, char** argv) {
       domain.meshAreaFactor = number(value(), arg, patch::Settings::kMinMeshArea, patch::Settings::kMaxMeshArea);
     else if (arg == "--pullback") pullback = std::atof(value().c_str());
     else if (arg == "--foot-s") footS = true;
+    else if (arg == "--confocal-s") confocalS = true;
+    else if (arg == "--arc-s") domain.implicitArcLength = true;
+    else if (arg == "--blend-power")
+      domain.implicitBlendPower = number(value(), arg, patch::Settings::kMinBlendPower, patch::Settings::kMaxBlendPower);
+    else if (arg == "--fit-by-distance") domain.simpleDomainFit = patch::Settings::ParabolaFit::Distance;
+    else if (arg == "--arc-samples") domain.simpleDomainArcSamples = true;
     else if (arg == "--foot-softness") footSoftness = std::atof(value().c_str());
     else if (arg == "--deform") deform = value();
     else if (arg == "--alpha" || arg == "--beta") {
@@ -279,6 +294,8 @@ int run(int argc, char** argv) {
                                           : patch::HWidths::Automatic;
   settings.simpleDomain = simpleDomain;
   settings.simpleDomainMinBulge = domain.simpleDomainMinBulge;
+  settings.simpleDomainFit = domain.simpleDomainFit;
+  settings.simpleDomainArcSamples = domain.simpleDomainArcSamples;
   settings.arcLengthSampling = domain.arcLengthSampling;
   settings.holePlacement = domain.holePlacement;
   settings.holeScale = domain.holeScale;
@@ -294,7 +311,11 @@ int run(int argc, char** argv) {
     if (!(pullback >= 0 && pullback <= 10)) throw af::Error("--pullback takes a number from 0 to 10");
     settings.implicitPullback = pullback;
     if (!(footSoftness >= 0 && footSoftness <= patch::Settings::kMaxFootSoftness)) throw af::Error("--foot-softness takes a number from 0 to 2");
-    settings.implicitS = footS ? patch::Settings::ImplicitS::Foot : patch::Settings::ImplicitS::Blended;
+    settings.implicitS = confocalS ? patch::Settings::ImplicitS::Confocal
+                         : footS   ? patch::Settings::ImplicitS::Foot
+                                   : patch::Settings::ImplicitS::Blended;
+    settings.implicitArcLength = domain.implicitArcLength;
+    settings.implicitBlendPower = domain.implicitBlendPower;
     settings.implicitFootSoftness = footSoftness;
   }
   if (!deform.empty()) {

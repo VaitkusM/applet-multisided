@@ -296,6 +296,10 @@ struct Input {
     params.mesh_min_angle = std::clamp(settings.meshMinAngle, 0.0, Settings::kMaxMeshAngle);
     params.mesh_area_factor = std::clamp(settings.meshAreaFactor, Settings::kMinMeshArea, Settings::kMaxMeshArea);
     params.simple_domain_min_bulge = std::clamp(settings.simpleDomainMinBulge, 0.0, Settings::kMaxMinBulge);
+    params.simple_domain_fit = settings.simpleDomainFit == Settings::ParabolaFit::Distance
+                                   ? libcdgbs::SimpleDomain::Options::Fit::Distance
+                                   : libcdgbs::SimpleDomain::Options::Fit::Parameter;
+    params.simple_domain_arc_samples = settings.simpleDomainArcSamples;
   }
 
   // (The parts of the sides that were merged when the file was read: the
@@ -650,7 +654,12 @@ private:
       surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);
       surf->implicit_side_parameter = settings.implicitS == Settings::ImplicitS::Foot
                                           ? libcdgbs::SimpleDomain::SideParameter::Foot
+                                      : settings.implicitS == Settings::ImplicitS::Confocal
+                                          ? libcdgbs::SimpleDomain::SideParameter::Confocal
                                           : libcdgbs::SimpleDomain::SideParameter::Blended;
+      surf->implicit_arc_length = settings.implicitArcLength;
+      surf->implicit_blend_power =
+          std::clamp(settings.implicitBlendPower, Settings::kMinBlendPower, Settings::kMaxBlendPower);
       surf->implicit_foot_softness = std::clamp(settings.implicitFootSoftness, 0.0, Settings::kMaxFootSoftness);
       // The library says on std::cerr when it falls back to the harmonic
       // parameters; Evaluation::implicitParameters tells that, for every

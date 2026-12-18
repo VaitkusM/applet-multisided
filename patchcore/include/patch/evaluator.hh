@@ -138,6 +138,18 @@ struct Settings {
   /// round as a half circle has about 1.  From 0 to 2.
   double simpleDomainMinBulge = 0.1;
   static constexpr double kMaxMinBulge = 2.0;
+  /// Simplified domain: how the parabola of a side is fitted
+  /// (libcdgbs::SimpleDomain::Options::Fit).  Parameter: by least squares
+  /// with the samples of the side at parameters given in advance, which
+  /// drags the parabola off a side that turns far (a U).  Distance: to the
+  /// shape of the side, every sample at the parameter of its nearest point
+  /// of the arc, again and again.  Which sides are parabolas is the same.
+  enum class ParabolaFit { Parameter, Distance };
+  ParabolaFit simpleDomainFit = ParabolaFit::Parameter;
+  /// Simplified domain: the samples of a parabolic side at equal arc lengths
+  /// along it instead of at uniform parameters (`arc_length_samples`):
+  /// evenly spaced in the domain, as the samples of the boundary are in 3D.
+  bool simpleDomainArcSamples = false;
 
   // ---- How the domain of the types overCurvedDomain() is generated -------
   // (libcdgbs::SurfGBS::InputParams, of the names given.  The defaults are
@@ -211,9 +223,25 @@ struct Settings {
   /// point of the side's line or parabola that the distance is measured to
   /// —, so that on the side s is the parameter of the side's curve and its
   /// isolines leave the side at right angles, while on the two neighbours it
-  /// stays the blended s, 0 and 1.
-  enum class ImplicitS { Blended, Foot };
+  /// stays the blended s, 0 and 1.  Confocal: as Foot, with another parameter
+  /// along a parabolic side — that of the point where the side is met by the
+  /// parabola through the point that shares its focus and axis and opens the
+  /// other way.  Those cross the side at right angles as the normals do, but
+  /// the parameter is one expression, with no root to choose; on the side and
+  /// next to it it is the foot parameter.
+  enum class ImplicitS { Blended, Foot, Confocal };
   ImplicitS implicitS = ImplicitS::Blended;
+  /// Foot and Confocal: the parameter along a parabolic side by arc length
+  /// (libcdgbs::SimpleDomain::ParameterOptions::arc_length) — s then runs
+  /// evenly along the side, where the parabola's own parameter is slow
+  /// around its apex and fast along its legs.
+  bool implicitArcLength = false;
+  /// Foot and Confocal: the exponent k of the weight of the parameter along
+  /// the side against the blended s, P^k / (P^k + d^(2k)) with P the product
+  /// of the distances from the two neighbours and d the distance from the
+  /// side (`blend_power`); 1 by default, kMinBlendPower to kMaxBlendPower.
+  double implicitBlendPower = 1.0;
+  static constexpr double kMinBlendPower = 0.25, kMaxBlendPower = 4.0;
   /// For ImplicitS::Foot: how softly the foot parameter is kept within the
   /// side beyond the normals at its ends
   /// (libcdgbs::SimpleDomain::ParameterOptions::foot_softness); 0: clamped,

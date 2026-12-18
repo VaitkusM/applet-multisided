@@ -360,7 +360,22 @@ selected control point or control vector with its coordinates.
   end of the side; 0 leaves it. The patch interpolates its boundary either
   way; its interior differs, and on the samples the *Foot point* surfaces
   are not the fairer ones — the choice is there for study
-  (`implicitS`, `implicitFootSoftness` of `patch.set`). The h-widths cut the neighbouring sides as for the
+  (`implicitS`, `implicitFootSoftness` of `patch.set`).
+  For a side that turns far — a U, as the long side of a racing car panel —
+  the blended `s` stalls around the bend and the patch is badly stretched
+  there. Three more choices are for that, to be used together:
+  *Fit parabolas by distance* (`simpleDomainFit: "distance"`, under *Domain
+  generation*) fits the parabola of a side to the shape of the side, where
+  the fit to samples at given parameters drags it off a U; *Confocal* as the
+  *s parameter* (`implicitS: "confocal"`) is the foot point's parameter
+  written as one expression, with no root to choose — where a parabolic side
+  is met by the parabola through the point that shares its focus and opens
+  the other way; and *s by arc length* (`implicitArcLength`) converts the
+  parameter along a parabola into arc length, in closed form, so that `s`
+  runs evenly along the side. *Blend power* (`implicitBlendPower`, 1 by
+  default) is the exponent of the weight above, and *Parabola samples by
+  arc* (`simpleDomainArcSamples`) places the samples of a parabolic side at
+  equal arc lengths. All of them are off by default. The h-widths cut the neighbouring sides as for the
   harmonic parameters. Implicit parameters need a perimeter of three sides
   or more and holes without corners (of the samples, `threeloops.mlp` has
   holes with corners); where they cannot be had the harmonic ones are used,

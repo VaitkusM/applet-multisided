@@ -585,7 +585,8 @@ void Multisided::patchTab() {
                               "2 by default, 0: off. No effect on sides whose h-widths are both 1.\n"
                               "(This is not the drawback of the blend functions.)");
         static const std::vector<patch::Settings::ImplicitS> kSParameters{patch::Settings::ImplicitS::Blended,
-                                                                          patch::Settings::ImplicitS::Foot};
+                                                                          patch::Settings::ImplicitS::Foot,
+                                                                          patch::Settings::ImplicitS::Confocal};
         changed |= combo("s parameter", settings_.implicitS, kSParameters, kImplicitSNames);
         ImGui::SetItemTooltip("What s of a side of the perimeter is:\n"
                               "Blended: d of the previous side / (that + d of the next side). 0 and 1 on the two\n"
@@ -595,12 +596,26 @@ void Multisided::patchTab() {
                               "d previous * d next / (d previous * d next + d of the side squared):\n"
                               "on the side s is the parameter of its curve and the s-lines leave it at right angles;\n"
                               "on the two neighbours it is the blended s. The patch keeps its boundary; its interior\n"
-                              "changes.");
-        if (settings_.implicitS == patch::Settings::ImplicitS::Foot) {
+                              "changes.\n"
+                              "Confocal: as Foot point, with another parameter along a parabolic side - where the side\n"
+                              "is met by the parabola through the point that shares its focus and opens the other\n"
+                              "way. One expression, with no root to choose; next to the side it is the foot point's.");
+        if (settings_.implicitS != patch::Settings::ImplicitS::Blended) {
           changed |= slider("Softness", settings_.implicitFootSoftness, kMinFootSoftness, kMaxFootSoftness);
-          ImGui::SetItemTooltip("Foot point: how softly the foot parameter is kept within the side beyond the normals\n"
-                                "at its ends - over a width of this times the distance from the side. 0 clamps it,\n"
-                                "which leaves a bend in the s-lines along those normals. 0.5 by default.");
+          ImGui::SetItemTooltip("How softly the parameter along the side is kept within the side beyond its ends -\n"
+                                "over a width of this times the distance from the side. 0 clamps it, which leaves a\n"
+                                "bend in the s-lines there. 0.5 by default.");
+          changed |= ImGui::Checkbox("s by arc length", &settings_.implicitArcLength);
+          ImGui::SetItemTooltip("The parameter along a parabolic side by arc length: s runs evenly along the side.\n"
+                                "Off: the parabola's own parameter, slow around its apex and fast along its legs -\n"
+                                "which stretches the patch along a side that turns far (a U).");
+          const double minPower = kMinBlendPower, maxPower = kMaxBlendPower;
+          changed |= ImGui::SliderScalar("Blend power", ImGuiDataType_Double, &settings_.implicitBlendPower, &minPower,
+                                         &maxPower, "%.2f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+          ImGui::SetItemTooltip("The exponent k of the weight of the parameter along the side against the blended s,\n"
+                                "P^k / (P^k + d^2k): P = the product of the distances from the two neighbours, d = the\n"
+                                "distance from the side. 1 by default. Larger: the side's parameter holds farther into\n"
+                                "the domain and gives way more abruptly near the neighbours.");
         }
       }
     }
@@ -965,6 +980,20 @@ void Multisided::domainControls() {
                           "this fraction of its chord, and the straight line between its ends otherwise.\n"
                           "(Measured at the middle control point of the parabola, twice as far from the chord\n"
                           "as the arc itself: a side as round as a half circle has about 1.)");
+    ImGui::BeginDisabled(!simplified);
+    bool byDistance = settings_.simpleDomainFit == patch::Settings::ParabolaFit::Distance;
+    if (ImGui::Checkbox("Fit parabolas by distance", &byDistance)) {
+      settings_.simpleDomainFit = byDistance ? patch::Settings::ParabolaFit::Distance : patch::Settings::ParabolaFit::Parameter;
+      changed = true;
+    }
+    ImGui::SetItemTooltip("Simplified domain: the parabola of a side fitted to the shape of the side.\n"
+                          "Off: to its samples at parameters given in advance, which drags the parabola off a\n"
+                          "side that turns far (a U).");
+    changed |= ImGui::Checkbox("Parabola samples by arc", &settings_.simpleDomainArcSamples);
+    ImGui::SetItemTooltip("Simplified domain: the samples of a parabolic side at equal arc lengths along it,\n"
+                          "as the samples of the boundary are in 3D. Off: at uniform parameters of the parabola,\n"
+                          "crowded around its apex.");
+    ImGui::EndDisabled();
   }
   if (model_.loops.size() > 1) {
     static const std::vector<patch::Settings::HolePlacement> kPlacements{patch::Settings::HolePlacement::Projected,
@@ -1010,6 +1039,8 @@ void Multisided::domainControls() {
     settings_.meshMinAngle = defaults.meshMinAngle;
     settings_.meshAreaFactor = defaults.meshAreaFactor;
     settings_.simpleDomainMinBulge = defaults.simpleDomainMinBulge;
+    settings_.simpleDomainFit = defaults.simpleDomainFit;
+    settings_.simpleDomainArcSamples = defaults.simpleDomainArcSamples;
     settings_.holePlacement = defaults.holePlacement;
     settings_.holeScale = defaults.holeScale;
     settings_.holeFit = defaults.holeFit;
