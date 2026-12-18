@@ -166,6 +166,7 @@ Returns:
   controlNets: "none", "boundary" or "full" - how much of the control nets is shown, as patch.show takes it
   mergeSmoothCorners: true or false - as patch.set takes it
   mergeAngle: number - as patch.set takes it, in degrees
+  mergeContinuity: "c1" or "c0" - as patch.set takes it
   mergedCorners: integer - how many sides fewer the patch has because smooth corners were merged when its file was read
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
   deformParameters, deformValue, deformPerSide: as patch.set takes them
@@ -200,6 +201,7 @@ Returns:
         r["sides"] = sideCount(*evaluation_);
         r["mergeSmoothCorners"] = mergeSmoothCorners_;
         r["mergeAngle"] = mergeAngle_;
+        r["mergeContinuity"] = mergeC1_ ? "c1" : "c0";
         r["mergedCorners"] = mergedCorners_;
         r["vertices"] = evaluation_->surface.points.size();
         r["triangles"] = evaluation_->surface.triangles.size();
@@ -296,7 +298,8 @@ Arguments (all optional):
   domain: "regular", "circular" or "angular" - the polygon of the types over a polygonal domain
   parameterization: "bilinear", "barycentric", "meanValue", "interconnected", "parallel" or "constrainedBarycentric" - as far as the type has it
   mergeSmoothCorners: true or false - how files of ribbons are read: sides that join smoothly as ONE side and a hole without a corner as one closed side (default true). Changing it reads the file of the patch again FIRST - what was edited since it was opened is lost - and the other arguments apply to the patch as read
-  mergeAngle: number from 0 to 45 - for mergeSmoothCorners: two sides join smoothly if the boundary turns by less than this angle at their corner, in degrees (default 5; 0: nothing is merged). The control points are kept, so a merged side has the kink in it. Changing it reads the file again likewise
+  mergeAngle: number from 0 to 45 - for mergeSmoothCorners: two sides join smoothly if the boundary turns by less than this angle at their corner, in degrees (default 5; 0: nothing is merged). Changing it reads the file again likewise
+  mergeContinuity: "c1" or "c0" - for mergeSmoothCorners: how the sides are joined at a merged corner. "c1" (default): the control points at the joint are dropped and the side is C1 along its length; it is the sides of the file only if they were C1 there, otherwise near them (a kink is smoothed away, a joint of unequal tangents moves). "c0": every control point is kept and the side is exactly the sides of the file, with a crease in the patch across the joint. Changing it reads the file again likewise
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
   localParameters: "harmonic" or "implicit" - curved domain: the local parameters solved for on the mesh (default), or in closed form from the distances to the curves of the simplified domain, which is then used whatever simpleDomain says; see patch.info's implicitParameters
   implicitDistance: "euclidean", "algebraic" or "radial" - for "implicit": how the distance from a parabolic side is measured (default "radial")
@@ -331,13 +334,19 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         // How the file is read comes first: it replaces the patch.
-        if (args.contains("mergeSmoothCorners") || args.contains("mergeAngle")) {
+        if (args.contains("mergeSmoothCorners") || args.contains("mergeAngle") || args.contains("mergeContinuity")) {
           const bool merge = args.value("mergeSmoothCorners", mergeSmoothCorners_);
           const double angle = args.value("mergeAngle", mergeAngle_);
           if (!(angle >= 0.0 && angle <= patch::kMaxMergeAngle)) throw af::Error("mergeAngle is a number from 0 to 45");
-          if (merge != mergeSmoothCorners_ || angle != mergeAngle_) {
+          bool c1 = mergeC1_;
+          if (args.contains("mergeContinuity")) {
+            const std::string continuity = args["mergeContinuity"].get<std::string>();
+            if (continuity != "c1" && continuity != "c0") throw af::Error("mergeContinuity is \"c1\" or \"c0\"");
+            c1 = continuity == "c1";
+          }
+          if (merge != mergeSmoothCorners_ || angle != mergeAngle_ || c1 != mergeC1_) {
             if (!lastFile_) throw af::Error("there is no file to read again");
-            if (!setMergeSmoothCorners(merge, angle, false)) throw af::Error(error_);
+            if (!setMergeSmoothCorners(merge, angle, c1, false)) throw af::Error(error_);
           }
         }
         // Read everything first: a bad request must change nothing.

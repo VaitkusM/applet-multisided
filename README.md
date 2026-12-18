@@ -41,8 +41,7 @@ selected control point or control vector with its coordinates.
   empties it.
 - **Merges smooth corners as it reads** (*Merge smooth corners* in the Patch
   tab, on by default; `mergeSmoothCorners` of `patch.set`): ribbons of a
-  file that join smoothly are read as ONE side — a B-spline ribbon with a
-  knot of full multiplicity where they joined — and a hole on which no
+  file that join smoothly are read as ONE side, a B-spline ribbon, and a hole on which no
   corner is left as one closed side (the two holes of `threeloops.mlp`, four
   ribbons each). The patch, the control nets in the 3D view, the sides and
   their numbers, the constraints and the scripts then know only the sides
@@ -51,11 +50,16 @@ selected control point or control vector with its coordinates.
   of rows are the ones that merge. A corner is smooth if the boundary turns
   by less than the *Corner angle* there (`mergeAngle`, 5 degrees by
   default, up to 45): files often have the tangents of a loop meant to be
-  smooth a degree or two apart. The control points stay as they are, so a
-  merged side keeps such a kink; only the domain takes it as one side. The
-  switch and the angle are about how the file is
-  read: changing them reads the file again, so what was edited since the file
-  was opened is lost (the settings stay). The patch is the one libcdgbs
+  smooth a degree or two apart. *Joints* (`mergeContinuity`) is how the
+  sides are joined there. **C1**, the default, drops the control points at
+  the joint, so that the side is smooth along its length: it is the sides
+  of the file where they were C1, and otherwise near them — a kink is
+  smoothed away, and a joint of unequal tangents moves a little, in the
+  second row too. **C0** keeps every control point: the side is exactly the
+  sides of the file, kink and all, and the patch has a crease running in
+  from the joint. The switch, the angle and the joints are about how the
+  file is read: changing them reads the file again, so what was edited
+  since the file was opened is lost (the settings stay). The patch is the one libcdgbs
   makes when it merges the ribbons itself.
 - **Shows the same data as different patches.** *Type* switches between
   side-based, generalized Coons, midpoint, composite ribbon, C0 Coons,

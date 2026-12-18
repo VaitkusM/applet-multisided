@@ -69,8 +69,9 @@ TEST_CASE("smooth corners are merged in the model, once, when a file is read") {
       for (const Side& side : model.loops[l]) {
         parts += side.segments;
         CHECK(side.rows.size() == raw.loops[l][0].rows.size());
-        if (!side.closed) CHECK(side.columns() == side.segments * side.degree + 1);
-        else CHECK(side.columns() == side.segments * side.degree);
+        // (C1: the column at a joint is dropped, the two next to it stay.)
+        if (!side.closed) CHECK(side.columns() == side.segments * (side.degree - 1) + 2);
+        else CHECK(side.columns() == side.segments * (side.degree - 1));
       }
       CHECK(parts == int(raw.loops[l].size()));
       // A loop that keeps a corner keeps sides enough for its parameters.
@@ -142,7 +143,37 @@ TEST_CASE("smooth corners are merged in the model, once, when a file is read") {
   CHECK(mergeSmoothCorners(pocket) == 2);
   REQUIRE(pocket.loops[0].size() == 6);
   CHECK(pocket.loops[0][1].segments == 3);
-  CHECK(pocket.loops[0][1].knots == std::vector<double>{0, 0, 0, 0, 1.0 / 3, 1.0 / 3, 1.0 / 3, 2.0 / 3, 2.0 / 3, 2.0 / 3, 1, 1, 1, 1});
+  CHECK(pocket.loops[0][1].knots == std::vector<double>{0, 0, 0, 0, 1.0 / 3, 1.0 / 3, 2.0 / 3, 2.0 / 3, 1, 1, 1, 1});
+  CHECK(pocket.loops[0][1].columns() == 8);
+  // Merged C0 instead: every column of the file is kept, and the joints are
+  // knots of full multiplicity.
+  {
+    const PatchModel raw = samples::loadRaw("pd-pocket.mgbs");
+    PatchModel kept = raw;
+    CHECK(mergeSmoothCorners(kept, nullptr, kMergeAngleDefault, false) == 2);
+    REQUIRE(kept.loops[0].size() == 6);
+    const Side& side = kept.loops[0][1];
+    CHECK(side.segments == 3);
+    CHECK(side.knots == std::vector<double>{0, 0, 0, 0, 1.0 / 3, 1.0 / 3, 1.0 / 3, 2.0 / 3, 2.0 / 3, 2.0 / 3, 1, 1, 1, 1});
+    REQUIRE(side.columns() == 10);
+    for (int piece = 0; piece < 3; ++piece)
+      for (std::size_t r = 0; r < side.rows.size(); ++r)
+        for (int c = 0; c < 4; ++c)
+          CHECK((side.rows[r][std::size_t(3 * piece + c)] - raw.loops[0][std::size_t(1 + piece)].rows[r][std::size_t(c)]).norm() < 1e-12);
+    // And the C1 side has the columns of the file but those at the joints.
+    const Side& smooth = pocket.loops[0][1];
+    for (int piece = 0; piece < 3; ++piece)
+      for (std::size_t r = 0; r < smooth.rows.size(); ++r)
+        for (int c = 1; c < 3; ++c)
+          CHECK((smooth.rows[r][std::size_t(2 * piece + c)] - raw.loops[0][std::size_t(1 + piece)].rows[r][std::size_t(c)]).norm() < 1e-12);
+    PatchModel holes = samples::loadRaw("threeloops.mlp");
+    CHECK(mergeSmoothCorners(holes, nullptr, kMergeAngleDefault, false) == 6);
+    for (std::size_t l = 1; l < 3; ++l) {
+      REQUIRE(holes.loops[l].size() == 1);
+      CHECK(holes.loops[l][0].closed);
+      CHECK(holes.loops[l][0].columns() == 4 * holes.loops[l][0].degree);
+    }
+  }
   // Template points placed by hand belonged to the sides of the file.
   PatchModel placed = samples::loadRaw("pd-pocket.mgbs");
   placed.templatePoints[{0, 2, 1}] = af::Vec3(1, 2, 3);

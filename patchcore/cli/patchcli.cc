@@ -43,6 +43,9 @@ const char* const kUsage =
     "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
     "  --merge-angle <deg>  sides join smoothly where the boundary turns by less than\n"
     "                       this angle, 0 ... 45 (default 5)\n"
+    "  --c0-merge           keep the control points at the merged corners: the sides as\n"
+    "                       given, with a crease across the joint (default: C1, the\n"
+    "                       column at the joint dropped)\n"
     "  --no-merge           read every ribbon of the file as a side (default: sides that\n"
     "                       join smoothly are read as one, a hole without a corner as\n"
     "                       one closed side)\n"
@@ -123,6 +126,7 @@ int run(int argc, char** argv) {
   std::string implicit;  // --implicit
   double pullback = patch::Settings().implicitPullback, footSoftness = patch::Settings().implicitFootSoftness;
   double mergeAngle = patch::kMergeAngleDefault;
+  bool mergeC1 = true;
   bool footS = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -142,6 +146,7 @@ int run(int argc, char** argv) {
     else if (arg == "--hwidths") hWidths = value();
     else if (arg == "--simple-domain") simpleDomain = true;
     else if (arg == "--no-merge") merge = false;
+    else if (arg == "--c0-merge") mergeC1 = false;
     else if (arg == "--merge-angle") mergeAngle = std::atof(value().c_str());
     else if (arg == "--implicit") implicit = value();
     else if (arg == "--pullback") pullback = std::atof(value().c_str());
@@ -169,7 +174,7 @@ int run(int argc, char** argv) {
   patch::PatchModel model = patch::load(data, af::formatOf(file));
   std::string mergeNote;
   if (!(mergeAngle >= 0 && mergeAngle <= patch::kMaxMergeAngle)) throw af::Error("--merge-angle takes a number from 0 to 45");
-  const int mergedCorners = merge ? patch::mergeSmoothCorners(model, &mergeNote, mergeAngle) : 0;
+  const int mergedCorners = merge ? patch::mergeSmoothCorners(model, &mergeNote, mergeAngle, mergeC1) : 0;
 
 
   patch::Settings settings = patch::defaults(model);

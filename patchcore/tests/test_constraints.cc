@@ -864,7 +864,7 @@ TEST_CASE("constraints: sides merged at smooth corners") {
   REQUIRE(raw.loops[0].size() == 8);
   REQUIRE(original.loops[0].size() == 6);
   CHECK(original.loops[0][1].segments == 3);  // sides 1, 2 and 3 of the file
-  CHECK(original.loops[0][1].columns() == 10);  // three cubic pieces, C0 at the joints
+  CHECK(original.loops[0][1].columns() == 8);  // three cubic pieces, C1 at the joints
   CHECK(original.constraints.empty());
   Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
   Evaluator evaluator;
@@ -875,24 +875,43 @@ TEST_CASE("constraints: sides merged at smooth corners") {
   const Evaluation::Constraint& merged = before->constraints[1];
   CHECK(merged.ribbon == 1);
   CHECK(before->constraints[2].ribbon == 2);
-  REQUIRE(merged.vectors.size() == 10);
+  // (The default scalar functions are cubic with simple knots where the side
+  // is smooth: C1 merging leaves no kink at the joints.)
+  REQUIRE(merged.vectors.size() == 6);
   // The patch is the one libcdgbs makes of the file, merging by itself.
   CHECK(samples::distance(before->surface.points, reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, {}).points) <
         1e-9 * size);
 
+  // Merged C0 instead (every column of the file kept): likewise the patch
+  // libcdgbs makes that way, and another one.
+  {
+    PatchModel kept = raw;
+    CHECK(mergeSmoothCorners(kept, nullptr, kMergeAngleDefault, false) == 2);
+    const auto c0 = Evaluator().evaluate(kept, settings);
+    REQUIRE(c0->constraints.size() == 6);
+    CHECK(c0->constraints[1].vectors.size() == 10);  // the scalars may have a kink where the side has one
+    const Reference expected = reference(samples::path("pd-pocket.mgbs"), settings.resolution, [] {
+      SurfGBS::InputParams params;
+      params.c1_merge = false;
+      return params;
+    }(), {});
+    CHECK(samples::distance(c0->surface.points, expected.points) < 1e-9 * size);
+    CHECK(samples::distance(c0->surface.points, before->surface.points) > 1e-6 * size);
+  }
+
   SUBCASE("its control vectors, and its ribbon") {
     PatchModel model = original;
-    // A vector of the middle piece.
-    const Evaluation::ControlVector& v = merged.vectors[4];
-    CHECK(v.s == doctest::Approx(1.0 / 3 + 1.0 / 9));
+    // The vector at the first joint.
+    const Evaluation::ControlVector& v = merged.vectors[2];
+    CHECK(v.s == doctest::Approx(1.0 / 3));
     const af::Vec3 target = scaled(v, 1.5);
-    moveControlVector(model, *before, 1, 4, target);
+    moveControlVector(model, *before, 1, 2, target);
     REQUIRE(model.constraints.size() == 6);  // per side of the model, which is the merged one
     CHECK(model.constraintStructure == sideStructure(model));
     for (std::size_t side = 0; side < 6; ++side) CHECK(model.constraints[side].empty() == (side != 1));
     const auto after = evaluator.evaluate(model, settings, Change::Interior);
     CHECK(after->warning.empty());
-    CHECK((after->constraints[1].vectors[4].tip - target).norm() < 1e-9 * size);
+    CHECK((after->constraints[1].vectors[2].tip - target).norm() < 1e-9 * size);
     const Reference expected = reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, constraintsOf(model));
     CHECK(samples::distance(after->surface.points, expected.points) < 1e-9 * size);
     // One ribbon per side of the model, through the moved vector.

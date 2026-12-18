@@ -54,6 +54,8 @@ private:
   // The angle, in degrees, below which a corner is smooth, and its slider's
   // value while that is being dragged (the file is read again on release).
   double mergeAngle_ = patch::kMergeAngleDefault;
+  // Merged C1 (the column at a joint dropped) or C0 (every column kept).
+  bool mergeC1_ = true;
   std::optional<double> mergeAngleEdit_;
   std::optional<af::File> lastFile_;
   bool lastSample_ = false;
@@ -233,7 +235,7 @@ private:
         // Smooth corners are merged here, once: all that follows has the
         // merged sides and knows nothing of the ones in the file.
         std::string note;
-        const int merged = mergeSmoothCorners_ ? patch::mergeSmoothCorners(model, &note, mergeAngle_) : 0;
+        const int merged = mergeSmoothCorners_ ? patch::mergeSmoothCorners(model, &note, mergeAngle_, mergeC1_) : 0;
         showPatch(std::move(model), file.name);
         mergedCorners_ = merged;
         lastFile_ = file;
@@ -253,20 +255,22 @@ private:
   }
 
   // Read the file of the patch again with smooth corners merged or not, those
-  // being the corners that turn by less than `angle` degrees, and show it with the settings it had as far as they still apply (those per
+  // being the corners that turn by less than `angle` degrees and the merged
+  // sides C1 or C0 there, and show it with the settings it had as far as they still apply (those per
   // side start afresh: the sides are others).  What was edited since the file
   // was opened is lost.  False, with the patch and the choice as they were,
   // if the file cannot be shown that way (error_ says why; `tell`: also said).
-  // (Nothing is read if nothing would change: the angle alone, without
-  // merging, is only kept.)
-  bool setMergeSmoothCorners(bool merge, double angle, bool tell) {
+  // (Nothing is read if nothing would change: the angle and the continuity
+  // alone, without merging, are only kept.)
+  bool setMergeSmoothCorners(bool merge, double angle, bool c1, bool tell) {
     if (!lastFile_ || !hasPatch_) return false;
     angle = std::clamp(angle, 0.0, patch::kMaxMergeAngle);
-    if (merge == mergeSmoothCorners_ && (angle == mergeAngle_ || !merge)) {
+    if (merge == mergeSmoothCorners_ && ((angle == mergeAngle_ && c1 == mergeC1_) || !merge)) {
       mergeAngle_ = angle;
+      mergeC1_ = c1;
       return true;
     }
-    const bool mergeBefore = mergeSmoothCorners_;
+    const bool mergeBefore = mergeSmoothCorners_, c1Before = mergeC1_;
     const double angleBefore = mergeAngle_;
     const af::File file = *lastFile_;
     const bool sample = lastSample_;
@@ -277,11 +281,13 @@ private:
     wanted.hWidthValues.clear();
     mergeSmoothCorners_ = merge;
     mergeAngle_ = angle;
+    mergeC1_ = c1;
     try {
       load(file, sample, false);
     } catch (const af::Error& e) {
       mergeSmoothCorners_ = mergeBefore;
       mergeAngle_ = angleBefore;
+      mergeC1_ = c1Before;
       error_ = e.what();
       if (tell) say(error_);
       return false;

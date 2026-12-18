@@ -513,7 +513,7 @@ void Multisided::patchTab() {
       // read again, and what follows knows only the sides as read.
       bool merge = mergeSmoothCorners_;
       ImGui::BeginDisabled(!lastFile_.has_value());
-      if (ImGui::Checkbox("Merge smooth corners", &merge)) setMergeSmoothCorners(merge, mergeAngle_, true);
+      if (ImGui::Checkbox("Merge smooth corners", &merge)) setMergeSmoothCorners(merge, mergeAngle_, mergeC1_, true);
       ImGui::EndDisabled();
       ImGui::SetItemTooltip("Sides that join smoothly are read as ONE side, and a hole without a corner as one\n"
                             "closed side; the patch, its control nets and everything else then know only these.\n"
@@ -526,14 +526,24 @@ void Multisided::patchTab() {
       const bool released = ImGui::IsItemDeactivatedAfterEdit(), done = ImGui::IsItemDeactivated();
       ImGui::EndDisabled();
       ImGui::SetItemTooltip("A corner is smooth if the boundary turns by less than this angle there (Ctrl+click, on\n"
-                            "a Mac Cmd+click, to type a value). The control points stay as they are: a merged\n"
-                            "side keeps the kink.\n"
+                            "a Mac Cmd+click, to type a value).\n"
                             "Changing this reads the file again: what was edited since it was opened is lost.");
       if (done) {
         const std::optional<double> wanted = mergeAngleEdit_;
         mergeAngleEdit_.reset();
-        if (released && wanted) setMergeSmoothCorners(mergeSmoothCorners_, *wanted, true);
+        if (released && wanted) setMergeSmoothCorners(mergeSmoothCorners_, *wanted, mergeC1_, true);
       }
+      int joints = mergeC1_ ? 0 : 1;
+      ImGui::BeginDisabled(!lastFile_.has_value() || !mergeSmoothCorners_);
+      if (ImGui::Combo("Joints", &joints, "C1\0C0\0")) setMergeSmoothCorners(mergeSmoothCorners_, mergeAngle_, joints == 0, true);
+      ImGui::EndDisabled();
+      ImGui::SetItemTooltip("How the sides are joined where a corner is merged.\n"
+                            "C1: the control points at the joint are dropped and the side is smooth along its\n"
+                            "length. It is the sides of the file only if they were C1 there; otherwise it passes\n"
+                            "near them - a kink is smoothed away, a joint of unequal tangents moves a little.\n"
+                            "C0: every control point is kept. The side is exactly the sides of the file, kink\n"
+                            "and all, and the patch has a crease running in from the joint.\n"
+                            "Changing this reads the file again: what was edited since it was opened is lost.");
     }
     {
       // Implicit parameters are those of the simplified domain: it is used
