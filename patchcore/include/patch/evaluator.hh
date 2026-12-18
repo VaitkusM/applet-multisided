@@ -216,6 +216,14 @@ struct Settings {
   /// (libcdgbs::SimpleDomain::ParameterOptions::pullback); 0: not at all.
   /// From 0 to 10.  This is not the drawback of the blend functions.
   double implicitPullback = 2.0;
+  /// Implicit parameters: the h-widths taken up gradually
+  /// (libcdgbs::SimpleDomain::ParameterOptions::cut_fade).  At a width of 1 a
+  /// neighbour is whole; just below, it is cut, the piece cut off counts as a
+  /// side of its own however short it is, and the pullback sets in in full:
+  /// h jumps.  With a fade above 0 both come in smoothly over the widths
+  /// from 1 down to 1 - implicitCutFade; widths below that are as without.
+  /// From 0 (off, the default) to 1.
+  double implicitCutFade = 0.0;
   /// Implicit parameters: what s of a side of the perimeter is
   /// (libcdgbs::SimpleDomain::SideParameter).  Blended: the distance from
   /// the previous side over the sum of those from the previous and the next

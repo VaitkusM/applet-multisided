@@ -71,6 +71,8 @@ const char* const kUsage =
     "  --implicit euc|alg|rad  the same: implicit local parameters on the simplified domain,\n"
     "                       with the distance from a parabola measured this way\n"
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
+    "  --cut-fade <x>       with --implicit: the h-widths taken up gradually between 1 and\n"
+    "                       1 - x, 0 ... 1 (default 0: off)\n"
     "  --foot-s             with --implicit: s of a side mixed with the parameter of its\n"
     "                       point nearest to the point (default: the blended s alone)\n"
     "  --confocal-s         ... or with the confocal parameter of a parabolic side (one\n"
@@ -211,6 +213,7 @@ int run(int argc, char** argv) {
     else if (arg == "--mesh-area")
       domain.meshAreaFactor = number(value(), arg, patch::Settings::kMinMeshArea, patch::Settings::kMaxMeshArea);
     else if (arg == "--pullback") pullback = std::atof(value().c_str());
+    else if (arg == "--cut-fade") domain.implicitCutFade = number(value(), arg, 0.0, 1.0);
     else if (arg == "--foot-s") footS = true;
     else if (arg == "--confocal-s") confocalS = true;
     else if (arg == "--arc-s") domain.implicitArcLength = true;
@@ -314,6 +317,7 @@ int run(int argc, char** argv) {
     settings.implicitS = confocalS ? patch::Settings::ImplicitS::Confocal
                          : footS   ? patch::Settings::ImplicitS::Foot
                                    : patch::Settings::ImplicitS::Blended;
+    settings.implicitCutFade = domain.implicitCutFade;
     settings.implicitArcLength = domain.implicitArcLength;
     settings.implicitBlendPower = domain.implicitBlendPower;
     settings.implicitFootSoftness = footSoftness;

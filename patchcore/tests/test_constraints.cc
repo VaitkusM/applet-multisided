@@ -1270,6 +1270,76 @@ TEST_CASE("the fit of the parabolas and the parameter along a side are those of 
   }
 }
 
+TEST_CASE("the fade of the h-widths of the implicit parameters is that of libcdgbs") {
+  CHECK(Settings().implicitCutFade == SurfGBS::InputParams().implicit_cut_fade);
+  CHECK(Settings().implicitCutFade == 0.0);
+  for (const char* file : {"DoubleVB.gbs", "Pocket.cgb"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Settings::LocalParameters::Implicit;
+    settings.implicitDistance = Settings::ImplicitDistance::Algebraic;
+    const auto automatic = Evaluator().evaluate(model, settings);
+    REQUIRE(automatic->implicitParameters.has_value());
+    REQUIRE(automatic->implicitParameters->applied);
+    const double size = sizeOf(*automatic);
+    const std::size_t sides = automatic->hWidths.size();
+    // Manual widths: all 1, or all just below, or all well below.
+    settings.hWidths = HWidths::Manual;
+    const auto with = [&](double width, double fade) {
+      Settings changed = settings;
+      changed.hWidthValues.assign(sides, {width, width});
+      changed.implicitCutFade = fade;
+      return Evaluator().evaluate(model, changed);
+    };
+    const auto whole = with(1.0, 0.0);
+    // Without the fade the patch jumps as the widths drop below 1; with it, it does not.
+    const double jump = samples::distance(with(0.9999, 0.0)->surface.points, whole->surface.points);
+    const double faded = samples::distance(with(0.9999, 0.2)->surface.points, whole->surface.points);
+    CAPTURE(jump / size);
+    CAPTURE(faded / size);
+    CHECK(jump > 1e-4 * size);
+    // (What is left is the ordinary change with a width that is 0.0001 less.)
+    CHECK(faded < 1e-5 * size);
+    CHECK(faded < 1e-3 * jump);
+    // At full widths there is nothing to fade; from 1 - fade on it is as without.
+    CHECK(samples::distance(with(1.0, 0.2)->surface.points, whole->surface.points) == 0.0);
+    CHECK(samples::distance(with(0.7, 0.2)->surface.points, with(0.7, 0.0)->surface.points) == 0.0);
+    // In between it is another patch than either, and the library's.
+    const auto between = with(0.9, 0.2);
+    CHECK(samples::distance(between->surface.points, with(0.9, 0.0)->surface.points) > 1e-6 * size);
+    CHECK(samples::distance(between->surface.points, whole->surface.points) > 1e-6 * size);
+    // A fade beyond its range is the nearest end of it; one that is no number is an error.
+    CHECK(samples::distance(with(0.9, 7.0)->surface.points, with(0.9, 1.0)->surface.points) == 0.0);
+    CHECK(samples::distance(with(0.9, -1.0)->surface.points, with(0.9, 0.0)->surface.points) == 0.0);
+    CHECK_THROWS_AS(with(0.9, std::numeric_limits<double>::quiet_NaN()), af::Error);
+    // With the automatic widths: the patch libcdgbs makes with its parameter.
+    {
+      Settings changed = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+      changed.localParameters = Settings::LocalParameters::Implicit;
+      changed.implicitDistance = Settings::ImplicitDistance::Algebraic;
+      changed.implicitCutFade = 0.5;
+      SurfGBS::InputParams params;
+      params.implicit_parameters = true;
+      params.implicit_distance = libcdgbs::SimpleDomain::Distance::Algebraic;
+      params.implicit_cut_fade = 0.5;
+      const auto e = Evaluator().evaluate(model, changed);
+      CHECK(samples::distance(e->surface.points, reference(samples::path(file), changed.resolution, params, {}).points) < 1e-9 * size);
+      bool narrowed = false;
+      for (const auto& w : automatic->hWidths) narrowed = narrowed || (w[0] < 1 && w[0] > 0.5) || (w[1] < 1 && w[1] > 0.5);
+      if (narrowed) CHECK(samples::distance(e->surface.points, automatic->surface.points) > 1e-9 * size);
+    }
+  }
+  // The harmonic parameters know nothing of it.
+  {
+    const PatchModel model = samples::load("DoubleVB.gbs");
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    const auto plain = Evaluator().evaluate(model, settings);
+    settings.implicitCutFade = 0.5;
+    CHECK(samples::distance(Evaluator().evaluate(model, settings)->surface.points, plain->surface.points) == 0.0);
+  }
+}
+
 TEST_CASE("constraints: sides merged at smooth corners") {
   // Smooth corners are merged when the file is read: the model has the
   // merged sides, and the constraints are theirs.

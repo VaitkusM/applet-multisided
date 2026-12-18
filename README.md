@@ -346,7 +346,11 @@ selected control point or control vector with its coordinates.
   with an h-width below 1 only: the sides beyond the two neighbours count as
   nearer the farther a point is from the side, so that its `h` reaches 1
   sooner (2 by default; 0: off). It has nothing to do with the *drawback* of the blend
-  functions in libcdgbs. *s parameter* chooses what `s` of a side of the
+  functions in libcdgbs. *Width fade* (`implicitCutFade`, off by default)
+  takes the h-widths up gradually: just below a width of 1 a neighbour is
+  cut, the piece cut off counts as a side of its own however short it is,
+  and the pullback sets in in full, so that `h` jumps; with a fade both
+  come in smoothly over the widths from 1 down to 1 − fade. *s parameter* chooses what `s` of a side of the
   perimeter is: *Blended* (the default), the distance from the previous side
   over the sum of those from the previous and the next one, which is 0 and 1
   on the two neighbours but on the side itself not the parameter of its

@@ -172,7 +172,7 @@ Returns:
   hWidthMode: "off", "automatic", "knotSpans" or "manual" - how they are set: what patch.set takes as hWidths
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
-  simpleDomain, localParameters, implicitDistance, implicitPullback, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
+  simpleDomain, localParameters, implicitDistance, implicitPullback, implicitCutFade, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
   implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones) and problem (why, if they are the harmonic ones)
   simpleDomainMinBulge, arcLengthSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
   simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
@@ -234,6 +234,7 @@ Returns:
         r["implicitDistance"] = kImplicitDistanceNames[std::size_t(settings_.implicitDistance)].key;
         r["implicitPullback"] = settings_.implicitPullback;
         r["implicitS"] = kImplicitSNames[std::size_t(settings_.implicitS)].key;
+        r["implicitCutFade"] = settings_.implicitCutFade;
         r["implicitFootSoftness"] = settings_.implicitFootSoftness;
         r["implicitArcLength"] = settings_.implicitArcLength;
         r["implicitBlendPower"] = settings_.implicitBlendPower;
@@ -331,6 +332,7 @@ Arguments (all optional):
   localParameters: "harmonic" or "implicit" - curved domain: the local parameters solved for on the mesh (default), or in closed form from the distances to the curves of the simplified domain, which is then used whatever simpleDomain says; see patch.info's implicitParameters
   implicitDistance: "euclidean", "algebraic" or "radial" - for "implicit": how the distance from a parabolic side is measured (default "radial")
   implicitPullback: number from 0 to 10 - for "implicit", on sides with an h-width below 1: how much nearer the sides beyond the two neighbours count with the distance from the side (default 2; 0: not at all); not the drawback of the blend functions
+  implicitCutFade: number from 0 to 1 - for "implicit": the h-widths taken up gradually, so that h does not jump when a width drops just below 1 (where the neighbour is cut, the piece cut off counts as a side of its own, and the pullback sets in): both come in smoothly over the widths from 1 down to 1 - implicitCutFade, and widths below that are as without (default 0: off)
   implicitS: "blended", "foot" or "confocal" - for "implicit": s of a side of the perimeter as the distance from the previous side over the sum of those from the previous and the next (default), or that mixed with the parameter of the point of the side nearest to the point, so that on the side s is the parameter of its curve; or ("confocal") with the parameter of the point where a parabolic side is met by the parabola through the point that shares its focus and axis and opens the other way - one expression, with no root to choose, and next to the side the foot point's parameter
   implicitFootSoftness: number from 0 to 2 - for implicitS "foot": how softly the foot parameter is kept within the side beyond the normals at its ends (default 0.5; 0: clamped)
   implicitArcLength: true or false - for implicitS "foot" or "confocal": the parameter along a parabolic side by arc length, so that s runs evenly along the side (default false: the parabola's own parameter, slow around its apex and fast along its legs)
@@ -426,6 +428,7 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
             std::clamp(args.value("implicitPullback", next.implicitPullback), kMinImplicitPullback, kMaxImplicitPullback);
         if (args.contains("implicitS"))
           next.implicitS = parse<patch::Settings::ImplicitS>(args["implicitS"], kImplicitSNames, "s parameter");
+        next.implicitCutFade = std::clamp(args.value("implicitCutFade", next.implicitCutFade), 0.0, 1.0);
         next.implicitFootSoftness =
             std::clamp(args.value("implicitFootSoftness", next.implicitFootSoftness), kMinFootSoftness, kMaxFootSoftness);
         next.implicitArcLength = args.value("implicitArcLength", next.implicitArcLength);

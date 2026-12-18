@@ -584,6 +584,11 @@ void Multisided::patchTab() {
                               "nearer the farther a point is from the side, so that its h reaches 1 sooner.\n"
                               "2 by default, 0: off. No effect on sides whose h-widths are both 1.\n"
                               "(This is not the drawback of the blend functions.)");
+        changed |= slider("Width fade", settings_.implicitCutFade, 0.0, 1.0);
+        ImGui::SetItemTooltip("The h-widths taken up gradually. Just below a width of 1 the neighbour is cut, the\n"
+                              "piece cut off counts as a side of its own however short it is, and the pullback sets\n"
+                              "in in full: h jumps. With a fade above 0 both come in smoothly over the widths from\n"
+                              "1 down to 1 - fade; widths below that are as without. 0: off.");
         static const std::vector<patch::Settings::ImplicitS> kSParameters{patch::Settings::ImplicitS::Blended,
                                                                           patch::Settings::ImplicitS::Foot,
                                                                           patch::Settings::ImplicitS::Confocal};
