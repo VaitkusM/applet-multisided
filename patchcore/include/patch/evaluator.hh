@@ -132,8 +132,9 @@ struct Settings {
 
   // ---- How the domain of the types overCurvedDomain() is generated -------
   // (libcdgbs::SurfGBS::InputParams, of the names given.  The defaults are
-  // the library's; a number that is not one is an error, and one outside
-  // its range is clamped into it.)
+  // the library's, but for the holes, which are fitted here and projected
+  // there; a number that is not one is an error, and one outside its range
+  // is clamped into it.)
 
   /// The samples of a side evenly by arc length (false: by the parameter of
   /// its curve); `arclength_sampling`.
@@ -146,7 +147,7 @@ struct Settings {
   /// the ones measured in space (holeFit).  A patch without holes has no use
   /// for any of this.
   enum class HolePlacement { Projected, Scaled, Fitted };
-  HolePlacement holePlacement = HolePlacement::Projected;
+  HolePlacement holePlacement = HolePlacement::Fitted;
   double holeScale = 0.7;  ///< Scaled: from kMinHoleScale to 1 (1: as projected)
   static constexpr double kMinHoleScale = 0.05;
   /// Fitted: the solve (`hole_fit`, libcdgbs::LoopFlattener::PlacementOptions).

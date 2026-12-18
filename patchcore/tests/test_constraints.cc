@@ -863,7 +863,8 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
     const Settings s;
     const SurfGBS::InputParams p;
     CHECK(s.arcLengthSampling == p.arclength_sampling);
-    CHECK(s.holePlacement == Settings::HolePlacement::Projected);
+    // (But for the holes: fitted here, as projected there.)
+    CHECK(s.holePlacement == Settings::HolePlacement::Fitted);
     CHECK(p.global_inner_loop_scale == 1.0);
     CHECK(s.holeFit.iterations == p.hole_fit.max_iterations);
     CHECK(s.holeFit.damping == p.hole_fit.damping);
@@ -892,8 +893,8 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
          s.holeScale = 0.6;
        },
        [](SurfGBS::InputParams& p) { p.global_inner_loop_scale = 0.6; }, true},
-      {"holes fitted", [](Settings& s) { s.holePlacement = Settings::HolePlacement::Fitted; },
-       [](SurfGBS::InputParams& p) { p.global_inner_loop_scale = 0.0; }, true},
+      {"holes projected", [](Settings& s) { s.holePlacement = Settings::HolePlacement::Projected; },
+       [](SurfGBS::InputParams& p) { p.global_inner_loop_scale = direct::kProjectedHoles; }, true},
       {"holes fitted another way",
        [](Settings& s) {
          s.holePlacement = Settings::HolePlacement::Fitted;
@@ -960,7 +961,7 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
                  s.holePlacement = Settings::HolePlacement::Scaled;
                  s.holeScale = 7.0;
                }),
-               *base));
+               *with([](Settings& s) { s.holePlacement = Settings::HolePlacement::Projected; })));
     CHECK(same(*with([](Settings& s) { s.meshMinAngle = 80.0; }), *with([](Settings& s) { s.meshMinAngle = 33.0; })));
     CHECK(same(*with([](Settings& s) { s.meshMinAngle = -3.0; }), *with([](Settings& s) { s.meshMinAngle = 0.0; })));
     CHECK(same(*with([](Settings& s) { s.meshAreaFactor = 1e6; }), *with([](Settings& s) { s.meshAreaFactor = 20.0; })));

@@ -1008,7 +1008,8 @@ void Multisided::domainControls() {
     settings_.holeFit = defaults.holeFit;
     changed = true;
   }
-  ImGui::SetItemTooltip("Everything in this section as the library has it.");
+  ImGui::SetItemTooltip("Everything in this section as it is when the applet starts: the values of libcdgbs,\n"
+                        "and the holes fitted (the library by itself has them as projected).");
   ImGui::PopID();
   if (changed) evaluate(patch::Change::Everything);
 }

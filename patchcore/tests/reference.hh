@@ -37,6 +37,10 @@ inline bool read(SurfGBS& surf, const std::string& path, const SurfGBS::InputPar
                             : surf.readMLP(path, params);
 }
 
+/// For SurfGBS::InputParams::global_inner_loop_scale in prepare(): the holes
+/// as they project, not scaled (any value above 1 is that to the library).
+inline constexpr double kProjectedHoles = 2.0;
+
 /// The edge length of the domain mesh that patch::Settings::resolution stands
 /// for: the mean arc length of the sides of the file, as libcdgbs reads it,
 /// divided by the resolution.
@@ -73,6 +77,10 @@ inline double targetLength(const std::string& path, int resolution) {
 inline void prepare(SurfGBS& surf, const std::string& path, int resolution, SurfGBS::InputParams params,
                     bool libraryDeformation = false) {
   if (!libraryDeformation) params.deform_value = 0.5;
+  // The holes as the applet has them by default: fitted, where the library
+  // by itself has them as projected (a scale of 1).  A scale that was given
+  // is kept; kProjectedHoles asks for the library's own.
+  if (params.global_inner_loop_scale == 1.0) params.global_inner_loop_scale = 0.0;
   params.target_length = targetLength(path, resolution);
   REQUIRE(read(surf, path, params));
   surf.compute_domain_boundary();

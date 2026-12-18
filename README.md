@@ -299,14 +299,16 @@ selected control point or control vector with its coordinates.
 - **Generation of the domain** (*Domain generation* at the end of the Patch
   tab, folded; the same names in `patch.set` and as options of `patchcli`).
   The parameters of libcdgbs for the three steps that make the curved
-  domain, each at the library's default:
+  domain, each at the library's default but for the holes, which are fitted
+  here (libcdgbs by itself has them as projected):
   - *Sample by arc length* (`arcLengthSampling`): the samples of a side
     evenly by arc length, or by the parameter of its curve.
-  - *Holes* (`holePlacement`), for a patch with holes: *As projected* onto
-    the patch of the perimeter; *Scaled*, shrunk about their centres by
-    *Hole scale* (`holeScale`); or *Fitted*, each shifted and scaled so
-    that the distances in the domain between the hole and the other loops,
-    and across the hole, come near those measured in space. The fit has its
+  - *Holes* (`holePlacement`), for a patch with holes: *Fitted*, the
+    default, each shifted and scaled so that the distances in the domain
+    between the hole and the other loops, and across the hole, come near
+    those measured in space; *As projected* onto the patch of the
+    perimeter; or *Scaled*, that shrunk about their centres by *Hole scale*
+    (`holeScale`). The fit has its
     own values (`holeFit`): the most steps, the damping it starts with, the
     two tolerances that end it, relative or absolute residuals, whether the
     holes may turn, and from every how-manieth sample the distances across

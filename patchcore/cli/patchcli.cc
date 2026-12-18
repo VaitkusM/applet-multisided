@@ -56,7 +56,7 @@ const char* const kUsage =
     "                       it curves in by this fraction of its chord, 0 ... 2 (default 0.1)\n"
     "  --no-arclength       the patches over the curved domain: the samples of the boundary\n"
     "                       by the parameter of the curves (default: by arc length)\n"
-    "  --holes projected|scaled|fitted  ... where the holes are in the domain (default projected)\n"
+    "  --holes projected|scaled|fitted  ... where the holes are in the domain (default fitted)\n"
     "  --hole-scale <x>     with --holes scaled: 0.05 ... 1 (default 0.7)\n"
     "  --fit-iterations <n>, --fit-damping <x>, --fit-step-tolerance <x>,\n"
     "  --fit-cost-tolerance <x>, --fit-absolute, --fit-rotate, --fit-diameter-stride <n>\n"
