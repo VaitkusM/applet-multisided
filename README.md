@@ -282,6 +282,13 @@ selected control point or control vector with its coordinates.
   its neighbours) can be switched off, computed automatically from a turning
   angle and a length ratio, or set by hand per side, towards the previous and
   the next side.
+  *Restrict h to first knot span* (`restrictParams`, on by default, libcdgbs's
+  `restrict_params`) is about the neighbours that were merged of several
+  ribbons at smooth corners: a side's `h` rises along such a neighbour
+  within its first ribbon only — the knot span of the merged side at the
+  shared corner — if that is shorter than the h-width. It changes nothing
+  next to a side that was not merged, whatever its knots, nor with implicit
+  parameters (of the samples, only `pd-pocket.mgbs` has such a side).
 - **Simplified domain** (*Simplified domain* in the Patch tab, off by
   default; `simpleDomain` of `patch.set`): the patches over the curved
   domain are built over a domain of straight lines and conic sections

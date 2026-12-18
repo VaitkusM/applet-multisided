@@ -72,6 +72,13 @@ struct Settings {
   /// automatic widths; those of the holes stay at 1.
   double hWidthAngle = 30.0;
   double hWidthRatio = 2.0;
+  /// Harmonic parameters: where a neighbour of a side was merged of several
+  /// ribbons (Side::segments above 1), the side's h rises along it within
+  /// the first of them only — the knot span of the merged side at the
+  /// shared corner — if that is shorter than the h-width in effect
+  /// (libcdgbs's `restrict_params`).  Nothing changes for a neighbour that
+  /// was not merged, whatever its knots, nor for the implicit parameters.
+  bool restrictParams = true;
   /// Manual h-widths: {towards the previous side, towards the next side} for
   /// every side of the EVALUATED patch, in the running order of
   /// Evaluation::outline (the sides of loop 0, then those of loop 1, ...);

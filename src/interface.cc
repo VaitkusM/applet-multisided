@@ -927,6 +927,18 @@ void Multisided::hWidthControls() {
       }
     }
   }
+  {
+    const bool implicit = settings_.localParameters == patch::Settings::LocalParameters::Implicit;
+    ImGui::BeginDisabled(implicit);
+    changed |= ImGui::Checkbox("Restrict h to first knot span", &settings_.restrictParams);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Next to a side that was merged of several ribbons at smooth corners: h of a side rises\n"
+                          "along that neighbour within its first ribbon only - the knot span of the merged side\n"
+                          "at the shared corner - if that is shorter than the h-width in effect.\n"
+                          "Off: over the h-width, as along any other side.\n"
+                          "No effect next to a side that was not merged (whatever its knots), nor with implicit\n"
+                          "parameters.");
+  }
   if (changed) evaluate(patch::Change::Everything);
 }
 

@@ -173,6 +173,7 @@ Returns:
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
   simpleDomain, localParameters, implicitDistance, implicitPullback, implicitS, implicitFootSoftness: as patch.set takes them
   implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones) and problem (why, if they are the harmonic ones)
+  restrictParams: true or false - as patch.set takes it
   simpleDomainMinBulge, arcLengthSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
   simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
@@ -214,6 +215,7 @@ Returns:
         r["deformValue"] = settings_.deformValue;
         r["deformPerSide"] = settings_.deformPerSide;
         r["deformValues"] = evaluation_->deformValues;  // in effect, per side (0.5: not deformed)
+        r["restrictParams"] = settings_.restrictParams;
         r["simpleDomain"] = settings_.simpleDomain;
         r["simpleDomainMinBulge"] = settings_.simpleDomainMinBulge;
         r["arcLengthSampling"] = settings_.arcLengthSampling;
@@ -335,6 +337,7 @@ Arguments (all optional):
   deformValue: number from -0.25 to 1 - how: 0.5 changes nothing, 0 is the library's own value; below 0.5 h leaves the middle of a side slower (at -0.25 at a quarter of its speed), above faster
   deformPerSide: true or false - use deformValues instead of the one value
   deformValues: list of numbers from -0.25 to 1 - one per side; 0.5 leaves a side as it is (a closed side, a hole without corners, is deformed in h alone, the same all around it)
+  restrictParams: true or false - curved domain, harmonic parameters: where a neighbour of a side was merged of several ribbons at smooth corners, the side's h rises along it within the first of them only (the knot span of the merged side at the shared corner), if that is shorter than the h-width in effect (default true). No effect next to a side that was not merged, nor with implicit parameters
   baseRefinedMu: true or false - GBS blends: base-refined weights instead of the corner-based ones
   displacement: true or false - GBS blends: displacement evaluation
   depth: integer, 4 to 10 - the types with a template: the depth of the template
@@ -378,6 +381,7 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           next.parameterization = parse<patch::ParamType>(args["parameterization"], kParamNames, "parameterization");
         next.resolution = args.value("resolution", next.resolution);
         next.baseRefinedMu = args.value("baseRefinedMu", next.baseRefinedMu);
+        next.restrictParams = args.value("restrictParams", next.restrictParams);
         next.displacement = args.value("displacement", next.displacement);
         next.simpleDomain = args.value("simpleDomain", next.simpleDomain);
         next.simpleDomainMinBulge = std::clamp(args.value("simpleDomainMinBulge", next.simpleDomainMinBulge), 0.0, kMaxMinBulge);

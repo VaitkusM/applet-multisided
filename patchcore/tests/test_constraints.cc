@@ -990,6 +990,46 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
       CHECK_THROWS_AS(Evaluator().evaluate(model, bad), af::Error);
     }
   }
+  // restrict_params: h along a merged neighbour within its first ribbon.  It
+  // matters where a side was merged (pd-pocket.mgbs: one of three ribbons)
+  // and nowhere else, and not for the implicit parameters.
+  CHECK(Settings().restrictParams == SurfGBS::InputParams().restrict_params);
+  for (const char* file : {"pd-pocket.mgbs", "patch-1.mgbs", "threeloops.mlp", "DoubleVB.gbs"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    bool merged = false;
+    for (const auto& loop : model.loops)
+      for (const Side& side : loop) merged = merged || (side.segments > 1 && !side.closed);
+    CHECK(merged == (std::string(file) == "pd-pocket.mgbs"));
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    const auto on = Evaluator().evaluate(model, settings);
+    const double size = sizeOf(*on);
+    settings.restrictParams = false;
+    const auto off = Evaluator().evaluate(model, settings);
+    SurfGBS::InputParams params;
+    params.restrict_params = false;
+    CHECK(samples::distance(off->surface.points, reference(samples::path(file), settings.resolution, params, {}).points) <
+          1e-9 * size);
+    const double change = samples::distance(on->surface.points, off->surface.points);
+    CAPTURE(change / size);
+    if (merged) CHECK(change > 1e-6 * size);
+    else CHECK(change == 0.0);
+    // Without h-widths the window is the whole neighbour, and the first ribbon is always shorter.
+    settings.hWidths = HWidths::Off;
+    const auto wide = Evaluator().evaluate(model, settings);
+    settings.restrictParams = true;
+    const double changeWide = samples::distance(Evaluator().evaluate(model, settings)->surface.points, wide->surface.points);
+    if (merged) CHECK(changeWide > 1e-6 * size);
+    else CHECK(changeWide == 0.0);
+    // The implicit parameters do not know of it.
+    Settings implicit = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    implicit.localParameters = Settings::LocalParameters::Implicit;
+    const auto a = Evaluator().evaluate(model, implicit);
+    if (a->implicitParameters && a->implicitParameters->applied) {
+      implicit.restrictParams = false;
+      CHECK(samples::distance(a->surface.points, Evaluator().evaluate(model, implicit)->surface.points) == 0.0);
+    }
+  }
   // The simplified domain: how far a side must curve in to be a parabola.
   for (const char* file : {"VShape_hole.mgbs", "DoubleVB.gbs"}) {
     INFO(std::string(file));

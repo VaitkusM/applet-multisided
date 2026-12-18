@@ -259,6 +259,7 @@ struct Input {
     // libcdgbs takes the edge length of the domain mesh in model units.
     params.target_length = length / double(count) / settings.resolution;
     params.use_h_widths = settings.hWidths != HWidths::Off;
+    params.restrict_params = settings.restrictParams;
     // (1/2 is the identity; the library's own default, 0, deforms.)
     params.deform_value = settings.deformParameters ? std::clamp(settings.deformValue, Settings::kMinDeformValue, Settings::kMaxDeformValue) : 0.5;
     params.base_refined_mu = settings.baseRefinedMu;
