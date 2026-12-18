@@ -1318,7 +1318,7 @@ void Multisided::inspectTab() {
 void Multisided::displaySection() {
   ImGui::SeparatorText("Surface");
   // (Without the panel's "Control net" checkbox: "Control structure" below has that.)
-  af::panels::display(style, {}, false);
+  af::panels::display(style, {}, false, &scene);
   applyTransparency();
   ImGui::Checkbox("Transparent (T)", &transparent_);
   ImGui::SetItemTooltip("See through the surface, to what is behind and inside it");
