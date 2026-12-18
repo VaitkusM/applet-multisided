@@ -273,6 +273,11 @@ bool isPatchFormat(std::string_view format);
 /// message for the user if the format is unknown or the data is malformed.
 PatchModel load(std::string_view data, std::string_view format);
 
+/// The angle below which a corner counts as smooth, in degrees: the default
+/// and the largest that mergeSmoothCorners() is meant for.
+inline constexpr double kMergeAngleDefault = 5.0;
+inline constexpr double kMaxMergeAngle = 45.0;
+
 /// Merges the sides of every loop that join smoothly (libcdgbs's
 /// merge_smooth_corners), in place: such sides become ONE side, a B-spline
 /// ribbon with a knot of full multiplicity where they joined, and a hole on
@@ -280,6 +285,10 @@ PatchModel load(std::string_view data, std::string_view format);
 /// reading of a file works with the merged model and knows nothing of the
 /// sides it was made from.
 ///
+///  - Two sides join smoothly if their boundary curves turn by less than
+///    `angleTolerance` degrees at the corner (0: nothing is merged).  The
+///    control points are kept: a merged side has whatever kink was within
+///    the tolerance, and only the domain takes it as one side.
 ///  - Only Bezier ribbons (single spans along the side) of one degree and one
 ///    number of rows are merged, in models whose sides all have two rows or
 ///    more; a model with a control net of its own (`net`, `spatch`) is left
@@ -297,7 +306,7 @@ PatchModel load(std::string_view data, std::string_view format);
 /// Returns the number of sides the model has fewer now (0: nothing was
 /// merged, and the model is untouched) — or, if only a single side was
 /// closed, 1.
-int mergeSmoothCorners(PatchModel& model, std::string* note = nullptr);
+int mergeSmoothCorners(PatchModel& model, std::string* note = nullptr, double angleTolerance = kMergeAngleDefault);
 
 /// The types `model` can be shown as, in the order of PatchType:
 ///  - the types fromBoundaryCurves(): a single loop of 3 or more clamped

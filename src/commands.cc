@@ -165,6 +165,7 @@ Returns:
   transparent: true or false - the surface is transparent (patch.show)
   controlNets: "none", "boundary" or "full" - how much of the control nets is shown, as patch.show takes it
   mergeSmoothCorners: true or false - as patch.set takes it
+  mergeAngle: number - as patch.set takes it, in degrees
   mergedCorners: integer - how many sides fewer the patch has because smooth corners were merged when its file was read
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
   deformParameters, deformValue, deformPerSide: as patch.set takes them
@@ -198,6 +199,7 @@ Returns:
         for (patch::PatchType type : offeredTypes()) r["types"].push_back(kTypeNames[std::size_t(type)].key);
         r["sides"] = sideCount(*evaluation_);
         r["mergeSmoothCorners"] = mergeSmoothCorners_;
+        r["mergeAngle"] = mergeAngle_;
         r["mergedCorners"] = mergedCorners_;
         r["vertices"] = evaluation_->surface.points.size();
         r["triangles"] = evaluation_->surface.triangles.size();
@@ -294,6 +296,7 @@ Arguments (all optional):
   domain: "regular", "circular" or "angular" - the polygon of the types over a polygonal domain
   parameterization: "bilinear", "barycentric", "meanValue", "interconnected", "parallel" or "constrainedBarycentric" - as far as the type has it
   mergeSmoothCorners: true or false - how files of ribbons are read: sides that join smoothly as ONE side and a hole without a corner as one closed side (default true). Changing it reads the file of the patch again FIRST - what was edited since it was opened is lost - and the other arguments apply to the patch as read
+  mergeAngle: number from 0 to 45 - for mergeSmoothCorners: two sides join smoothly if the boundary turns by less than this angle at their corner, in degrees (default 5; 0: nothing is merged). The control points are kept, so a merged side has the kink in it. Changing it reads the file again likewise
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
   localParameters: "harmonic" or "implicit" - curved domain: the local parameters solved for on the mesh (default), or in closed form from the distances to the curves of the simplified domain, which is then used whatever simpleDomain says; see patch.info's implicitParameters
   implicitDistance: "euclidean", "algebraic" or "radial" - for "implicit": how the distance from a parabolic side is measured (default "radial")
@@ -328,9 +331,14 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         // How the file is read comes first: it replaces the patch.
-        if (args.contains("mergeSmoothCorners") && args["mergeSmoothCorners"].get<bool>() != mergeSmoothCorners_) {
-          if (!lastFile_) throw af::Error("there is no file to read again");
-          if (!setMergeSmoothCorners(args["mergeSmoothCorners"].get<bool>(), false)) throw af::Error(error_);
+        if (args.contains("mergeSmoothCorners") || args.contains("mergeAngle")) {
+          const bool merge = args.value("mergeSmoothCorners", mergeSmoothCorners_);
+          const double angle = args.value("mergeAngle", mergeAngle_);
+          if (!(angle >= 0.0 && angle <= patch::kMaxMergeAngle)) throw af::Error("mergeAngle is a number from 0 to 45");
+          if (merge != mergeSmoothCorners_ || angle != mergeAngle_) {
+            if (!lastFile_) throw af::Error("there is no file to read again");
+            if (!setMergeSmoothCorners(merge, angle, false)) throw af::Error(error_);
+          }
         }
         // Read everything first: a bad request must change nothing.
         patch::Settings next = settings_;

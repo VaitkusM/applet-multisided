@@ -103,6 +103,40 @@ TEST_CASE("smooth corners are merged in the model, once, when a file is read") {
   CHECK(holes.loops[0].size() == 4);  // the perimeter has corners
   const auto types = availableTypes(holes);
   CHECK(std::find(types.begin(), types.end(), PatchType::CurvedDomainGBS) != types.end());
+  // The tolerance: a corner is smooth if the boundary turns by less.  One
+  // joint of the first hole gets a kink of two degrees (the second control
+  // column of a ribbon moved across its end tangent).
+  {
+    PatchModel kinked = samples::loadRaw("threeloops.mlp");
+    Side& side = kinked.loops[1][1];
+    const af::Vec3 tangent = side.rows[0][1] - side.rows[0][0];
+    af::Vec3 across = tangent.cross(af::Vec3(0, 0, 1));
+    if (across.norm() < 1e-6 * tangent.norm()) across = tangent.cross(af::Vec3(1, 0, 0));
+    const af::Vec3 shift = across.normalized() * tangent.norm() * std::tan(2.0 * 3.14159265358979323846 / 180.0);
+    for (auto& row : side.rows) row[1] += shift;
+    // Within the default of five degrees: all as before, and the kink stays.
+    PatchModel within = kinked;
+    CHECK(kMergeAngleDefault == 5.0);
+    CHECK(mergeSmoothCorners(within) == 6);
+    REQUIRE(within.loops[1].size() == 1);
+    CHECK(within.loops[1][0].closed);
+    double nearest = 1e300;
+    for (const af::Vec3& p : within.loops[1][0].rows[0]) nearest = std::min(nearest, (p - side.rows[0][1]).norm());
+    CHECK(nearest < 1e-9);
+    // Below it the joint is a corner: that hole keeps three sides, the other closes.
+    PatchModel below = kinked;
+    CHECK(mergeSmoothCorners(below, nullptr, 1.0) == 4);
+    CHECK(below.loops[1].size() == 3);
+    CHECK(!below.loops[1][0].closed);
+    REQUIRE(below.loops[2].size() == 1);
+    CHECK(below.loops[2][0].closed);
+    // Just above it, smooth again; with no tolerance nothing is merged.
+    PatchModel above = kinked;
+    CHECK(mergeSmoothCorners(above, nullptr, 2.5) == 6);
+    PatchModel none = samples::loadRaw("threeloops.mlp");
+    CHECK(mergeSmoothCorners(none, nullptr, 0.0) == 0);
+    CHECK(none.loops[1].size() == 4);
+  }
   // pd-pocket.mgbs: sides 1, 2 and 3 of the file are one side.
   PatchModel pocket = samples::loadRaw("pd-pocket.mgbs");
   CHECK(mergeSmoothCorners(pocket) == 2);

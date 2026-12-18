@@ -513,12 +513,27 @@ void Multisided::patchTab() {
       // read again, and what follows knows only the sides as read.
       bool merge = mergeSmoothCorners_;
       ImGui::BeginDisabled(!lastFile_.has_value());
-      if (ImGui::Checkbox("Merge smooth corners", &merge)) setMergeSmoothCorners(merge, true);
+      if (ImGui::Checkbox("Merge smooth corners", &merge)) setMergeSmoothCorners(merge, mergeAngle_, true);
       ImGui::EndDisabled();
       ImGui::SetItemTooltip("Sides that join smoothly are read as ONE side, and a hole without a corner as one\n"
                             "closed side; the patch, its control nets and everything else then know only these.\n"
                             "(A hole that keeps a corner keeps three sides.)\n"
                             "Changing this reads the file again: what was edited since it was opened is lost.");
+      // The file is read again when the slider is let go, not while it moves.
+      double angle = mergeAngleEdit_.value_or(mergeAngle_);
+      ImGui::BeginDisabled(!lastFile_.has_value() || !mergeSmoothCorners_);
+      if (slider("Corner angle", angle, 0.0, patch::kMaxMergeAngle, "%.2f deg")) mergeAngleEdit_ = angle;
+      const bool released = ImGui::IsItemDeactivatedAfterEdit(), done = ImGui::IsItemDeactivated();
+      ImGui::EndDisabled();
+      ImGui::SetItemTooltip("A corner is smooth if the boundary turns by less than this angle there (Ctrl+click, on\n"
+                            "a Mac Cmd+click, to type a value). The control points stay as they are: a merged\n"
+                            "side keeps the kink.\n"
+                            "Changing this reads the file again: what was edited since it was opened is lost.");
+      if (done) {
+        const std::optional<double> wanted = mergeAngleEdit_;
+        mergeAngleEdit_.reset();
+        if (released && wanted) setMergeSmoothCorners(mergeSmoothCorners_, *wanted, true);
+      }
     }
     {
       // Implicit parameters are those of the simplified domain: it is used

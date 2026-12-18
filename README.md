@@ -48,8 +48,13 @@ selected control point or control vector with its coordinates.
   their numbers, the constraints and the scripts then know only the sides
   as read: the ribbons of the file are forgotten. A hole that keeps a
   corner keeps three sides, and Bezier ribbons of one degree and one number
-  of rows are the ones that merge. The switch is about how the file is
-  read: changing it reads the file again, so what was edited since the file
+  of rows are the ones that merge. A corner is smooth if the boundary turns
+  by less than the *Corner angle* there (`mergeAngle`, 5 degrees by
+  default, up to 45): files often have the tangents of a loop meant to be
+  smooth a degree or two apart. The control points stay as they are, so a
+  merged side keeps such a kink; only the domain takes it as one side. The
+  switch and the angle are about how the file is
+  read: changing them reads the file again, so what was edited since the file
   was opened is lost (the settings stay). The patch is the one libcdgbs
   makes when it merges the ribbons itself.
 - **Shows the same data as different patches.** *Type* switches between

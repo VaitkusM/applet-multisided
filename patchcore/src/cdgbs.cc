@@ -105,7 +105,7 @@ std::vector<std::vector<af::Vec3>> boundaryCurves(const PatchModel& model, int s
   return curves;
 }
 
-int mergeSmoothCorners(PatchModel& model, std::string* note) {
+int mergeSmoothCorners(PatchModel& model, std::string* note, double angleTolerance) {
   if (note) note->clear();
   if (model.net || model.spatch || model.loops.empty()) return 0;
   std::size_t before = 0;
@@ -128,6 +128,7 @@ int mergeSmoothCorners(PatchModel& model, std::string* note) {
   SurfGBS surf;
   SurfGBS::InputParams params;
   params.merge_smooth_corners = true;
+  params.merge_angle_tolerance = angleTolerance;
   {
     Quiet quiet;
     if (!surf.load_ribbons(ribbons, params, crossDegrees, nullptr, closedLoops)) return 0;
