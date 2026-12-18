@@ -296,6 +296,31 @@ selected control point or control vector with its coordinates.
   *Simplified domain* in libcdgbs's README for the rules and the two places
   where they differ from his. `patch.info` reports the lines, parabolas and
   circles (`simplifiedDomain`).
+- **Generation of the domain** (*Domain generation* at the end of the Patch
+  tab, folded; the same names in `patch.set` and as options of `patchcli`).
+  The parameters of libcdgbs for the three steps that make the curved
+  domain, each at the library's default:
+  - *Sample by arc length* (`arcLengthSampling`): the samples of a side
+    evenly by arc length, or by the parameter of its curve.
+  - *Holes* (`holePlacement`), for a patch with holes: *As projected* onto
+    the patch of the perimeter; *Scaled*, shrunk about their centres by
+    *Hole scale* (`holeScale`); or *Fitted*, each shifted and scaled so
+    that the distances in the domain between the hole and the other loops,
+    and across the hole, come near those measured in space. The fit has its
+    own values (`holeFit`): the most steps, the damping it starts with, the
+    two tolerances that end it, relative or absolute residuals, whether the
+    holes may turn, and from every how-manieth sample the distances across
+    a hole are taken.
+  - *Mesh angle* and *Mesh area* (`meshMinAngle`, `meshAreaFactor`): the
+    smallest angle of the triangles (25 degrees; 0: no bound, at most 33)
+    and their largest area, as a multiple of the equilateral triangle of
+    the boundary's edge length — above 1 the interior is coarser than the
+    boundary, below finer. The samples of the boundary are kept, so
+    triangles at the boundary may still be worse.
+  - *Parabola from* (`simpleDomainMinBulge`), for the simplified domain:
+    how far a side must curve into the domain to become a parabola.
+
+  *Defaults* sets them all back.
 - **Implicit local parameters** (*Parameters* in the Patch tab: *Harmonic*,
   the default, or *Implicit*; `localParameters` of `patch.set`): instead of
   solving for `s` and `h` on the mesh of the domain, they are computed in

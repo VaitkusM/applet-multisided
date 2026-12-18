@@ -768,6 +768,7 @@ private:
   // The windows that limit a side's distance parameter h on its neighbours:
   // off, computed by the library, or set per side by hand.
   void hWidthControls();
+  void domainControls();
 
   // What is drawn besides the surface.
   void showSection();

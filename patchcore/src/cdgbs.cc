@@ -275,6 +275,26 @@ struct Input {
     // The sides are those of the model: smooth corners are merged when a
     // file is read, if at all (patch::mergeSmoothCorners).
     params.merge_smooth_corners = false;
+    // The domain.  (Everything clamped into its range: see Settings.)
+    params.arclength_sampling = settings.arcLengthSampling;
+    switch (settings.holePlacement) {
+      case Settings::HolePlacement::Projected: params.global_inner_loop_scale = 1.0; break;
+      case Settings::HolePlacement::Scaled:
+        params.global_inner_loop_scale = std::clamp(settings.holeScale, Settings::kMinHoleScale, 1.0);
+        break;
+      case Settings::HolePlacement::Fitted: params.global_inner_loop_scale = 0.0; break;
+    }
+    const Settings::HoleFit& fit = settings.holeFit;
+    params.hole_fit.max_iterations = std::clamp(fit.iterations, 0, Settings::HoleFit::kMaxIterations);
+    params.hole_fit.damping = std::clamp(fit.damping, Settings::HoleFit::kMinDamping, Settings::HoleFit::kMaxDamping);
+    params.hole_fit.step_tolerance = std::clamp(fit.stepTolerance, 0.0, 1.0);
+    params.hole_fit.cost_tolerance = std::clamp(fit.costTolerance, 0.0, 1.0);
+    params.hole_fit.relative = fit.relative;
+    params.hole_fit.rotate = fit.rotate;
+    params.hole_fit.diameter_stride = std::size_t(std::clamp(fit.diameterStride, 0, Settings::HoleFit::kMaxStride));
+    params.mesh_min_angle = std::clamp(settings.meshMinAngle, 0.0, Settings::kMaxMeshAngle);
+    params.mesh_area_factor = std::clamp(settings.meshAreaFactor, Settings::kMinMeshArea, Settings::kMaxMeshArea);
+    params.simple_domain_min_bulge = std::clamp(settings.simpleDomainMinBulge, 0.0, Settings::kMaxMinBulge);
   }
 
   // (The parts of the sides that were merged when the file was read: the

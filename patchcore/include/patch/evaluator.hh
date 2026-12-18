@@ -121,6 +121,58 @@ struct Settings {
   /// If the simplified loops would cross or leave no area, the curved domain
   /// is kept: Evaluation::simpleDomain tells, and why.
   bool simpleDomain = false;
+  /// Simplified domain: a side becomes a parabola if it curves into the
+  /// domain by at least this fraction of its chord, else the straight line
+  /// (libcdgbs::SimpleDomain::Options::min_bulge).  The measure is the
+  /// distance of the middle control point of the fitted parabola from the
+  /// chord, twice as far as the arc itself departs from it: a side as
+  /// round as a half circle has about 1.  From 0 to 2.
+  double simpleDomainMinBulge = 0.1;
+  static constexpr double kMaxMinBulge = 2.0;
+
+  // ---- How the domain of the types overCurvedDomain() is generated -------
+  // (libcdgbs::SurfGBS::InputParams, of the names given.  The defaults are
+  // the library's; a number that is not one is an error, and one outside
+  // its range is clamped into it.)
+
+  /// The samples of a side evenly by arc length (false: by the parameter of
+  /// its curve); `arclength_sampling`.
+  bool arcLengthSampling = true;
+  /// Where the holes are in the domain (`global_inner_loop_scale`).
+  /// Projected: as they project onto the patch of the perimeter.  Scaled:
+  /// that, shrunk about their centroids to holeScale of their size.  Fitted:
+  /// each placed by a shift and a scale that bring the distances in the
+  /// domain between the hole and the other loops, and across the hole, near
+  /// the ones measured in space (holeFit).  A patch without holes has no use
+  /// for any of this.
+  enum class HolePlacement { Projected, Scaled, Fitted };
+  HolePlacement holePlacement = HolePlacement::Projected;
+  double holeScale = 0.7;  ///< Scaled: from kMinHoleScale to 1 (1: as projected)
+  static constexpr double kMinHoleScale = 0.05;
+  /// Fitted: the solve (`hole_fit`, libcdgbs::LoopFlattener::PlacementOptions).
+  struct HoleFit {
+    int iterations = 100;          ///< most steps, 0 to kMaxIterations (0: the hole as the fit starts, at half its size)
+    double damping = 1e-3;         ///< the damping the solve starts with, kMinDamping to kMaxDamping
+    double stepTolerance = 1e-9;   ///< done when a step is shorter; 0 to 1
+    double costTolerance = 1e-13;  ///< done when a step lowers the cost by a smaller fraction; 0 to 1
+    bool relative = true;          ///< residuals relative to the distances (false: absolute)
+    bool rotate = false;           ///< the holes may turn as well
+    int diameterStride = 5;        ///< distances across a hole from every n-th of its samples, 0 to kMaxStride (0: none)
+    static constexpr int kMaxIterations = 10000, kMaxStride = 1000;
+    static constexpr double kMinDamping = 1e-9, kMaxDamping = 1e6;
+    bool operator==(const HoleFit&) const = default;
+  };
+  HoleFit holeFit;
+  /// The mesh of the domain: the smallest angle of its triangles in degrees
+  /// (`mesh_min_angle`; 0: no bound, at most kMaxMeshAngle), and their
+  /// largest area as a multiple of the equilateral triangle whose edge is
+  /// the edge length of the boundary (`mesh_area_factor`, kMinMeshArea to
+  /// kMaxMeshArea: above 1 the interior is coarser than the boundary, below
+  /// finer).  The samples of the boundary stay as they are, so the bounds
+  /// hold inside the domain but not for every triangle at its boundary.
+  double meshMinAngle = 25.0;
+  double meshAreaFactor = 1.0;
+  static constexpr double kMaxMeshAngle = 33.0, kMinMeshArea = 0.05, kMaxMeshArea = 20.0;
   /// The local parameters (s, h) of the types overCurvedDomain(): libcdgbs's
   /// harmonic ones, solved for on the mesh of the domain, or the implicit
   /// (side-based) ones, in closed form from the distances of a point to the

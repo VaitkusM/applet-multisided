@@ -6,6 +6,7 @@
 #include "reference.hh"
 #include "samples.hh"
 
+#include <limits>
 #include <libcdgbs/SurfGBS.hpp>
 #include <libcdgbs/TemplatePatch.hpp>
 
@@ -853,6 +854,164 @@ TEST_CASE("constraints: constant scalars on every side") {
       }
     const Reference expected = reference(samples::path("pd-pocket.mgbs"), settings.resolution, {}, constraintsOf(model));
     CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+  }
+}
+
+TEST_CASE("the parameters of the domain are those of libcdgbs") {
+  // The defaults are the library's.
+  {
+    const Settings s;
+    const SurfGBS::InputParams p;
+    CHECK(s.arcLengthSampling == p.arclength_sampling);
+    CHECK(s.holePlacement == Settings::HolePlacement::Projected);
+    CHECK(p.global_inner_loop_scale == 1.0);
+    CHECK(s.holeFit.iterations == p.hole_fit.max_iterations);
+    CHECK(s.holeFit.damping == p.hole_fit.damping);
+    CHECK(s.holeFit.stepTolerance == p.hole_fit.step_tolerance);
+    CHECK(s.holeFit.costTolerance == p.hole_fit.cost_tolerance);
+    CHECK(s.holeFit.relative == p.hole_fit.relative);
+    CHECK(s.holeFit.rotate == p.hole_fit.rotate);
+    CHECK(std::size_t(s.holeFit.diameterStride) == p.hole_fit.diameter_stride);
+    CHECK(s.meshMinAngle == p.mesh_min_angle);
+    CHECK(s.meshAreaFactor == p.mesh_area_factor);
+    CHECK(s.simpleDomainMinBulge == p.simple_domain_min_bulge);
+  }
+  // Each setting gives the patch the library makes with its parameter.
+  struct Case {
+    const char* name;
+    void (*set)(Settings&);
+    void (*library)(SurfGBS::InputParams&);
+    bool holes;  // about the holes: nothing changes without one
+  };
+  const Case cases[] = {
+      {"by parameter", [](Settings& s) { s.arcLengthSampling = false; },
+       [](SurfGBS::InputParams& p) { p.arclength_sampling = false; }, false},
+      {"holes scaled",
+       [](Settings& s) {
+         s.holePlacement = Settings::HolePlacement::Scaled;
+         s.holeScale = 0.6;
+       },
+       [](SurfGBS::InputParams& p) { p.global_inner_loop_scale = 0.6; }, true},
+      {"holes fitted", [](Settings& s) { s.holePlacement = Settings::HolePlacement::Fitted; },
+       [](SurfGBS::InputParams& p) { p.global_inner_loop_scale = 0.0; }, true},
+      {"holes fitted another way",
+       [](Settings& s) {
+         s.holePlacement = Settings::HolePlacement::Fitted;
+         s.holeFit = {7, 0.05, 1e-6, 1e-7, false, true, 2};
+       },
+       [](SurfGBS::InputParams& p) {
+         p.global_inner_loop_scale = 0.0;
+         p.hole_fit.max_iterations = 7;
+         p.hole_fit.damping = 0.05;
+         p.hole_fit.step_tolerance = 1e-6;
+         p.hole_fit.cost_tolerance = 1e-7;
+         p.hole_fit.relative = false;
+         p.hole_fit.rotate = true;
+         p.hole_fit.diameter_stride = 2;
+       },
+       true},
+      {"mesh angle 30", [](Settings& s) { s.meshMinAngle = 30.0; },
+       [](SurfGBS::InputParams& p) { p.mesh_min_angle = 30.0; }, false},
+      {"no mesh angle", [](Settings& s) { s.meshMinAngle = 0.0; },
+       [](SurfGBS::InputParams& p) { p.mesh_min_angle = 0.0; }, false},
+      {"mesh area 2.5", [](Settings& s) { s.meshAreaFactor = 2.5; },
+       [](SurfGBS::InputParams& p) { p.mesh_area_factor = 2.5; }, false},
+      {"mesh area 0.4", [](Settings& s) { s.meshAreaFactor = 0.4; },
+       [](SurfGBS::InputParams& p) { p.mesh_area_factor = 0.4; }, false},
+  };
+  for (const char* file : {"VShape_hole.mgbs", "threeloops.mlp", "pd-pocket.mgbs"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    const bool holes = model.loops.size() > 1;
+    const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    const auto base = Evaluator().evaluate(model, settings);
+    const double size = sizeOf(*base);
+    const auto same = [&](const Evaluation& a, const Evaluation& b) {
+      return a.surface.points.size() == b.surface.points.size() &&
+             samples::distance(a.surface.points, b.surface.points) < 1e-9 * size;
+    };
+    CHECK(samples::distance(base->surface.points, reference(samples::path(file), settings.resolution, {}, {}).points) <
+          1e-9 * size);
+    for (const Case& c : cases) {
+      INFO(std::string(c.name));
+      Settings changed = settings;
+      c.set(changed);
+      CHECK(changed != settings);
+      const auto e = Evaluator().evaluate(model, changed);
+      SurfGBS::InputParams params;
+      c.library(params);
+      const Reference expected = reference(samples::path(file), settings.resolution, params, {});
+      REQUIRE(e->surface.points.size() == expected.points.size());
+      CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+      // ... and that is another patch, unless the setting is about holes and there is none.
+      CHECK(same(*e, *base) == (c.holes && !holes));
+      // The same evaluator, given the changed setting, makes the domain anew.
+      Evaluator again;
+      again.evaluate(model, settings);
+      CHECK(same(*again.evaluate(model, changed), *e));
+    }
+    // Values beyond their ranges count as the nearest end of them.
+    const auto with = [&](void (*set)(Settings&)) {
+      Settings changed = settings;
+      set(changed);
+      return Evaluator().evaluate(model, changed);
+    };
+    CHECK(same(*with([](Settings& s) {
+                 s.holePlacement = Settings::HolePlacement::Scaled;
+                 s.holeScale = 7.0;
+               }),
+               *base));
+    CHECK(same(*with([](Settings& s) { s.meshMinAngle = 80.0; }), *with([](Settings& s) { s.meshMinAngle = 33.0; })));
+    CHECK(same(*with([](Settings& s) { s.meshMinAngle = -3.0; }), *with([](Settings& s) { s.meshMinAngle = 0.0; })));
+    CHECK(same(*with([](Settings& s) { s.meshAreaFactor = 1e6; }), *with([](Settings& s) { s.meshAreaFactor = 20.0; })));
+    CHECK(same(*with([](Settings& s) {
+                 s.holePlacement = Settings::HolePlacement::Fitted;
+                 s.holeFit.iterations = -4;
+                 s.holeFit.diameterStride = -1;
+               }),
+               *with([](Settings& s) {
+                 s.holePlacement = Settings::HolePlacement::Fitted;
+                 s.holeFit.iterations = 0;
+                 s.holeFit.diameterStride = 0;
+               })));
+    // A number that is none is an error.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (double Settings::* field : {&Settings::meshMinAngle, &Settings::meshAreaFactor, &Settings::holeScale,
+                                     &Settings::simpleDomainMinBulge}) {
+      Settings bad = settings;
+      bad.*field = nan;
+      CHECK_THROWS_AS(Evaluator().evaluate(model, bad), af::Error);
+    }
+    for (double Settings::HoleFit::* field :
+         {&Settings::HoleFit::damping, &Settings::HoleFit::stepTolerance, &Settings::HoleFit::costTolerance}) {
+      Settings bad = settings;
+      bad.holeFit.*field = nan;
+      CHECK_THROWS_AS(Evaluator().evaluate(model, bad), af::Error);
+    }
+  }
+  // The simplified domain: how far a side must curve in to be a parabola.
+  for (const char* file : {"VShape_hole.mgbs", "DoubleVB.gbs"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.simpleDomain = true;
+    const auto parabolas = [&](double bulge) {
+      Settings changed = settings;
+      changed.simpleDomainMinBulge = bulge;
+      const auto e = Evaluator().evaluate(model, changed);
+      REQUIRE(e->simpleDomain.has_value());
+      REQUIRE(e->simpleDomain->applied);
+      int count = 0;
+      for (const auto& side : e->simpleDomain->sides) count += side.parabola ? 1 : 0;
+      return count;
+    };
+    const int byDefault = parabolas(0.1);
+    CHECK(byDefault >= 1);
+    CHECK(parabolas(0.5) <= byDefault);
+    CHECK(parabolas(2.0) == 0);  // nothing curves in that much
+    CHECK(parabolas(0.0) >= byDefault);
+    CHECK(parabolas(9.0) == parabolas(2.0));  // (clamped)
+    CHECK(parabolas(-1.0) == parabolas(0.0));
   }
 }
 

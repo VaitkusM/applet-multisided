@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <string>
 
 namespace {
@@ -51,6 +52,20 @@ const char* const kUsage =
     "                       one closed side)\n"
     "  --simple-domain      the patches over the curved domain: the simplified domain, of\n"
     "                       straight lines, parabolas and circles\n"
+    "  --min-bulge <x>      with --simple-domain or --implicit: a side becomes a parabola if\n"
+    "                       it curves in by this fraction of its chord, 0 ... 2 (default 0.1)\n"
+    "  --no-arclength       the patches over the curved domain: the samples of the boundary\n"
+    "                       by the parameter of the curves (default: by arc length)\n"
+    "  --holes projected|scaled|fitted  ... where the holes are in the domain (default projected)\n"
+    "  --hole-scale <x>     with --holes scaled: 0.05 ... 1 (default 0.7)\n"
+    "  --fit-iterations <n>, --fit-damping <x>, --fit-step-tolerance <x>,\n"
+    "  --fit-cost-tolerance <x>, --fit-absolute, --fit-rotate, --fit-diameter-stride <n>\n"
+    "                       with --holes fitted: the solve (defaults 100, 0.001, 1e-9, 1e-13,\n"
+    "                       relative residuals, no rotation, 5)\n"
+    "  --mesh-angle <deg>   ... the smallest angle of the triangles of the domain mesh,\n"
+    "                       0 ... 33 (default 25; 0: no bound)\n"
+    "  --mesh-area <x>      ... their largest area, as a multiple of the equilateral triangle\n"
+    "                       of the boundary's edge length, 0.05 ... 20 (default 1)\n"
     "  --implicit euc|alg|rad  the same: implicit local parameters on the simplified domain,\n"
     "                       with the distance from a parabola measured this way\n"
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
@@ -126,6 +141,19 @@ int run(int argc, char** argv) {
   std::string implicit;  // --implicit
   double pullback = patch::Settings().implicitPullback, footSoftness = patch::Settings().implicitFootSoftness;
   double mergeAngle = patch::kMergeAngleDefault;
+  // The settings of the domain, as given (the rest of `settings` is made later).
+  patch::Settings domain;
+  // A number of an option, within its range (`whole`: an integer).
+  const auto number = [](const std::string& text, const std::string& option, double min, double max, bool whole = false) {
+    char* end = nullptr;
+    const double x = std::strtod(text.c_str(), &end);
+    if (end == text.c_str() || *end != 0 || !(x >= min && x <= max) || (whole && x != std::floor(x))) {
+      std::ostringstream message;
+      message << option << " takes " << (whole ? "a whole number" : "a number") << " from " << min << " to " << max;
+      throw af::Error(message.str());
+    }
+    return x;
+  };
   bool mergeC1 = true;
   bool footS = false;
   for (int i = 1; i < argc; ++i) {
@@ -149,6 +177,28 @@ int run(int argc, char** argv) {
     else if (arg == "--c0-merge") mergeC1 = false;
     else if (arg == "--merge-angle") mergeAngle = std::atof(value().c_str());
     else if (arg == "--implicit") implicit = value();
+    else if (arg == "--min-bulge") domain.simpleDomainMinBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
+    else if (arg == "--no-arclength") domain.arcLengthSampling = false;
+    else if (arg == "--holes") {
+      const std::string how = value();
+      if (how != "projected" && how != "scaled" && how != "fitted") throw af::Error("--holes takes projected, scaled or fitted");
+      domain.holePlacement = how == "projected"   ? patch::Settings::HolePlacement::Projected
+                             : how == "scaled" ? patch::Settings::HolePlacement::Scaled
+                                               : patch::Settings::HolePlacement::Fitted;
+    } else if (arg == "--hole-scale") domain.holeScale = number(value(), arg, patch::Settings::kMinHoleScale, 1.0);
+    else if (arg == "--fit-iterations")
+      domain.holeFit.iterations = int(number(value(), arg, 0, patch::Settings::HoleFit::kMaxIterations, true));
+    else if (arg == "--fit-damping")
+      domain.holeFit.damping = number(value(), arg, patch::Settings::HoleFit::kMinDamping, patch::Settings::HoleFit::kMaxDamping);
+    else if (arg == "--fit-step-tolerance") domain.holeFit.stepTolerance = number(value(), arg, 0.0, 1.0);
+    else if (arg == "--fit-cost-tolerance") domain.holeFit.costTolerance = number(value(), arg, 0.0, 1.0);
+    else if (arg == "--fit-absolute") domain.holeFit.relative = false;
+    else if (arg == "--fit-rotate") domain.holeFit.rotate = true;
+    else if (arg == "--fit-diameter-stride")
+      domain.holeFit.diameterStride = int(number(value(), arg, 0, patch::Settings::HoleFit::kMaxStride, true));
+    else if (arg == "--mesh-angle") domain.meshMinAngle = number(value(), arg, 0.0, patch::Settings::kMaxMeshAngle);
+    else if (arg == "--mesh-area")
+      domain.meshAreaFactor = number(value(), arg, patch::Settings::kMinMeshArea, patch::Settings::kMaxMeshArea);
     else if (arg == "--pullback") pullback = std::atof(value().c_str());
     else if (arg == "--foot-s") footS = true;
     else if (arg == "--foot-softness") footSoftness = std::atof(value().c_str());
@@ -224,6 +274,13 @@ int run(int argc, char** argv) {
   if (hWidths != "off" && hWidths != "auto") throw af::Error("unknown h-widths '" + hWidths + "'");
   settings.hWidths = hWidths == "off" ? patch::HWidths::Off : patch::HWidths::Automatic;
   settings.simpleDomain = simpleDomain;
+  settings.simpleDomainMinBulge = domain.simpleDomainMinBulge;
+  settings.arcLengthSampling = domain.arcLengthSampling;
+  settings.holePlacement = domain.holePlacement;
+  settings.holeScale = domain.holeScale;
+  settings.holeFit = domain.holeFit;
+  settings.meshMinAngle = domain.meshMinAngle;
+  settings.meshAreaFactor = domain.meshAreaFactor;
   if (!implicit.empty()) {
     if (implicit != "euc" && implicit != "alg" && implicit != "rad") throw af::Error("--implicit takes euc, alg or rad");
     settings.localParameters = patch::Settings::LocalParameters::Implicit;

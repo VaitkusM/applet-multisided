@@ -218,6 +218,11 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
                 std::any_of(settings.deformValues.begin(), settings.deformValues.end(),
                             [](double value) { return std::isnan(value); })))
     throw af::Error("the deformation of the parameters is not a number");
+  if (cdgbs && (std::isnan(settings.simpleDomainMinBulge) || std::isnan(settings.holeScale) ||
+                std::isnan(settings.holeFit.damping) || std::isnan(settings.holeFit.stepTolerance) ||
+                std::isnan(settings.holeFit.costTolerance) || std::isnan(settings.meshMinAngle) ||
+                std::isnan(settings.meshAreaFactor)))
+    throw af::Error("a setting of the domain is not a number");
   if (cdgbs && !(settings.ng1Tolerance > 0 && settings.ng1Tolerance <= 90))
     throw af::Error("the tolerance of the approximate constrained ribbons must be in (0, 90] degrees");
   if (cdgbs && (settings.ng1Refinements < 0 || settings.ng1Refinements > 6))

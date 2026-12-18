@@ -199,6 +199,12 @@ inline constexpr std::array kImplicitSNames{
     Name{"Blended", "blended"},
     Name{"Foot point", "foot"},
 };
+// Where the holes are put in the domain.
+inline constexpr std::array kHolePlacementNames{
+    Name{"As projected", "projected"},
+    Name{"Scaled", "scaled"},
+    Name{"Fitted", "fitted"},
+};
 // What can be drawn under the medial template; patch.show's templateOverlay
 // takes one of these keys ("none": nothing).
 inline constexpr std::array kOverlayNames{
@@ -273,6 +279,17 @@ inline constexpr double kMinDeformValue = patch::Settings::kMinDeformValue,
 inline constexpr double kMinImplicitPullback = 0.0, kMaxImplicitPullback = 10.0;
 inline constexpr double kMinFootSoftness = 0.0, kMaxFootSoftness = patch::Settings::kMaxFootSoftness;
 inline constexpr int kMaxIsolines = 30;
+// The domain: the limits of patch::Settings; the fit's tolerances are shown
+// from the smallest value a logarithmic slider is given (below: typed).
+inline constexpr double kMaxMinBulge = patch::Settings::kMaxMinBulge;
+inline constexpr double kMinHoleScale = patch::Settings::kMinHoleScale;
+inline constexpr double kMaxMeshAngle = patch::Settings::kMaxMeshAngle;
+inline constexpr double kMinMeshArea = patch::Settings::kMinMeshArea, kMaxMeshArea = patch::Settings::kMaxMeshArea;
+inline constexpr int kMaxFitIterations = patch::Settings::HoleFit::kMaxIterations;
+inline constexpr int kMaxFitStride = patch::Settings::HoleFit::kMaxStride;
+inline constexpr double kMinFitDamping = patch::Settings::HoleFit::kMinDamping,
+                        kMaxFitDamping = patch::Settings::HoleFit::kMaxDamping;
+inline constexpr double kMinFitTolerance = 0.0, kMaxFitTolerance = 1.0;
 
 // Limits of the controls of the constrained ribbons.
 inline constexpr double kMinAlpha = 0.1, kMaxAlpha = 3.0;        // constant scaling of all sides

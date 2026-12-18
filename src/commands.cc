@@ -173,6 +173,7 @@ Returns:
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
   simpleDomain, localParameters, implicitDistance, implicitPullback, implicitS, implicitFootSoftness: as patch.set takes them
   implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones) and problem (why, if they are the harmonic ones)
+  simpleDomainMinBulge, arcLengthSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
   simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
   medialTemplate: object with depth, ofPatch, views, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, where it is drawn (a list of "3d", "2d"), and how much is drawn
@@ -214,6 +215,19 @@ Returns:
         r["deformPerSide"] = settings_.deformPerSide;
         r["deformValues"] = evaluation_->deformValues;  // in effect, per side (0.5: not deformed)
         r["simpleDomain"] = settings_.simpleDomain;
+        r["simpleDomainMinBulge"] = settings_.simpleDomainMinBulge;
+        r["arcLengthSampling"] = settings_.arcLengthSampling;
+        r["holePlacement"] = kHolePlacementNames[std::size_t(settings_.holePlacement)].key;
+        r["holeScale"] = settings_.holeScale;
+        r["holeFit"] = {{"iterations", settings_.holeFit.iterations},
+                        {"damping", settings_.holeFit.damping},
+                        {"stepTolerance", settings_.holeFit.stepTolerance},
+                        {"costTolerance", settings_.holeFit.costTolerance},
+                        {"relative", settings_.holeFit.relative},
+                        {"rotate", settings_.holeFit.rotate},
+                        {"diameterStride", settings_.holeFit.diameterStride}};
+        r["meshMinAngle"] = settings_.meshMinAngle;
+        r["meshAreaFactor"] = settings_.meshAreaFactor;
         r["localParameters"] = kLocalParameterNames[std::size_t(settings_.localParameters)].key;
         r["implicitDistance"] = kImplicitDistanceNames[std::size_t(settings_.implicitDistance)].key;
         r["implicitPullback"] = settings_.implicitPullback;
@@ -301,6 +315,13 @@ Arguments (all optional):
   mergeAngle: number from 0 to 45 - for mergeSmoothCorners: two sides join smoothly if the boundary turns by less than this angle at their corner, in degrees (default 5; 0: nothing is merged). Changing it reads the file again likewise
   mergeContinuity: "c1" or "c0" - for mergeSmoothCorners: how the sides are joined at a merged corner. "c1" (default): the control points at the joint are dropped and the side is C1 along its length; it is the sides of the file only if they were C1 there, otherwise near them (a kink is smoothed away, a joint of unequal tangents moves). "c0": every control point is kept and the side is exactly the sides of the file, with a crease in the patch across the joint. Changing it reads the file again likewise
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
+  simpleDomainMinBulge: number from 0 to 2 - simplified domain: a side becomes a parabola if it curves into the domain by at least this fraction of its chord, else the straight line between its ends (default 0.1). The measure is the distance of the parabola's middle control point from the chord, twice as far as the arc itself departs: a side as round as a half circle has about 1
+  arcLengthSampling: true or false - curved domain: the samples of a side of the boundary evenly by arc length (default true), or by the parameter of its curve
+  holePlacement: "projected", "scaled" or "fitted" - curved domain with holes: the holes where they project onto the patch of the perimeter (default), that shrunk about their centres by holeScale, or each shifted and scaled by a fit that brings the distances in the domain between the hole and the other loops, and across the hole, near those measured in space
+  holeScale: number from 0.05 to 1 - for "scaled" (default 0.7)
+  holeFit: object - for "fitted", any of: iterations (integer, 0 to 10000: the most steps, default 100; 0 leaves the holes as the fit starts from them, at half their size), damping (number, 1e-9 to 1e6: what the solve starts with, default 0.001), stepTolerance and costTolerance (numbers from 0 to 1: done when a step is shorter, or lowers the cost by a smaller fraction; defaults 1e-9 and 1e-13), relative (true or false: residuals relative to the distances, default true), rotate (true or false: the holes may turn as well, default false), diameterStride (integer, 0 to 1000: the size of a hole is held by the distances across it from every n-th of its samples, default 5; 0: none)
+  meshMinAngle: number from 0 to 33 - curved domain: the smallest angle of the triangles of its mesh, in degrees (default 25; 0: no bound). The samples of the boundary stay as they are, so triangles at the boundary may be worse
+  meshAreaFactor: number from 0.05 to 20 - curved domain: the largest area of a triangle of its mesh, as a multiple of the equilateral triangle whose edge is the edge length of the boundary (default 1; above the interior is coarser than the boundary, below finer)
   localParameters: "harmonic" or "implicit" - curved domain: the local parameters solved for on the mesh (default), or in closed form from the distances to the curves of the simplified domain, which is then used whatever simpleDomain says; see patch.info's implicitParameters
   implicitDistance: "euclidean", "algebraic" or "radial" - for "implicit": how the distance from a parabolic side is measured (default "radial")
   implicitPullback: number from 0 to 10 - for "implicit", on sides with an h-width below 1: how much nearer the sides beyond the two neighbours count with the distance from the side (default 2; 0: not at all); not the drawback of the blend functions
@@ -359,6 +380,32 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
         next.baseRefinedMu = args.value("baseRefinedMu", next.baseRefinedMu);
         next.displacement = args.value("displacement", next.displacement);
         next.simpleDomain = args.value("simpleDomain", next.simpleDomain);
+        next.simpleDomainMinBulge = std::clamp(args.value("simpleDomainMinBulge", next.simpleDomainMinBulge), 0.0, kMaxMinBulge);
+        next.arcLengthSampling = args.value("arcLengthSampling", next.arcLengthSampling);
+        if (args.contains("holePlacement"))
+          next.holePlacement =
+              parse<patch::Settings::HolePlacement>(args["holePlacement"], kHolePlacementNames, "placement of the holes");
+        next.holeScale = std::clamp(args.value("holeScale", next.holeScale), kMinHoleScale, 1.0);
+        if (args.contains("holeFit")) {
+          const af::Json& fit = args["holeFit"];
+          if (!fit.is_object()) throw af::Error("holeFit is an object");
+          static const char* const kKeys[] = {"iterations",    "damping",  "stepTolerance", "costTolerance",
+                                              "relative",      "rotate",   "diameterStride"};
+          for (const auto& item : fit.items())
+            if (std::find_if(std::begin(kKeys), std::end(kKeys), [&](const char* key) { return item.key() == key; }) ==
+                std::end(kKeys))
+              throw af::Error("holeFit has no '" + item.key() + "'");
+          patch::Settings::HoleFit& f = next.holeFit;
+          f.iterations = std::clamp(fit.value("iterations", f.iterations), 0, kMaxFitIterations);
+          f.damping = std::clamp(fit.value("damping", f.damping), kMinFitDamping, kMaxFitDamping);
+          f.stepTolerance = std::clamp(fit.value("stepTolerance", f.stepTolerance), kMinFitTolerance, kMaxFitTolerance);
+          f.costTolerance = std::clamp(fit.value("costTolerance", f.costTolerance), kMinFitTolerance, kMaxFitTolerance);
+          f.relative = fit.value("relative", f.relative);
+          f.rotate = fit.value("rotate", f.rotate);
+          f.diameterStride = std::clamp(fit.value("diameterStride", f.diameterStride), 0, kMaxFitStride);
+        }
+        next.meshMinAngle = std::clamp(args.value("meshMinAngle", next.meshMinAngle), 0.0, kMaxMeshAngle);
+        next.meshAreaFactor = std::clamp(args.value("meshAreaFactor", next.meshAreaFactor), kMinMeshArea, kMaxMeshArea);
         if (args.contains("localParameters"))
           next.localParameters = parse<patch::Settings::LocalParameters>(args["localParameters"], kLocalParameterNames,
                                                                          "kind of local parameters");

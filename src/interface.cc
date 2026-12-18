@@ -642,6 +642,7 @@ void Multisided::patchTab() {
     }
     if (changed) evaluate(patch::Change::Everything);
     hWidthControls();
+    domainControls();
   }
 
   // The S-patch the net is turned into.
@@ -926,6 +927,89 @@ void Multisided::hWidthControls() {
       }
     }
   }
+  if (changed) evaluate(patch::Change::Everything);
+}
+
+// How the domain is generated: the samples of the boundary, the place of the
+// holes, the mesh.  Folded by default: the values are the library's own and
+// seldom need a change.
+void Multisided::domainControls() {
+  if (!ImGui::CollapsingHeader("Domain generation")) return;
+  ImGui::PushID("domain generation");
+  bool changed = false;
+  changed |= ImGui::Checkbox("Sample by arc length", &settings_.arcLengthSampling);
+  ImGui::SetItemTooltip("The samples of a side of the boundary evenly by arc length.\n"
+                        "Off: evenly in the parameter of its curve.");
+  changed |= slider("Mesh angle", settings_.meshMinAngle, 0.0, kMaxMeshAngle, "%.1f deg");
+  ImGui::SetItemTooltip("The smallest angle of the triangles of the domain mesh (0: no bound). The samples of the\n"
+                        "boundary stay as they are, so triangles at the boundary may still be worse.");
+  const double minArea = kMinMeshArea, maxArea = kMaxMeshArea;
+  changed |= ImGui::SliderScalar("Mesh area", ImGuiDataType_Double, &settings_.meshAreaFactor, &minArea, &maxArea, "%.2f",
+                                 ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+  ImGui::SetItemTooltip("The largest area of a triangle, as a multiple of the equilateral triangle whose edge is\n"
+                        "the edge length of the boundary (which Resolution sets). Above 1 the interior of the mesh\n"
+                        "is coarser than its boundary, below 1 finer.");
+  {
+    const bool simplified = settings_.simpleDomain || settings_.localParameters == patch::Settings::LocalParameters::Implicit;
+    ImGui::BeginDisabled(!simplified);
+    changed |= slider("Parabola from", settings_.simpleDomainMinBulge, 0.0, kMaxMinBulge);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Simplified domain: a side becomes a parabola if it curves into the domain by at least\n"
+                          "this fraction of its chord, and the straight line between its ends otherwise.\n"
+                          "(Measured at the middle control point of the parabola, twice as far from the chord\n"
+                          "as the arc itself: a side as round as a half circle has about 1.)");
+  }
+  if (model_.loops.size() > 1) {
+    static const std::vector<patch::Settings::HolePlacement> kPlacements{patch::Settings::HolePlacement::Projected,
+                                                                         patch::Settings::HolePlacement::Scaled,
+                                                                         patch::Settings::HolePlacement::Fitted};
+    changed |= combo("Holes", settings_.holePlacement, kPlacements, kHolePlacementNames);
+    ImGui::SetItemTooltip("Where the holes are in the domain.\n"
+                          "As projected: where they project onto the patch of the perimeter.\n"
+                          "Scaled: that, shrunk about their centres.\n"
+                          "Fitted: each shifted and scaled so that the distances in the domain between the hole\n"
+                          "and the other loops, and across the hole, come near the ones measured in space.");
+    if (settings_.holePlacement == patch::Settings::HolePlacement::Scaled) {
+      changed |= slider("Hole scale", settings_.holeScale, kMinHoleScale, 1.0);
+    } else if (settings_.holePlacement == patch::Settings::HolePlacement::Fitted) {
+      patch::Settings::HoleFit& fit = settings_.holeFit;
+      const auto logSlider = [](const char* label, double& value, double min, double max) {
+        return ImGui::SliderScalar(label, ImGuiDataType_Double, &value, &min, &max, "%.1e",
+                                   ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+      };
+      changed |= ImGui::SliderInt("Fit steps", &fit.iterations, 0, 200, "%d");
+      fit.iterations = std::clamp(fit.iterations, 0, kMaxFitIterations);
+      ImGui::SetItemTooltip("The most steps of the fit (0: the holes as it starts from them, at half their size).\n"
+                            "Ctrl+click, on a Mac Cmd+click, to type a larger number.");
+      changed |= logSlider("Damping", fit.damping, kMinFitDamping, kMaxFitDamping);
+      ImGui::SetItemTooltip("The damping the fit starts with; it adapts as steps are taken or refused.");
+      changed |= logSlider("Step tolerance", fit.stepTolerance, 1e-12, kMaxFitTolerance);
+      ImGui::SetItemTooltip("The fit is done when a step is shorter than this (in the units of the domain).");
+      changed |= logSlider("Cost tolerance", fit.costTolerance, 1e-15, kMaxFitTolerance);
+      ImGui::SetItemTooltip("... or lowers the cost by less than this fraction of it.");
+      changed |= ImGui::Checkbox("Relative residuals", &fit.relative);
+      ImGui::SetItemTooltip("Every distance counts alike, whatever its length. Off: long distances count more.");
+      changed |= ImGui::Checkbox("Holes may turn", &fit.rotate);
+      ImGui::SetItemTooltip("Off: a hole keeps the angle it has from its projection, and is only shifted and scaled.");
+      changed |= ImGui::SliderInt("Diameter step", &fit.diameterStride, 0, 20, "%d");
+      fit.diameterStride = std::clamp(fit.diameterStride, 0, kMaxFitStride);
+      ImGui::SetItemTooltip("The size of a hole is held by the distances across it, from every n-th of its\n"
+                            "samples to the one half way around (0: none; 1: from every sample).");
+    }
+  }
+  if (ImGui::Button("Defaults")) {
+    const patch::Settings defaults;
+    settings_.arcLengthSampling = defaults.arcLengthSampling;
+    settings_.meshMinAngle = defaults.meshMinAngle;
+    settings_.meshAreaFactor = defaults.meshAreaFactor;
+    settings_.simpleDomainMinBulge = defaults.simpleDomainMinBulge;
+    settings_.holePlacement = defaults.holePlacement;
+    settings_.holeScale = defaults.holeScale;
+    settings_.holeFit = defaults.holeFit;
+    changed = true;
+  }
+  ImGui::SetItemTooltip("Everything in this section as the library has it.");
+  ImGui::PopID();
   if (changed) evaluate(patch::Change::Everything);
 }
 
