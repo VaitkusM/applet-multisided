@@ -46,6 +46,15 @@ enum class HWidths {
   Off,
   Automatic,  ///< widths from the shape of the neighbours (Settings::hWidthAngle, hWidthRatio)
   Manual,     ///< as Automatic, then set per side from Settings::hWidthValues
+  /// Widths from the knots (libcdgbs's `restrict_params`): the width of a
+  /// side towards each of its two neighbours is the neighbour's knot span
+  /// at the shared corner — its first span of non-zero length from there,
+  /// as a fraction of its parameter range.  That is the ribbon at the
+  /// corner of a side merged of several, the first or last span of any
+  /// other B-spline side, and all of a Bezier side (width 1).  On the
+  /// perimeter and on the holes with corners, for the harmonic and the
+  /// implicit parameters alike.
+  KnotSpans,
 };
 
 struct Settings {
@@ -72,16 +81,6 @@ struct Settings {
   /// automatic widths; those of the holes stay at 1.
   double hWidthAngle = 30.0;
   double hWidthRatio = 2.0;
-  /// The h-widths from the knots (libcdgbs's `restrict_params`): the width
-  /// of a side towards each of its two neighbours is the neighbour's knot
-  /// span at the shared corner — its first span of non-zero length from
-  /// there, as a fraction of its parameter range.  That is the ribbon at
-  /// the corner of a side merged of several, the first or last span of any
-  /// other B-spline side, and all of a Bezier side (width 1).  These widths
-  /// REPLACE the ones of `hWidths`, whatever that is (also Off), on the
-  /// perimeter and on the holes with corners, for the harmonic and the
-  /// implicit parameters alike; Evaluation::hWidths has them.
-  bool restrictParams = false;
   /// Manual h-widths: {towards the previous side, towards the next side} for
   /// every side of the EVALUATED patch, in the running order of
   /// Evaluation::outline (the sides of loop 0, then those of loop 1, ...);

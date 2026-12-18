@@ -991,12 +991,12 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
       CHECK_THROWS_AS(Evaluator().evaluate(model, bad), af::Error);
     }
   }
-  // restrict_params: the h-widths from the knots.  Towards a neighbour, its
-  // knot span at the shared corner: the ribbon at the corner of a merged
-  // side, the first or last span of another B-spline side, all of a Bezier
-  // side.  They replace the widths of `hWidths`, whatever that is.
-  CHECK(Settings().restrictParams == false);
-  CHECK(Settings().restrictParams == SurfGBS::InputParams().restrict_params);
+  // HWidths::KnotSpans, libcdgbs's restrict_params: the h-widths from the
+  // knots.  Towards a neighbour, its knot span at the shared corner: the
+  // ribbon at the corner of a merged side, the first or last span of
+  // another B-spline side, all of a Bezier side.
+  CHECK(Settings().hWidths == HWidths::Automatic);
+  CHECK_FALSE(SurfGBS::InputParams().restrict_params);
   for (const char* file : {"pd-pocket.mgbs", "patch-1.mgbs", "threeloops.mlp", "DoubleVB.gbs", "VShape_hole.mgbs"}) {
     INFO(std::string(file));
     const PatchModel model = samples::load(file);
@@ -1032,7 +1032,7 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     const auto automatic = Evaluator().evaluate(model, settings);
     const double size = sizeOf(*automatic);
-    settings.restrictParams = true;
+    settings.hWidths = HWidths::KnotSpans;
     const auto restricted = Evaluator().evaluate(model, settings);
     REQUIRE(restricted->hWidths.size() == expected.size());
     for (std::size_t i = 0; i < expected.size(); ++i) {
@@ -1054,26 +1054,34 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
     CAPTURE(change / size);
     if (sameWidths) CHECK(change == 0.0);
     else CHECK(change > 1e-9 * size);
-    // Whatever the h-widths are set to: off, automatic with other thresholds, or by hand.
-    for (int variant = 0; variant < 3; ++variant) {
-      CAPTURE(variant);
+    // Whatever the other h-width settings hold: they are not used.
+    {
       Settings other = settings;
-      if (variant == 0) other.hWidths = HWidths::Off;
-      if (variant == 1) other.hWidthAngle = 80.0, other.hWidthRatio = 0.5;
-      if (variant == 2) {
-        other.hWidths = HWidths::Manual;
-        other.hWidthValues.assign(expected.size(), {0.37, 0.61});
-      }
+      other.hWidthAngle = 80.0, other.hWidthRatio = 0.5;
+      other.hWidthValues.assign(expected.size(), {0.37, 0.61});
       const auto e = Evaluator().evaluate(model, other);
       CHECK(e->hWidths == restricted->hWidths);
       CHECK(samples::distance(e->surface.points, restricted->surface.points) == 0.0);
+    }
+    // Manual widths that are those values give the same patch: what a
+    // change to Manual starts from.
+    {
+      Settings manual = settings;
+      manual.hWidths = HWidths::Manual;
+      manual.hWidthValues = restricted->hWidths;
+      const auto e = Evaluator().evaluate(model, manual);
+      for (std::size_t i = 0; i < expected.size(); ++i) {
+        CHECK(e->hWidths[i][0] == doctest::Approx(restricted->hWidths[i][0]).epsilon(1e-12));
+        CHECK(e->hWidths[i][1] == doctest::Approx(restricted->hWidths[i][1]).epsilon(1e-12));
+      }
+      CHECK(samples::distance(e->surface.points, restricted->surface.points) < 1e-9 * size);
     }
     // The implicit parameters read the same widths.
     Settings implicit = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     implicit.localParameters = Settings::LocalParameters::Implicit;
     const auto plain = Evaluator().evaluate(model, implicit);
     if (plain->implicitParameters && plain->implicitParameters->applied) {
-      implicit.restrictParams = true;
+      implicit.hWidths = HWidths::KnotSpans;
       const auto e = Evaluator().evaluate(model, implicit);
       REQUIRE(e->hWidths.size() == expected.size());
       for (std::size_t i = 0; i < model.loops[0].size(); ++i) {
@@ -1084,8 +1092,6 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
       const double changed = samples::distance(e->surface.points, plain->surface.points);
       if (sameImplicit) CHECK(changed == 0.0);
       else CHECK(changed > 1e-9 * size);
-      implicit.hWidths = HWidths::Off;
-      CHECK(samples::distance(Evaluator().evaluate(model, implicit)->surface.points, e->surface.points) == 0.0);
     }
   }
   // The simplified domain: how far a side must curve in to be a parabola.

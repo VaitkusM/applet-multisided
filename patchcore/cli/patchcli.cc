@@ -41,7 +41,8 @@ const char* const kUsage =
     "                       smooth with this weight, instead of near the smoothing\n"
     "  --res <n>            resolution (default 30)\n"
     "  --template <depth>   cdgbs: also build the medial template\n"
-    "  --hwidths off|auto   cdgbs: the h-widths (default auto)\n"
+    "  --hwidths off|auto|knots  cdgbs: the h-widths (default auto; knots: towards a\n"
+    "                       neighbour, its knot span at the shared corner)\n"
     "  --merge-angle <deg>  sides join smoothly where the boundary turns by less than\n"
     "                       this angle, 0 ... 45 (default 5)\n"
     "  --c0-merge           keep the control points at the merged corners: the sides as\n"
@@ -52,9 +53,7 @@ const char* const kUsage =
     "                       one closed side)\n"
     "  --simple-domain      the patches over the curved domain: the simplified domain, of\n"
     "                       straight lines, parabolas and circles\n"
-    "  --restrict           the patches over the curved domain: the h-widths from the knots -\n"
-    "                       towards a neighbour, its knot span at the shared corner -\n"
-    "                       in place of those of --hwidths (default: not)\n"
+
     "  --min-bulge <x>      with --simple-domain or --implicit: a side becomes a parabola if\n"
     "                       it curves in by this fraction of its chord, 0 ... 2 (default 0.1)\n"
     "  --no-arclength       the patches over the curved domain: the samples of the boundary\n"
@@ -182,7 +181,6 @@ int run(int argc, char** argv) {
     else if (arg == "--implicit") implicit = value();
     else if (arg == "--min-bulge") domain.simpleDomainMinBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
     else if (arg == "--no-arclength") domain.arcLengthSampling = false;
-    else if (arg == "--restrict") domain.restrictParams = true;
     else if (arg == "--holes") {
       const std::string how = value();
       if (how != "projected" && how != "scaled" && how != "fitted") throw af::Error("--holes takes projected, scaled or fitted");
@@ -275,12 +273,13 @@ int run(int argc, char** argv) {
   }
   if (patchDepth != 0) settings.patchDepth = patchDepth;
   else if (settings.type == patch::PatchType::HybridGBS) settings.patchDepth = patch::hybridDepth(model);
-  if (hWidths != "off" && hWidths != "auto") throw af::Error("unknown h-widths '" + hWidths + "'");
-  settings.hWidths = hWidths == "off" ? patch::HWidths::Off : patch::HWidths::Automatic;
+  if (hWidths != "off" && hWidths != "auto" && hWidths != "knots") throw af::Error("--hwidths takes off, auto or knots");
+  settings.hWidths = hWidths == "off"     ? patch::HWidths::Off
+                     : hWidths == "knots" ? patch::HWidths::KnotSpans
+                                          : patch::HWidths::Automatic;
   settings.simpleDomain = simpleDomain;
   settings.simpleDomainMinBulge = domain.simpleDomainMinBulge;
   settings.arcLengthSampling = domain.arcLengthSampling;
-  settings.restrictParams = domain.restrictParams;
   settings.holePlacement = domain.holePlacement;
   settings.holeScale = domain.holeScale;
   settings.holeFit = domain.holeFit;

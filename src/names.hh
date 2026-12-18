@@ -182,6 +182,7 @@ inline constexpr std::array kHWidthNames{
     Name{"Off", "off"},
     Name{"Automatic", "automatic"},
     Name{"Manual", "manual"},
+    Name{"First knot span", "knotSpans"},
 };
 // The local parameters of the types over the curved domain, and the distance
 // that the implicit ones measure from a parabolic side.

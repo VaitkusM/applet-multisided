@@ -169,11 +169,11 @@ Returns:
   mergeContinuity: "c1" or "c0" - as patch.set takes it
   mergedCorners: integer - how many sides fewer the patch has because smooth corners were merged when its file was read
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
+  hWidthMode: "off", "automatic", "knotSpans" or "manual" - how they are set: what patch.set takes as hWidths
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
   simpleDomain, localParameters, implicitDistance, implicitPullback, implicitS, implicitFootSoftness: as patch.set takes them
   implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones) and problem (why, if they are the harmonic ones)
-  restrictParams: true or false - as patch.set takes it
   simpleDomainMinBulge, arcLengthSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
   simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
@@ -211,11 +211,11 @@ Returns:
         r["controlNets"] = kControlNetNames[std::size_t(controlNetLevel())].key;
         r["transparent"] = style.surfaceOpacity < 1.0;
         r["hWidths"] = evaluation_->hWidths;
+        r["hWidthMode"] = kHWidthNames[std::size_t(settings_.hWidths)].key;
         r["deformParameters"] = settings_.deformParameters;
         r["deformValue"] = settings_.deformValue;
         r["deformPerSide"] = settings_.deformPerSide;
         r["deformValues"] = evaluation_->deformValues;  // in effect, per side (0.5: not deformed)
-        r["restrictParams"] = settings_.restrictParams;
         r["simpleDomain"] = settings_.simpleDomain;
         r["simpleDomainMinBulge"] = settings_.simpleDomainMinBulge;
         r["arcLengthSampling"] = settings_.arcLengthSampling;
@@ -329,15 +329,14 @@ Arguments (all optional):
   implicitPullback: number from 0 to 10 - for "implicit", on sides with an h-width below 1: how much nearer the sides beyond the two neighbours count with the distance from the side (default 2; 0: not at all); not the drawback of the blend functions
   implicitS: "blended" or "foot" - for "implicit": s of a side of the perimeter as the distance from the previous side over the sum of those from the previous and the next (default), or that mixed with the parameter of the point of the side nearest to the point, so that on the side s is the parameter of its curve
   implicitFootSoftness: number from 0 to 2 - for implicitS "foot": how softly the foot parameter is kept within the side beyond the normals at its ends (default 0.5; 0: clamped)
-  hWidths: "off", "automatic" or "manual" - curved domain: how far a side's h reaches along its neighbours
+  hWidths: "off", "automatic", "knotSpans" or "manual" - curved domain: how far a side's h reaches along its neighbours. "knotSpans": towards each neighbour, the neighbour's knot span at the shared corner - its first span of non-zero length from there: the ribbon at the corner of a side merged of several, the first or last span of another B-spline side, all of a Bezier side (libcdgbs's restrict_params)
   hWidthAngle: number, 15 to 90 - for "automatic": the turning angle in degrees
   hWidthRatio: number, 0.25 to 3 - for "automatic": the length ratio
-  hWidthValues: list of [previous, next] - for "manual": two numbers from 0.05 to 1 per side
+  hWidthValues: list of [previous, next] - for "manual": two numbers from 0.05 to 1 per side. Without it, a change to "manual" starts from the widths in effect (patch.info's hWidths): the automatic ones, or those of the knot spans
   deformParameters: true or false - curved domain: deform the local parameters (default false)
   deformValue: number from -0.25 to 1 - how: 0.5 changes nothing, 0 is the library's own value; below 0.5 h leaves the middle of a side slower (at -0.25 at a quarter of its speed), above faster
   deformPerSide: true or false - use deformValues instead of the one value
   deformValues: list of numbers from -0.25 to 1 - one per side; 0.5 leaves a side as it is (a closed side, a hole without corners, is deformed in h alone, the same all around it)
-  restrictParams: true or false - curved domain: the h-widths from the knots (default false). The width of a side towards each neighbour is then the neighbour's knot span at the shared corner - its first span of non-zero length from there: the ribbon at the corner of a side merged of several, the first or last span of another B-spline side, all of a Bezier side. These widths replace those of hWidths, whatever it is (also "off"), on the perimeter and on holes with corners; patch.info's hWidths has them
   baseRefinedMu: true or false - GBS blends: base-refined weights instead of the corner-based ones
   displacement: true or false - GBS blends: displacement evaluation
   depth: integer, 4 to 10 - the types with a template: the depth of the template
@@ -381,7 +380,6 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           next.parameterization = parse<patch::ParamType>(args["parameterization"], kParamNames, "parameterization");
         next.resolution = args.value("resolution", next.resolution);
         next.baseRefinedMu = args.value("baseRefinedMu", next.baseRefinedMu);
-        next.restrictParams = args.value("restrictParams", next.restrictParams);
         next.displacement = args.value("displacement", next.displacement);
         next.simpleDomain = args.value("simpleDomain", next.simpleDomain);
         next.simpleDomainMinBulge = std::clamp(args.value("simpleDomainMinBulge", next.simpleDomainMinBulge), 0.0, kMaxMinBulge);
@@ -434,6 +432,11 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
         next.hWidthRatio = std::clamp(args.value("hWidthRatio", next.hWidthRatio), kMinHWidthRatio, kMaxHWidthRatio);
         if (args.contains("hWidthValues")) {
           next.hWidthValues = args["hWidthValues"].get<std::vector<std::array<double, 2>>>();
+          for (auto& widths : next.hWidthValues)
+            for (double& w : widths) w = std::clamp(w, kMinHWidth, kMaxHWidth);
+        } else if (next.hWidths == patch::HWidths::Manual && settings_.hWidths != patch::HWidths::Manual && evaluation_) {
+          // Manual widths start from the ones in effect, as in the panel.
+          next.hWidthValues = evaluation_->hWidths;
           for (auto& widths : next.hWidthValues)
             for (double& w : widths) w = std::clamp(w, kMinHWidth, kMaxHWidth);
         }
