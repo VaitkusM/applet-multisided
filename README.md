@@ -302,7 +302,7 @@ selected control point or control vector with its coordinates.
   the circles would cross each other the curved domain is kept, with a note.
   The construction is P. Salvi's (the `side-params` branch of
   [his fork of libcdgbs](https://github.com/salvipeter/libcdgbs)); see
-  *Simplified domain* in libcdgbs's README for the rules and the two places
+  `doc/domain.md` of libcdgbs for the rules and the two places
   where they differ from his. `patch.info` reports the lines, parabolas and
   circles (`simplifiedDomain`).
 - **Generation of the domain** (*Domain generation* at the end of the Patch
@@ -386,7 +386,7 @@ selected control point or control vector with its coordinates.
   with a note. On the perimeter the implicit `s` (the blended one) is not the curve parameter
   of the boundary samples, so the surface mesh has its boundary vertices on
   the boundary curves but not at the same places as with the harmonic
-  parameters. See *Implicit local parameters* in libcdgbs's README.
+  parameters. See `doc/local-parameters.md` of libcdgbs.
 - **Control structure in one place.** The *View* tab has one choice for the
   control points and nets of the patch — *Control nets*: hidden, the
   *boundary control polygons* only (the boundary stays editable, the picture
