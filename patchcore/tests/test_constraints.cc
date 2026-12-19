@@ -1944,3 +1944,225 @@ TEST_CASE("constraints: the desktop and the WebAssembly build give the same vert
     }
   CHECK(checked == kDigests.size());
 }
+
+// ---- Ribbon multipliers: a constant alpha, beta = 0 ----------------------------
+
+namespace {
+
+std::shared_ptr<const Evaluation> evaluated(const PatchModel& model, const Settings& settings) {
+  return Evaluator().evaluate(model, settings);
+}
+
+// `model` with the multiplier `m` on side `side` of the patch it evaluates to.
+PatchModel multiplied(PatchModel model, const Settings& settings, std::size_t side, double m) {
+  const auto e = evaluated(model, settings);
+  std::vector<std::optional<double>> values(e->constraints.size());
+  values.at(side) = m;
+  setMultipliers(model, *e, values);
+  return model;
+}
+
+}  // namespace
+
+TEST_CASE("ribbon multipliers: a side keeps the degree and knots of its ribbon, with the second row scaled") {
+  // Bezier sides; a side merged from three at smooth corners; B-spline sides
+  // of several spans; a closed side (the hole).
+  struct Case {
+    const char* file;
+    std::size_t side;
+  };
+  for (const Case& c : {Case{"patch-1.mgbs", 1}, Case{"pd-pocket.mgbs", 1}, Case{"DoubleVB.gbs", 0},
+                        Case{"VShape.ngbs", 2}, Case{"VShape_hole.mgbs", 0}, Case{"VShape_hole.mgbs", 6}})
+    for (const auto form : {Settings::ConstraintForm::ExactG1, Settings::ConstraintForm::ApproxNG1}) {
+      INFO(std::string(c.file));
+      CAPTURE(c.side);
+      CAPTURE(int(form));
+      const PatchModel model = samples::load(c.file);
+      Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+      settings.constraintForm = form;
+      const auto plain = evaluated(model, settings);
+      REQUIRE(c.side < plain->constraints.size());
+      REQUIRE(plain->constraints[c.side].ribbons.size() == 1);  // (the sides of the model are those of the patch)
+      CHECK(multiplier(plain->constraints[c.side]) == 1.0);
+      const double m = 1.5;
+      const PatchModel scaled = multiplied(model, settings, c.side, m);
+      const auto e = evaluated(scaled, settings);
+      const double size = sizeOf(*e);
+
+      // Which side of the model it is.
+      const Side* side = nullptr;
+      int ribbon = 0;
+      for (const auto& loop : scaled.loops)
+        for (const Side& s : loop)
+          if (ribbon++ == plain->constraints[c.side].ribbon) side = &s;
+      REQUIRE(side != nullptr);
+      REQUIRE(side->rows.size() == 2);
+
+      const Evaluation::Constraint& k = e->constraints[c.side];
+      CHECK(multiplier(k) == m);
+      CHECK(k.constrained);
+      CHECK(k.built);
+      CHECK(k.exact);  // in either form
+      CHECK(k.maxAngle == 0.0);
+      CHECK(k.refinements == 0);
+      // (The ranges are evaluated: m up to rounding.)
+      CHECK(std::abs(k.alphaRange[0] - m) < 1e-12);
+      CHECK(std::abs(k.alphaRange[1] - m) < 1e-12);
+      CHECK(k.betaRange == std::array<double, 2>{0.0, 0.0});
+      // The ribbon the side is blended from has the degree of the model's
+      // side and its control columns (a closed side: with the first
+      // `degree` ones repeated) ...
+      CHECK(k.degree == side->degree);
+      const std::size_t columns = std::size_t(side->columns());
+      REQUIRE(k.net[0].size() == columns + (side->closed ? std::size_t(side->degree) : 0));
+      CHECK(k.columns == int(k.net[0].size()));
+      // ... the boundary row as it is, and the second row scaled.
+      double boundary = 0, second = 0;
+      for (std::size_t j = 0; j < k.net[0].size(); ++j) {
+        // (A closed side as libcdgbs wraps it: column j of its ribbon is the
+        // model's column j - degree / 2, cyclically.)
+        std::size_t best = 0;
+        for (std::size_t q = 0; q < columns; ++q)
+          if ((side->rows[0][q] - k.net[0][j]).norm() < (side->rows[0][best] - k.net[0][j]).norm()) best = q;
+        boundary = std::max(boundary, (k.net[0][j] - side->rows[0][best]).norm());
+        second = std::max(second, (k.net[1][j] - (side->rows[0][best] + m * (side->rows[1][best] - side->rows[0][best]))).norm());
+      }
+      CHECK(boundary < 1e-12 * size);
+      CHECK(second < 1e-12 * size);
+      // The other sides are as they were.
+      for (std::size_t other = 0; other < e->constraints.size(); ++other)
+        if (other != c.side) {
+          CHECK(multiplier(e->constraints[other]) == 1.0);
+          CHECK(!e->constraints[other].constrained);
+        }
+      // The domain does not follow the constraints: the same mesh, the same
+      // boundary, another surface.
+      REQUIRE(e->surface.points.size() == plain->surface.points.size());
+      CHECK(e->domain == plain->domain);
+      double onBoundary = 0, inside = 0;
+      std::vector<bool> edge(e->surface.points.size(), false);
+      for (const auto& segment : samples::boundaryEdges(e->surface))
+        for (const af::Index v : segment) edge[std::size_t(v)] = true;
+      for (std::size_t v = 0; v < edge.size(); ++v) {
+        const double moved = (e->surface.points[v] - plain->surface.points[v]).norm();
+        (edge[v] ? onBoundary : inside) = std::max(edge[v] ? onBoundary : inside, moved);
+      }
+      CHECK(onBoundary < 1e-9 * size);
+      CHECK(inside > 1e-4 * size);
+    }
+}
+
+TEST_CASE("ribbon multipliers: the patch is that of the ribbon with its second row scaled by hand") {
+  // (Single loops: with holes the domain follows the ribbons as given — a
+  // patch of rows scaled by hand has its holes elsewhere, one with a
+  // multiplier has not.)
+  for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs", "Pocket.cgb"})
+    for (const PatchType type : {PatchType::CurvedDomainGBS, PatchType::CurvedDomainBiharmonic})
+      for (const auto form : {Settings::ConstraintForm::ExactG1, Settings::ConstraintForm::ApproxNG1}) {
+        INFO(std::string(file));
+        CAPTURE(int(type));
+        CAPTURE(int(form));
+        const PatchModel model = samples::load(file);
+        Settings settings = samples::settingsFor(type);
+        settings.constraintForm = form;
+        const auto plain = evaluated(model, settings);
+        std::vector<std::optional<double>> values(plain->constraints.size());
+        values[0] = 1.6;
+        values[2] = 0.5;
+        PatchModel scaled = model;
+        setMultipliers(scaled, *plain, values);
+        PatchModel byHand = model;
+        for (const std::size_t side : {std::size_t(0), std::size_t(2)}) {
+          REQUIRE(plain->constraints[side].ribbons.size() == 1);
+          Side& s = byHand.loops[0][std::size_t(plain->constraints[side].ribbon)];
+          REQUIRE(s.rows.size() == 2);
+          for (std::size_t j = 0; j < s.rows[0].size(); ++j)
+            s.rows[1][j] = s.rows[0][j] + *values[side] * (s.rows[1][j] - s.rows[0][j]);
+        }
+        const auto a = evaluated(scaled, settings);
+        const auto b = evaluated(byHand, settings);
+        const double size = sizeOf(*a);
+        CHECK(samples::distance(a->surface.points, b->surface.points) < 1e-9 * size);
+        CHECK(samples::distance(a->surface.points, plain->surface.points) > 1e-4 * size);
+        // The ribbon surfaces are those of the scaled ribbons, too.
+        const auto strips = a->ribbonSurfaces(0.5, 7, 3), expected = b->ribbonSurfaces(0.5, 7, 3);
+        REQUIRE(strips.size() == expected.size());
+        for (std::size_t k = 0; k < strips.size(); ++k)
+          CHECK(samples::distance(strips[k].points, expected[k].points) < 1e-9 * size);
+      }
+}
+
+TEST_CASE("ribbon multipliers: 1 is the ribbon as given, and what a side had is replaced") {
+  const PatchModel model = samples::load("patch-1.mgbs");
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+  const auto plain = evaluated(model, settings);
+  // Scaled and back.
+  PatchModel scaled = multiplied(model, settings, 1, 2.0);
+  scaled = multiplied(scaled, settings, 1, 1.0);
+  const auto back = evaluated(scaled, settings);
+  CHECK(multiplier(back->constraints[1]) == 1.0);
+  CHECK(!back->constraints[1].constrained);
+  CHECK(back->constraints[1].net[0].empty());  // blended from its given ribbon
+  CHECK(samples::distance(back->surface.points, plain->surface.points) == 0.0);
+
+  // A side whose alpha varies, or that is sheared, has no multiplier ...
+  PatchModel varying = model;
+  setControlValues(varying, *plain, 1, 0.5, 1.4, 0.0, 0);
+  const auto v = evaluated(varying, settings);
+  CHECK(!multiplier(v->constraints[1]).has_value());
+  CHECK(multiplier(v->constraints[0]) == 1.0);
+  PatchModel sheared = model;
+  setConstantScalars(sheared, *plain, 1.2, 0.05);
+  const auto s = evaluated(sheared, settings);
+  for (const Evaluation::Constraint& c : s->constraints) CHECK(!multiplier(c).has_value());
+  // ... until it is given one, which replaces what it had.
+  std::vector<std::optional<double>> values(4);
+  values[1] = 0.8;
+  setMultipliers(varying, *v, values);
+  const auto replaced = evaluated(varying, settings);
+  CHECK(multiplier(replaced->constraints[1]) == 0.8);
+  CHECK(replaced->constraints[1].betaRange == std::array<double, 2>{0.0, 0.0});
+
+  // "alpha (all)" without shear is the same multiplier on every side.
+  PatchModel all = model, each = model;
+  setConstantScalars(all, *plain, 1.3, 0.0);
+  setMultipliers(each, *plain, {1.3, 1.3, 1.3, 1.3});
+  CHECK(all.constraints == each.constraints);
+  const auto everywhere = evaluated(all, settings);
+  for (const Evaluation::Constraint& c : everywhere->constraints) CHECK(multiplier(c) == 1.3);
+}
+
+TEST_CASE("ribbon multipliers: what cannot be set is an error that changes nothing") {
+  PatchModel model = samples::load("patch-1.mgbs");
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+  const auto e = evaluated(model, settings);
+  const PatchModel before = model;
+  using Values = std::vector<std::optional<double>>;
+  for (const Values& values : {Values{1.5, 1.5, 1.5}, Values{1.5, 1.5, 1.5, 1.5, 1.5}, Values{1.5, 0.0, 1.5, 1.5},
+                               Values{1.5, -2.0, std::nullopt, std::nullopt},
+                               Values{1.5, std::nan(""), std::nullopt, std::nullopt},
+                               Values{1.5, std::numeric_limits<double>::infinity(), std::nullopt, std::nullopt}}) {
+    CHECK_THROWS_AS(setMultipliers(model, *e, values), af::Error);
+    CHECK(model.constraints == before.constraints);
+    CHECK(model.constraintStructure == before.constraintStructure);
+  }
+  // Nothing to set is no error, and no change of the functions.
+  setMultipliers(model, *e, Values(4));
+  CHECK(evaluated(model, settings)->surface.points == e->surface.points);
+
+  // Ribbons of three rows cannot be constrained, and have no multiplier.
+  PatchModel rows3 = samples::load("cagd86.gbp");
+  REQUIRE(rows3.loops[0][0].rows.size() == 3);
+  const auto unavailable = evaluated(rows3, settings);
+  REQUIRE(!unavailable->constraints.empty());
+  for (const Evaluation::Constraint& c : unavailable->constraints) {
+    CHECK(!c.unavailable.empty());
+    CHECK(!multiplier(c).has_value());
+  }
+  Values first(unavailable->constraints.size());
+  first[0] = 1.5;
+  CHECK_THROWS_AS(setMultipliers(rows3, *unavailable, first), af::Error);
+  // The types over a polygonal domain have none.
+  const auto polygonal = evaluated(model, samples::settingsFor(PatchType::SideBased));
+  CHECK_THROWS_AS(setMultipliers(model, *polygonal, Values(4)), af::Error);
+}

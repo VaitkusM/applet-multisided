@@ -209,42 +209,37 @@ selected control point or control vector with its coordinates.
   (not into a closed side, and not if their degrees differ: such a side has
   its ribbons as they are, with a note).
 - **Ribbon multipliers** (*Ribbon multipliers* at the end of the Ribbons
-  tab; `patch.multipliers`). For the patches over the curved domain, every
-  side has a multiplier `m` from 0.05 to 5 that scales its ribbon across:
-  the patch is that of a ribbon whose second control row is
-  `boundary + m * (second row - boundary)`. The cross-derivative along the
-  side becomes `m` times as long; with more than two rows the `k`-th
-  cross-derivative is multiplied by `m^k`, as if the ribbon `R(s, h)` were
-  read as `R(s, m h)`.
-  - The boundary and the tangent planes along it stay. The control points
-    stay too: they are those of the ribbon as given, and the multiplier is a
-    setting of the side beside them. 1 is the ribbon as given; *Reset the
-    multipliers* brings every side back to it. *All sides* gives every side
-    the same multiplier (`patch.multipliers {"all": 1.5}`), replacing what
-    the sides have.
-  - What is drawn is the ribbon the patch is blended from, as for a scaled
-    or sheared side: a side with a multiplier other than 1 has the control
-    net of its scaled ribbon, and the ribbon surfaces (*View* tab) are the
-    scaled ones too. The control points the side has to itself are not drawn
-    then; *Input ribbons* shows the ribbon as given, fainter, and lets its
-    control points be dragged. Points that belong to a neighbour's net as
-    well stay handles.
-  - It is the simple alternative to scaling a side with `alpha`: the
-    ribbon keeps its degree and knots, and ribbons with any number of rows
-    can be scaled. A side that is also scaled or sheared is scaled on top
-    (its direction blend is multiplied, so its control vectors are `m` times
-    as long with `alpha` unchanged).
-  - In a patch with holes the domain follows the ribbons (libcdgbs places
-    the holes by distances that the cross-derivatives suggest), so a
-    multiplier can move the holes in the domain a little, as moving an inner
-    control point does. While a slider is dragged the domain is kept; the
-    patch is evaluated in full when it is let go.
-  - The multipliers belong to the patch on screen: they stay over a change of
-    type or settings, are 1 again when a file is read (also when *Merge
-    smooth corners* reads it again), and are not used by the types over a
-    polygonal domain, whose *Ribbon lengths* are another thing (they
-    stretch the cross-tangent at the middle of a side only). The multipliers
-    stored at the end of a `.cgb` file are not read.
+  tab; `patch.multipliers`). The simplest constrained ribbon: the
+  multiplier `m` of a side is the constant `alpha = m` with `beta = 0`, so
+  its cross-derivative is `m` times that of the ribbon as given, and
+  nothing else changes.
+  - libcdgbs gives such a side its ribbon in the degree and knots it has,
+    with the second control row at
+    `boundary + m * (second row - boundary)`, in the exact and in the
+    approximate form alike, also for a side of several spans, one merged at
+    smooth corners, or a closed one. The patch is the one that scaling that
+    row by hand would give. The boundary and the tangent planes along it
+    stay, and so does the domain (with holes, too).
+  - A side with a multiplier other than 1 is a scaled side like any other:
+    it is listed with its `alpha` under *Sides*, drawn with the net of its
+    scaled ribbon, and its control points as given are shown and dragged
+    with *Input ribbons*. `+d` and `+k` give it more control vectors without
+    changing it; once a vector is moved, so that `alpha` varies along the
+    side or the side is sheared, its ribbon follows the general rule (in the
+    exact form: a higher degree).
+  - Setting a multiplier replaces the `alpha` and `beta` a side has. A side
+    whose `alpha` varies, or that is sheared, has no one multiplier: its
+    slider says *varies* (`patch.multipliers` gives `null`), and moving it
+    replaces the functions by the number. *All sides* gives every side the
+    same multiplier — it is *alpha (all)* with *beta (all)* at 0 — and
+    *Reset the multipliers* brings those that have one back to 1, the ribbon
+    as given.
+  - Sides whose ribbons have more than two rows cannot be constrained and
+    have no multiplier. The multipliers are 1 again when a file is read
+    (also when *Merge smooth corners* reads it again); those stored at the
+    end of a `.cgb` file are not read. The types over a polygonal domain
+    have their *Ribbon lengths* instead, which are another thing (they
+    stretch the cross-tangent at the middle of a side only).
 - **Inspects the construction.** The *Domain* window shows the parametric
   domain, in white, and its mesh on request (*Wireframe*). In the *Inspect* tab, tick what to see as iso-lines, on the
   surface and in the domain at once: the distance parameter `h` and the side

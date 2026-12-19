@@ -63,18 +63,13 @@ private:
 };
 
 // A side as libcdgbs wants it: a B-spline surface, u along the side, with the
-// rows as the control points of a single Bezier span in v.  `scaled`: with
-// the ribbon multiplier of the side applied (scaledRows()), as the patch is
-// evaluated; without it, the rows as they are stored.
-SurfGBS::Ribbon toRibbon(const Side& side, bool scaled = false) {
+// rows as the control points of a single Bezier span in v.
+SurfGBS::Ribbon toRibbon(const Side& side) {
   const std::size_t rows = side.rows.size(), columns = side.rows[0].size();
-  const std::vector<std::vector<af::Vec3>> multiplied =
-      scaled && side.scale != 1.0 ? scaledRows(side) : std::vector<std::vector<af::Vec3>>();
-  const std::vector<std::vector<af::Vec3>>& layers = multiplied.empty() ? side.rows : multiplied;
   Geometry::PointVector points;  // column by column
   points.reserve(rows * columns);
   for (std::size_t c = 0; c < columns; ++c)
-    for (std::size_t r = 0; r < rows; ++r) points.push_back(toGeom(layers[r][c]));
+    for (std::size_t r = 0; r < rows; ++r) points.push_back(toGeom(side.rows[r][c]));
   if (side.closed) return SurfGBS::makePeriodicRibbon(std::size_t(side.degree), side.knots, points, rows);
   Geometry::DoubleVector knotsV(rows, 0.0);
   knotsV.insert(knotsV.end(), rows, 1.0);
@@ -171,7 +166,6 @@ int mergeSmoothCorners(PatchModel& model, std::string* note, double angleToleran
                              ? int(surf.input_deg_h[loop][s])
                              : head.crossDegree;
       side.multiplier = head.multiplier;
-      side.scale = head.scale;
       if (inputs.size() == 1) side.handler = head.handler;
       side.segments = int(surf.num_segments[loop][s]);
       const std::size_t rows = ribbon.numControlPoints()[1];
@@ -253,8 +247,7 @@ struct Input {
       auto& degrees = crossDegrees.emplace_back();
       auto& parts = segments.emplace_back();
       for (const Side& side : loop) {
-        // (The ribbons the patch is made of: with their multipliers.)
-        ribbons_.push_back(toRibbon(side, true));
+        ribbons_.push_back(toRibbon(side));
         degrees.push_back(std::size_t(side.crossDegree));
         parts.push_back(std::size_t(std::max(side.segments, 1)));
         length += sideLength(ribbons_.back());

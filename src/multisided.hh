@@ -176,7 +176,6 @@ private:
   std::optional<std::pair<int, std::size_t>> lastControlVector_;
   bool placeAlphaOnly_ = false;   // the initial placement sets alpha only
   double constantAlpha_ = 1.0, constantBeta_ = 0.0;  // of the two sliders that set all sides
-  double allMultiplier_ = 1.0;                        // of the slider that gives all sides one ribbon multiplier
   std::string placementNote_;     // what the last initial placement did
   // The constraints of the last successful evaluation, to go back to if an
   // edit of them cannot be evaluated.
@@ -717,7 +716,7 @@ private:
   // The template of a Template GBS or Hybrid GBS patch.
   void templateControls();
 
-  // The ribbon multipliers of the sides (patch::Side::scale), at the end of
+  // The ribbon multipliers of the sides (patch::multiplier()), at the end of
   // the Ribbons tab.
   void multiplierControls();
 

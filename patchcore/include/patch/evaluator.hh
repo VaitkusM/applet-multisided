@@ -631,9 +631,8 @@ struct Evaluation {
   /// A control vector of a constrained ribbon: the cross-derivative
   /// R_h = alpha D + beta R_s of the side at parameter `s`, drawn from the
   /// boundary point `base` and divided by the side's cross-degree, so that
-  /// `tip` is on the second control row of the ribbon as the model has it,
-  /// with its ribbon multiplier (for alpha = 1, beta = 0: on the curve of
-  /// the second of scaledRows(); with a multiplier of 1 that is rows[1]).
+  /// `tip` is on the second control row of the ribbon as the model has it
+  /// (for alpha = 1, beta = 0: on the curve of rows[1]).
   struct ControlVector {
     double s = 0;
     af::Vec3 base = af::Vec3::Zero(), tip = af::Vec3::Zero();
@@ -706,18 +705,6 @@ struct Evaluation {
   };
   /// One per side, in the order of `outline`; empty for the other types.
   std::vector<Constraint> constraints;
-  /// The types overCurvedDomain(): the control net of the ribbon that a side
-  /// with a ribbon multiplier other than 1 is blended from — the rows that
-  /// scaledRows() gives for it — unless the side is scaled or sheared as
-  /// well and has the net of its constrained ribbon (Constraint::net), which
-  /// includes the multiplier.  `ribbon` is patch::ribbonIndex() of the side
-  /// in the model; the rows of a closed side close on themselves.
-  struct ScaledNet {
-    int ribbon = 0;
-    bool closed = false;
-    std::vector<std::vector<af::Vec3>> rows;
-  };
-  std::vector<ScaledNet> scaledNets;
   /// A number that stands for the sides of this patch as they consist of
   /// the model's: equal to sideStructure(model) exactly if no sides were
   /// merged.
@@ -834,6 +821,30 @@ Change setControlValues(PatchModel& model, const Evaluation& evaluation, int sid
 /// Gives every side that can be constrained the constant functions `alpha`
 /// (positive) and `beta`, in the default basis; what the sides had is lost.
 Change setConstantScalars(PatchModel& model, const Evaluation& evaluation, double alpha, double beta);
+
+/// RIBBON MULTIPLIERS.  The ribbon multiplier of a side is the number m by
+/// which its cross-derivative is scaled and nothing else: the scalars
+/// alpha = m (one number), beta = 0.  libcdgbs gives such a side its ribbon
+/// with the second control row at row0 + m (row1 - row0), in the degree and
+/// knots it has, in either form of Settings::constraintForm
+/// (libcdgbs::RibbonScalars::isConstantScale).  It is a constrained ribbon
+/// like any other — drawn, reported and edited as one — at its simplest.
+///
+/// The multiplier of a side of the evaluated patch: m if its scalars are
+/// such a scale (every coefficient of alpha the same, every one of beta 0),
+/// 1 if it has none; nothing if the side is scaled otherwise or sheared, or
+/// cannot be constrained (Constraint::unavailable).
+std::optional<double> multiplier(const Evaluation::Constraint& constraint);
+
+/// Sets ribbon multipliers: `values` has one entry per side of the evaluated
+/// patch (Evaluation::constraints), a positive number to give the side the
+/// constant functions alpha = m, beta = 0 in the default basis — what the
+/// side had is lost — or nothing to leave it as it is.  1 is the ribbon as
+/// given.  All or nothing: throws af::Error, with the model untouched, if
+/// the count is wrong, a number is not positive and finite, or a side that
+/// is given one cannot be constrained.
+Change setMultipliers(PatchModel& model, const Evaluation& evaluation,
+                      const std::vector<std::optional<double>>& values);
 
 /// More freedom for the scalars of a side without changing the functions:
 /// the degree raised by one (up to 7), or every knot span halved; either way

@@ -140,33 +140,6 @@ std::vector<std::array<std::size_t, 2>> spatchNetEdges(const SPatchNet& net) {
 }
 NetClass spatchNetClass(const std::vector<int>& index, int depth) { return spatchClass(index, depth); }
 
-std::vector<std::vector<af::Vec3>> scaledRows(const Side& side) {
-  const double m = side.scale;
-  if (m == 1.0 || side.rows.size() < 2) return side.rows;
-  const std::size_t rows = side.rows.size(), columns = side.rows[0].size();
-  std::vector<std::vector<af::Vec3>> result = side.rows;
-  // Per column: the forward differences D^k P_0 by repeated differencing,
-  // then Q_j = sum_k C(j, k) m^k D^k P_0 (Newton's forward formula).
-  std::vector<af::Vec3> difference(rows);
-  for (std::size_t c = 0; c < columns; ++c) {
-    for (std::size_t r = 0; r < rows; ++r) difference[r] = side.rows[r][c];
-    for (std::size_t k = 1; k < rows; ++k)
-      for (std::size_t r = rows - 1; r >= k; --r) difference[r] -= difference[r - 1];
-    // difference[k] is now D^k P_0.
-    for (std::size_t j = 1; j < rows; ++j) {
-      af::Vec3 point = difference[0];
-      double binomial = 1.0, power = 1.0;  // C(j, k) and m^k
-      for (std::size_t k = 1; k <= j; ++k) {
-        binomial = binomial * double(j - k + 1) / double(k);
-        power *= m;
-        point += binomial * power * difference[k];
-      }
-      result[j][c] = point;
-    }
-  }
-  return result;
-}
-
 std::string defect(const PatchModel& model) {
   if (model.loops.empty()) return "the patch has no boundary loop";
   for (std::size_t l = 0; l < model.loops.size(); ++l) {
@@ -184,8 +157,6 @@ std::string defect(const PatchModel& model) {
       const int columns = side.columns(), knots = int(side.knots.size());
       if (side.degree < 1) return bad("the degree must be at least 1");
       if (side.crossDegree < 0) return bad("the cross-degree must not be negative");
-      if (!(side.scale >= kMinRibbonScale && side.scale <= kMaxRibbonScale))
-        return bad("the ribbon multiplier must be a number from 0.05 to 5");
       for (const auto& row : side.rows) {
         if (int(row.size()) != columns) return bad("the rows differ in length");
         for (const af::Vec3& p : row)

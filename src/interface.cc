@@ -715,7 +715,6 @@ void Multisided::ribbonsTab() {
   if (!any) {
     ImGui::TextWrapped("The ribbons of this patch have more than two rows; a constrained ribbon has exactly two.");
     ImGui::PopID();
-    multiplierControls();
     return;
   }
 
@@ -747,8 +746,7 @@ void Multisided::ribbonsTab() {
   // of a scaled or sheared side, the constrained ribbon.  The ribbon such a
   // side was given is an extra.  (The checkbox is alive only while there is
   // such a side, but always there, so that nothing moves when that changes.)
-  ImGui::BeginDisabled(e.scaledNets.empty() &&
-                       std::none_of(e.constraints.begin(), e.constraints.end(),
+  ImGui::BeginDisabled(std::none_of(e.constraints.begin(), e.constraints.end(),
                                     [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
   if (ImGui::Checkbox("Input ribbons", &showInputRibbons_)) {
     if (showInputRibbons_) wakeControlStructure();
@@ -757,11 +755,9 @@ void Multisided::ribbonsTab() {
   ImGui::EndDisabled();
   ImGui::SetItemTooltip("The control nets drawn are those of the ribbons the patch is blended from: for a\n"
                         "scaled or sheared side the constrained ribbon, which the control vectors edit.\n"
-                        "(In the exact form it has a higher degree, and so more points.) For a side with\n"
-                        "a ribbon multiplier other than 1 it is the scaled ribbon.\n"
+                        "(In the exact form it has a higher degree, and so more points.)\n"
                         "This also shows the ribbons such sides were given, fainter, and lets their\n"
-                        "control points be dragged. Available once a side is scaled or sheared,\n"
-                        "or has a ribbon multiplier other than 1.");
+                        "control points be dragged. Available once a side is scaled or sheared.");
 
   ImGui::SeparatorText("Constrained ribbon");
   using Settings = patch::Settings;
@@ -769,6 +765,8 @@ void Multisided::ribbonsTab() {
                        {Settings::ConstraintForm::ExactG1, Settings::ConstraintForm::ApproxNG1}, kFormNames);
   ImGui::SetItemTooltip("How a scaled and sheared ribbon is represented.\n"
                         "Exact: degree raised (6 for cubics), the tangent plane kept exactly.\n"
+                        "(Not for a plain multiplier, i.e. one number alpha and no beta: such a\n"
+                        "side keeps the degree and knots of its ribbon in either form.)\n"
                         "Approximate: degree and knots kept, least-squares fit; the tangent plane\n"
                         "is off by the small angle listed under Sides.");
   if (settings_.constraintForm == Settings::ConstraintForm::ApproxNG1) {
@@ -907,52 +905,75 @@ void Multisided::ribbonsTab() {
   ImGui::PopID();
   if (elevate >= 0) constrain([&] { patch::elevateScalars(model_, *evaluation_, elevate); });
   if (refine >= 0) constrain([&] { patch::refineScalars(model_, *evaluation_, refine); });
-  multiplierControls();
+  // (After the edits above, which are of the patch that `e` is.)
+  if (elevate < 0 && refine < 0) multiplierControls();
 }
 
 void Multisided::multiplierControls() {
+  // (Kept alive here: an edit below evaluates the patch anew.)
+  const std::shared_ptr<const patch::Evaluation> shown = evaluation_;
+  const std::vector<patch::Evaluation::Constraint>& sides = shown->constraints;
   ImGui::PushID("multipliers");
   ImGui::SeparatorText("Ribbon multipliers");
-  ImGui::SetItemTooltip("Scale the ribbon of a side across: its cross-derivative along the side becomes the\n"
-                        "multiplier times that of its control rows (a k-th cross-derivative: the k-th power\n"
-                        "of the multiplier times). The boundary and the tangent planes along it stay, and so\n"
-                        "do the control points, which are those of the ribbon as given. A scaled or sheared\n"
-                        "side is scaled on top: its alpha is multiplied.\n"
-                        "The net drawn for a side with a multiplier other than 1 is that of the scaled ribbon;\n"
-                        "its control points as given are shown, and can be dragged, with \"Input ribbons\".");
+  ImGui::SetItemTooltip("The simplest scaling of a side: its cross-derivative times one number, i.e. the\n"
+                        "constant functions alpha = multiplier, beta = 0. The ribbon keeps its degree and\n"
+                        "knots; its second control row moves to boundary + multiplier * (row - boundary).\n"
+                        "Setting a multiplier replaces the alpha and beta a side has. 1 is the ribbon as given.");
+  std::vector<std::optional<double>> wanted(sides.size());
+  bool edited = false;
   {
-    const double before = allMultiplier_;
-    if (slider("All sides", allMultiplier_, patch::kMinRibbonScale, patch::kMaxRibbonScale) &&
-        allMultiplier_ != before) {
-      for (auto& loop : model_.loops)
-        for (patch::Side& side : loop) side.scale = allMultiplier_;
-      edited(patch::Change::Interior);
+    // One number for all sides: \"alpha (all)\" without shear.
+    double all = constantAlpha_;
+    if (slider("All sides", all, kMinAlpha, kMaxAlpha) && all != constantAlpha_) {
+      for (std::size_t i = 0; i < sides.size(); ++i)
+        if (sides[i].unavailable.empty()) wanted[i] = all;
+      if (constrain([&] { patch::setMultipliers(model_, *evaluation_, wanted); })) {
+        constantAlpha_ = all;
+        constantBeta_ = 0.0;
+        placementNote_.clear();
+      }
+      edited = true;
     }
-    ImGui::SetItemTooltip("Give every side this multiplier (replaces what the sides have)");
+    ImGui::SetItemTooltip("Give every side this multiplier (replaces what the sides have);\n"
+                          "the same as \"alpha (all)\" with \"beta (all)\" at 0");
   }
   bool any = false;
-  std::size_t running = 0;
-  for (auto& loop : model_.loops)
-    for (patch::Side& side : loop) {
-      const std::string label = "Side " + std::to_string(running++);
-      if (slider(label.c_str(), side.scale, patch::kMinRibbonScale, patch::kMaxRibbonScale))
-        edited(patch::Change::Interior);
-      any = any || side.scale != 1.0;
+  for (std::size_t i = 0; i < sides.size() && !edited; ++i) {
+    const patch::Evaluation::Constraint& c = sides[i];
+    const std::optional<double> m = patch::multiplier(c);
+    const bool available = c.unavailable.empty();
+    // A side that is scaled otherwise, or sheared, has no one number: the
+    // slider stands at the middle of its alpha and says so.
+    double value = m ? *m : available ? 0.5 * (c.alphaRange[0] + c.alphaRange[1]) : 1.0;
+    const double before = value;
+    const std::string label = "Side " + std::to_string(i);
+    ImGui::BeginDisabled(!available);
+    const bool moved = slider(label.c_str(), value, kMinAlpha, kMaxAlpha, m || !available ? "%.2f" : "varies");
+    ImGui::EndDisabled();
+    if (!available)
+      ImGui::SetItemTooltip("This side cannot be scaled: %s", c.unavailable.c_str());
+    else if (!m)
+      ImGui::SetItemTooltip("alpha of this side varies from %.2f to %.2f, or it is sheared:\n"
+                            "moving the slider replaces that by one multiplier",
+                            c.alphaRange[0], c.alphaRange[1]);
+    if (moved && value != before) {
+      wanted[i] = value;
+      if (constrain([&] { patch::setMultipliers(model_, *evaluation_, wanted); })) placementNote_.clear();
+      edited = true;
     }
-  ImGui::BeginDisabled(!any);
-  if (ImGui::Button("Reset the multipliers")) {
-    const patch::PatchModel before = model_;
-    for (auto& loop : model_.loops)
-      for (patch::Side& side : loop) side.scale = 1.0;
-    if (evaluate(patch::Change::Everything)) {
-      allMultiplier_ = 1.0;
-    } else {
-      model_ = before;
-      evaluate(patch::Change::Everything);
-    }
+    any = any || (m && *m != 1.0);
   }
-  ImGui::EndDisabled();
-  ImGui::SetItemTooltip("Every multiplier back to 1: the ribbons as given");
+  if (!edited) {
+    ImGui::BeginDisabled(!any);
+    if (ImGui::Button("Reset the multipliers")) {
+      for (std::size_t i = 0; i < sides.size(); ++i)
+        if (const std::optional<double> m = patch::multiplier(sides[i]); m && *m != 1.0) wanted[i] = 1.0;
+      if (constrain([&] { patch::setMultipliers(model_, *evaluation_, wanted); })) placementNote_.clear();
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Every multiplier back to 1 (sides whose alpha varies, or that are sheared,\n"
+                          "are left as they are: \"Reset\" above clears those)");
+  }
   ImGui::PopID();
 }
 
@@ -1163,8 +1184,7 @@ void Multisided::showSection() {
         showControlVectors(selected);
       }
       ImGui::SetItemTooltip("The control vectors of constrained ribbons (also in the Ribbons tab, with their settings)");
-      ImGui::BeginDisabled(e->scaledNets.empty() &&
-                           std::none_of(e->constraints.begin(), e->constraints.end(),
+      ImGui::BeginDisabled(std::none_of(e->constraints.begin(), e->constraints.end(),
                                         [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
       bool inputOn = awake && showInputRibbons_;
       if (ImGui::Checkbox("Input ribbons", &inputOn)) {
@@ -1173,8 +1193,8 @@ void Multisided::showSection() {
         showInputRibbons();
       }
       ImGui::EndDisabled();
-      ImGui::SetItemTooltip("The ribbons as given of the sides that are scaled or sheared, or have a ribbon\n"
-                            "multiplier other than 1, with all their rows (also in the Ribbons tab)");
+      ImGui::SetItemTooltip("The ribbons as given of the sides that are scaled or sheared, with all their rows\n"
+                            "(also in the Ribbons tab)");
     }
   }
   ImGui::PopID();

@@ -754,59 +754,61 @@ Example: {"handle": 0, "position": [0, 0, 10]})",
 
   af::commands().add(
       "patch.multipliers",
-      R"(Get or set the ribbon multipliers of a patch over the curved domain. The multiplier m of a side scales its ribbon across: the cross-derivative along the side becomes m times that of its control rows, and the k-th cross-derivative m^k times (the second control row counts as boundary + m * (second row - boundary)). The boundary and the tangent planes along it stay, and so do the control points, which are those of the ribbon as given; the net drawn for a side with a multiplier other than 1 is that of the scaled ribbon, and its control points as given are shown, as handles, with patch.show {"inputRibbons": true}. With constrained ribbons it is the direction blend that is scaled, which multiplies alpha by m. Without arguments nothing is changed. If the patch cannot be evaluated with the new multipliers it is an error and nothing has changed.
+      R"(Get or set the ribbon multipliers of a patch over the curved domain. The multiplier m of a side scales its cross-derivative and nothing else: it is the constrained ribbon with the constant functions alpha = m and beta = 0 (patch.constrain), which keeps the degree and the knots of the ribbon and moves its second control row to boundary + m * (second row - boundary). The boundary and the tangent planes along it stay. Setting a multiplier replaces the alpha and beta a side has; 1 is the ribbon as given. Sides whose ribbons have more than two rows cannot be constrained and have no multiplier. Without arguments nothing is changed. If the patch cannot be evaluated with the new multipliers it is an error and nothing has changed.
 Arguments (none; or all; or values; or side and value):
-  all: number from 0.05 to 5 - the multiplier of every side
-  values: list of numbers from 0.05 to 5 - one per side, over all loops in their order
+  all: positive number - the multiplier of every side that can be constrained
+  values: list with one entry per side, over all loops in their order - a positive number, or null to leave the side as it is
   side: integer - one side, counted from 0 over all loops ...
-  value: number from 0.05 to 5 - ... and its multiplier
+  value: positive number - ... and its multiplier
 Returns:
-  multipliers: list of numbers - one per side; 1 is the ribbon as given
+  multipliers: list with one entry per side - its multiplier; null for a side that is scaled otherwise or sheared (patch.constraints has its alpha and beta), or cannot be constrained
 Example: {"side": 2, "value": 1.5})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
-        std::vector<patch::Side*> sides;
-        for (auto& loop : model_.loops)
-          for (patch::Side& side : loop) sides.push_back(&side);
-        std::vector<double> wanted;
-        for (const patch::Side* side : sides) wanted.push_back(side->scale);
-        const bool set = args.contains("all") || args.contains("values") || args.contains("side") || args.contains("value");
-        if (set) {
-          if (!isCurvedDomain()) throw af::Error("only the patches over the curved domain have ribbon multipliers");
-          if (args.contains("all")) {
-            if (args.contains("values") || args.contains("side") || args.contains("value"))
-              throw af::Error("give either all, or values, or side and value");
-            wanted.assign(sides.size(), args["all"].get<double>());
-          } else if (args.contains("values")) {
-            if (args.contains("side") || args.contains("value"))
-              throw af::Error("give either all, or values, or side and value");
-            wanted = args["values"].get<std::vector<double>>();
-            if (wanted.size() != sides.size())
-              throw af::Error("values must have one number per side: " + std::to_string(sides.size()));
+        if (!isCurvedDomain() || !evaluation_)
+          throw af::Error("only the patches over the curved domain have ribbon multipliers");
+        const std::size_t sides = evaluation_->constraints.size();
+        const bool all = args.contains("all"), list = args.contains("values"),
+                   one = args.contains("side") || args.contains("value");
+        if (all || list || one) {
+          if (int(all) + int(list) + int(one) != 1) throw af::Error("give either all, or values, or side and value");
+          std::vector<std::optional<double>> values(sides);
+          if (all) {
+            const double m = args["all"].get<double>();
+            std::size_t set = 0;
+            for (std::size_t i = 0; i < sides; ++i)
+              if (evaluation_->constraints[i].unavailable.empty()) {
+                values[i] = m;
+                ++set;
+              }
+            if (set == 0) throw af::Error("no side of the patch can be constrained: the ribbons need exactly two rows");
+          } else if (list) {
+            if (!args["values"].is_array() || args["values"].size() != sides)
+              throw af::Error("values must have one entry per side: " + std::to_string(sides));
+            for (std::size_t i = 0; i < sides; ++i)
+              if (!args["values"][i].is_null()) values[i] = args["values"][i].get<double>();
           } else {
             if (!args.contains("side") || !args.contains("value")) throw af::Error("side and value go together");
             const std::int64_t side = args["side"].get<std::int64_t>();
-            if (side < 0 || std::size_t(side) >= sides.size()) throw af::Error("the patch has no such side");
-            wanted[std::size_t(side)] = args["value"].get<double>();
+            if (side < 0 || std::size_t(side) >= sides) throw af::Error("the patch has no such side");
+            values[std::size_t(side)] = args["value"].get<double>();
           }
-          for (const double m : wanted)
-            if (!(m >= patch::kMinRibbonScale && m <= patch::kMaxRibbonScale))
-              throw af::Error("a ribbon multiplier must be a number from 0.05 to 5");
-          const patch::PatchModel before = model_;
-          for (std::size_t i = 0; i < sides.size(); ++i) sides[i]->scale = wanted[i];
-          if (!evaluate(patch::Change::Everything)) {
-            const std::string why = error_;
-            model_ = before;
-            controls_->refresh(settings_.type);
-            showEvaluation();  // the patch on screen, as it was
-            throw af::Error(why);
+          if (!constrain([&] { patch::setMultipliers(model_, *evaluation_, values); })) throw af::Error(error_);
+          if (all) {
+            // (The sliders that set all sides show what the sides have.)
+            constantAlpha_ = args["all"].get<double>();
+            constantBeta_ = 0.0;
           }
-          if (args.contains("all")) allMultiplier_ = wanted.empty() ? 1.0 : wanted[0];
-          refineAfterDrag_ = false;
+          placementNote_.clear();
           requestRedraw();
         }
         af::Reply reply;
-        reply.result = {{"multipliers", wanted}};
+        af::Json multipliers = af::Json::array();
+        for (const patch::Evaluation::Constraint& c : evaluation_->constraints) {
+          const std::optional<double> m = patch::multiplier(c);
+          multipliers.push_back(m ? af::Json(*m) : af::Json(nullptr));
+        }
+        reply.result = {{"multipliers", std::move(multipliers)}};
         return reply;
       });
 

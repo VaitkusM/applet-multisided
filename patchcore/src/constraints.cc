@@ -158,6 +158,38 @@ Change setConstantScalars(PatchModel& model, const Evaluation& evaluation, doubl
   return Change::Interior;
 }
 
+std::optional<double> multiplier(const Evaluation::Constraint& constraint) {
+  if (!constraint.unavailable.empty()) return std::nullopt;
+  const Scalars& scalars = constraint.scalars;
+  if (scalars.alpha.empty()) return 1.0;
+  for (const double alpha : scalars.alpha)
+    if (alpha != scalars.alpha.front()) return std::nullopt;
+  for (const double beta : scalars.beta)
+    if (beta != 0.0) return std::nullopt;
+  return scalars.alpha.front();
+}
+
+Change setMultipliers(PatchModel& model, const Evaluation& evaluation,
+                      const std::vector<std::optional<double>>& values) {
+  if (evaluation.constraints.empty() || !evaluation.source)
+    throw af::Error("only the patches over the curved domain have ribbon multipliers");
+  if (values.size() != evaluation.constraints.size())
+    throw af::Error("the ribbon multipliers must be one per side: " + std::to_string(evaluation.constraints.size()));
+  for (std::size_t side = 0; side < values.size(); ++side) {
+    if (!values[side]) continue;
+    constraintOf(evaluation, int(side));  // (throws if the side cannot be constrained)
+    if (!(*values[side] > 0) || !std::isfinite(*values[side]))
+      throw af::Error("a ribbon multiplier must be a positive number");
+  }
+  // On a copy, so that a side that cannot be written leaves the model alone.
+  PatchModel edited = model;
+  for (std::size_t side = 0; side < values.size(); ++side)
+    if (values[side]) commit(edited, evaluation, int(side), evaluation.source->constantScalars(side, *values[side], 0.0));
+  model.constraints = std::move(edited.constraints);
+  model.constraintStructure = edited.constraintStructure;
+  return Change::Interior;
+}
+
 Change elevateScalars(PatchModel& model, const Evaluation& evaluation, int side) {
   constraintOf(evaluation, side);
   libcdgbs::RibbonScalars scalars = toLib(scalarsOf(model, evaluation, side));

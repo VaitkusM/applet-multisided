@@ -240,23 +240,6 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
     auto evaluation = std::make_shared<Evaluation>(state.backend->evaluate(model, settings, change));
     for (const af::Vec3& p : evaluation->surface.points)
       if (!p.allFinite()) throw af::Error("the patch is not defined everywhere (non-finite points)");
-    if (cdgbs) {
-      // The nets of the sides that are blended from scaled ribbons.
-      std::vector<bool> constrained;  // by ribbonIndex(): the side has the net of a constrained ribbon
-      for (const Evaluation::Constraint& c : evaluation->constraints)
-        if (!c.net[0].empty())
-          for (const int ribbon : c.ribbons) {
-            if (ribbon >= int(constrained.size())) constrained.resize(std::size_t(ribbon) + 1, false);
-            if (ribbon >= 0) constrained[std::size_t(ribbon)] = true;
-          }
-      int ribbon = 0;
-      for (const auto& loop : model.loops)
-        for (const Side& side : loop) {
-          const bool replaced = ribbon < int(constrained.size()) && constrained[std::size_t(ribbon)];
-          if (side.scale != 1.0 && !replaced) evaluation->scaledNets.push_back({ribbon, side.closed, scaledRows(side)});
-          ++ribbon;
-        }
-    }
     state.settings = settings;
     state.valid = true;
     evaluation->seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
