@@ -587,8 +587,9 @@ TEST_CASE("h-widths: the window is where h rises from 0 to 1 along the neighbour
   const auto off = fresh(model, withHWidths(HWidths::Off));
   REQUIRE(automatic->sides() == 8);
   CHECK(checkWindows(*automatic, automatic->hWidths) > 8 * 2 * 10);
-  // Off is windows of width 1, with one difference: the s of a side is also
-  // held at the far end of its previous side, which a window leaves out.
+  // Off is windows of width 1: a window includes the sample at its edge, so
+  // one of width 1 holds the s of a side at the far end of its previous side
+  // too, and the patch is the same.
   const Widths whole(8, {1.0, 1.0});
   const auto ones = fresh(model, withHWidths(HWidths::Manual, whole));
   CHECK(off->hWidths == whole);
@@ -600,10 +601,11 @@ TEST_CASE("h-widths: the window is where h rises from 0 to 1 along the neighbour
   for (std::size_t v = 0; v < off->domain.size(); ++v)
     if (off->domain[v] == off->outline[7].front()) {  // where side 7, the one before side 0, begins
       CHECK(std::abs(off->field({FieldId::S, 0, 0})[v]) < 1e-9);
-      CHECK(std::abs(ones->field({FieldId::S, 0, 0})[v]) > 1e-3);
+      CHECK(std::abs(ones->field({FieldId::S, 0, 0})[v]) < 1e-9);
       ++found;
     }
   CHECK(found == 1);
+  CHECK(samples::distance(ones->surface.points, off->surface.points) == 0.0);
   // The automatic windows of this patch are narrower, and the patch is another.
   CHECK(automatic->hWidths != whole);
   CHECK(samples::distance(automatic->surface.points, off->surface.points) > 1e-3 * sizeOf(off->surface));

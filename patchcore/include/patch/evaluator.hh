@@ -41,8 +41,8 @@ enum class ParamType {
 /// or strongly curved neighbours are what narrower windows are for.
 enum class HWidths {
   /// No windows (InputParams::use_h_widths = false): h and s are prescribed
-  /// on the whole of both neighbours.  As width 1 everywhere, except that s
-  /// is then also held at the far end of the previous side.
+  /// on the whole of both neighbours.  The same as width 1 everywhere (a
+  /// window includes the sample at its edge).
   Off,
   Automatic,  ///< widths from the shape of the neighbours (Settings::hWidthAngle, hWidthRatio)
   Manual,     ///< as Automatic, then set per side from Settings::hWidthValues
