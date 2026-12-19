@@ -753,6 +753,58 @@ Example: {"handle": 0, "position": [0, 0, 10]})",
       });
 
   af::commands().add(
+      "patch.multipliers",
+      R"(Get or set the ribbon multipliers of a patch over the curved domain. The multiplier m of a side scales its ribbon across: the cross-derivative along the side becomes m times that of its control rows, and the k-th cross-derivative m^k times (the second control row counts as boundary + m * (second row - boundary)). The boundary and the tangent planes along it stay, and so do the control points, which are those of the ribbon as given. With constrained ribbons it is the direction blend that is scaled, which multiplies alpha by m. Without arguments nothing is changed. If the patch cannot be evaluated with the new multipliers it is an error and nothing has changed.
+Arguments (none; or values; or side and value):
+  values: list of numbers from 0.05 to 5 - one per side, over all loops in their order
+  side: integer - one side, counted from 0 over all loops ...
+  value: number from 0.05 to 5 - ... and its multiplier
+Returns:
+  multipliers: list of numbers - one per side; 1 is the ribbon as given
+Example: {"side": 2, "value": 1.5})",
+      [this](const af::Json& args, const af::Arrays&) {
+        requirePatch();
+        std::vector<patch::Side*> sides;
+        for (auto& loop : model_.loops)
+          for (patch::Side& side : loop) sides.push_back(&side);
+        std::vector<double> wanted;
+        for (const patch::Side* side : sides) wanted.push_back(side->scale);
+        const bool set = args.contains("values") || args.contains("side") || args.contains("value");
+        if (set) {
+          if (!isCurvedDomain()) throw af::Error("only the patches over the curved domain have ribbon multipliers");
+          if (args.contains("values")) {
+            if (args.contains("side") || args.contains("value"))
+              throw af::Error("give either values, or side and value");
+            wanted = args["values"].get<std::vector<double>>();
+            if (wanted.size() != sides.size())
+              throw af::Error("values must have one number per side: " + std::to_string(sides.size()));
+          } else {
+            if (!args.contains("side") || !args.contains("value")) throw af::Error("side and value go together");
+            const std::int64_t side = args["side"].get<std::int64_t>();
+            if (side < 0 || std::size_t(side) >= sides.size()) throw af::Error("the patch has no such side");
+            wanted[std::size_t(side)] = args["value"].get<double>();
+          }
+          for (const double m : wanted)
+            if (!(m >= patch::kMinRibbonScale && m <= patch::kMaxRibbonScale))
+              throw af::Error("a ribbon multiplier must be a number from 0.05 to 5");
+          const patch::PatchModel before = model_;
+          for (std::size_t i = 0; i < sides.size(); ++i) sides[i]->scale = wanted[i];
+          if (!evaluate(patch::Change::Everything)) {
+            const std::string why = error_;
+            model_ = before;
+            controls_->refresh(settings_.type);
+            showEvaluation();  // the patch on screen, as it was
+            throw af::Error(why);
+          }
+          refineAfterDrag_ = false;
+          requestRedraw();
+        }
+        af::Reply reply;
+        reply.result = {{"multipliers", wanted}};
+        return reply;
+      });
+
+  af::commands().add(
       "patch.recent",
       R"(Get the recent files (File > Recent; twenty at most). Optionally open one, take one off the list, or empty the list.
 Arguments:

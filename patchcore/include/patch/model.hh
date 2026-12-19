@@ -123,8 +123,19 @@ struct Side {
   /// (HybridGBS blends with the depth of its template as cross-degree, for
   /// which the library rescales the rows so that this derivative stays.)
   int crossDegree = 0;
-  /// The types hasCrossTangents(): length factor of the automatic cross-tangent.
+  /// The types hasCrossTangents(): length factor of the automatic cross-tangent
+  /// at the middle of the side (transfinite's ribbon multiplier; the ends of
+  /// the cross-tangent stay with the neighbouring curves).
   double multiplier = 1.0;
+  /// The types overCurvedDomain(): the ribbon multiplier m of the side, from
+  /// kMinRibbonScale to kMaxRibbonScale.  The patch is that of the rows
+  /// scaledRows() gives: its cross-derivative along the side is m times that
+  /// of `rows`, and its k-th one m^k times.  The rows themselves, which are
+  /// the control points on screen, stay as they are.  (In a patch with
+  /// holes the domain follows the ribbons — libcdgbs places the holes by
+  /// distances that the cross-derivatives suggest — so a multiplier moves the
+  /// holes in the domain as a change of the inner rows does.)
+  double scale = 1.0;
   /// The types hasCrossTangents(): direction of the cross-tangent at the middle of the
   /// side (any length; projected into the tangent plane); nullopt = automatic.
   std::optional<af::Vec3> handler;
@@ -139,6 +150,22 @@ struct Side {
   /// Number of control points per row.
   int columns() const { return rows.empty() ? 0 : int(rows.front().size()); }
 };
+
+/// The range of a ribbon multiplier (Side::scale).  At 0 a ribbon would have
+/// no cross-derivative, and so no tangent plane to keep.
+constexpr double kMinRibbonScale = 0.05, kMaxRibbonScale = 5.0;
+
+/// The rows of `side` with its ribbon multiplier m = side.scale applied: the
+/// ribbon R(s, h) of the side read as R(s, m h).  Row 0, the boundary curve,
+/// is kept, and for every column the k-th forward difference of the rows at
+/// row 0 is multiplied by m^k:
+///     row 1:  P0 + m (P1 - P0)
+///     row 2:  P0 + 2 m (P1 - P0) + m^2 (P2 - 2 P1 + P0),   and so on.
+/// These differences are, up to factors of the cross-degree alone, the
+/// cross-derivatives on the boundary, so the k-th cross-derivative becomes m^k
+/// times what it was, whatever the cross-degree is.  With m = 1 the rows are
+/// returned as they are.
+std::vector<std::vector<af::Vec3>> scaledRows(const Side& side);
 
 /// What a Generalized Bezier patch has beyond its sides.  The control net
 /// itself is stored in the sides of loop 0: control point (side i, column j,

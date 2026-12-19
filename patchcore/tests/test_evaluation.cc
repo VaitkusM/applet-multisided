@@ -1641,3 +1641,200 @@ TEST_CASE("transfinite types at smooth corners: a patch or an error") {
   CHECK(patches + errors > 0);
   MESSAGE("pd-pocket.mgbs as transfinite patches: " << patches << " evaluated, " << errors << " refused");
 }
+
+// ---- Ribbon multipliers (Side::scale) ---------------------------------------
+
+TEST_CASE("ribbon multipliers: scaledRows multiplies the k-th forward difference of the rows by m^k") {
+  Side side;
+  side.degree = 1;
+  side.knots = {0, 0, 1, 1};
+  side.rows = {{{0, 0, 0}, {4, 0, 1}}, {{0.5, 1, 0.25}, {4.5, 1.5, 1}}, {{0.25, 2.5, 1}, {5.5, 2.75, 0.5}}};
+  // 1 leaves the rows as they are, exactly.
+  CHECK(scaledRows(side) == side.rows);
+  for (const double m : {0.05, 0.5, 1.7, 5.0}) {
+    CAPTURE(m);
+    side.scale = m;
+    const auto q = scaledRows(side);
+    REQUIRE(q.size() == 3);
+    for (std::size_t c = 0; c < 2; ++c) {
+      const af::Vec3 p0 = side.rows[0][c], p1 = side.rows[1][c], p2 = side.rows[2][c];
+      CHECK(q[0][c] == p0);  // the boundary curve itself
+      CHECK(((q[1][c] - q[0][c]) - m * (p1 - p0)).norm() < 1e-12);
+      CHECK(((q[2][c] - 2 * q[1][c] + q[0][c]) - m * m * (p2 - 2 * p1 + p0)).norm() < 1e-12);
+    }
+    // Two rows: the second one moves along its difference from the first.
+    Side two = side;
+    two.rows.resize(2);
+    const auto r = scaledRows(two);
+    for (std::size_t c = 0; c < 2; ++c)
+      CHECK((r[1][c] - (two.rows[0][c] + m * (two.rows[1][c] - two.rows[0][c]))).norm() < 1e-12);
+    // A curve alone has nothing to scale.
+    Side curve = side;
+    curve.rows.resize(1);
+    CHECK(scaledRows(curve) == curve.rows);
+  }
+}
+
+TEST_CASE("ribbon multipliers: only numbers from 0.05 to 5 are valid") {
+  PatchModel model = samples::load("patch-1.mgbs");
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+  for (const double m : {kMinRibbonScale, 1.0, kMaxRibbonScale}) {
+    model.loops[0][1].scale = m;
+    CHECK_NOTHROW(fresh(model, settings));
+  }
+  for (const double m : {0.0, 0.049, 5.01, -1.0, std::nan(""), std::numeric_limits<double>::infinity()}) {
+    CAPTURE(m);
+    model.loops[0][1].scale = m;
+    std::string message;
+    try {
+      fresh(model, settings);
+    } catch (const af::Error& e) {
+      message = e.what();
+    }
+    CHECK(message.find("ribbon multiplier") != std::string::npos);
+  }
+}
+
+// Gives some sides of `model` multipliers other than 1: two sides of the
+// perimeter and the first side of every hole.
+void multiply(PatchModel& model) {
+  model.loops[0][0].scale = 1.6;
+  model.loops[0][2].scale = 0.5;
+  for (std::size_t l = 1; l < model.loops.size(); ++l) model.loops[l][0].scale = 1.3;
+}
+
+TEST_CASE("ribbon multipliers: the patch is that of the scaled rows, on the same boundary") {
+  for (const samples::Sample& sample : samples::kSamples) {
+    for (const PatchType type : sample.types) {
+      if (!overCurvedDomain(type)) continue;
+      // (Every sample as a CD-GBS patch and as a biharmonic surface; the
+      // template types, which take longer, on two of them.)
+      const bool templated = hasTemplateNet(type);
+      if (templated && std::string(sample.file) != "patch-1.mgbs" && std::string(sample.file) != "VShape_hole.mgbs")
+        continue;
+      INFO(std::string(sample.file));
+      CAPTURE(int(type));
+      const PatchModel model = samples::load(sample.file);
+      const Settings settings = samples::settingsFor(type);
+      const auto plain = fresh(model, settings);
+
+      PatchModel multiplied = model;
+      multiply(multiplied);
+      // The same ribbons with the rows changed by hand and no multiplier.
+      PatchModel byHand = multiplied;
+      for (auto& loop : byHand.loops)
+        for (Side& side : loop) {
+          side.rows = scaledRows(side);
+          side.scale = 1.0;
+        }
+      const auto a = fresh(multiplied, settings);
+      const auto b = fresh(byHand, settings);
+      CHECK(samples::distance(a->surface.points, b->surface.points) == 0.0);
+
+      // The boundary of the patch is where it was; the surface is another.
+      const double size = sizeOf(plain->surface);
+      std::vector<bool> onBoundary(a->surface.points.size(), false);
+      for (const auto& edge : samples::boundaryEdges(a->surface))
+        for (const af::Index v : edge) onBoundary[std::size_t(v)] = true;
+      if (sample.loops == 1) {
+        // One loop: the domain is that of the boundary curves, so the
+        // meshes correspond vertex by vertex.
+        REQUIRE(a->surface.points.size() == plain->surface.points.size());
+        double boundary = 0, interior = 0;
+        for (std::size_t v = 0; v < onBoundary.size(); ++v) {
+          const double moved = (a->surface.points[v] - plain->surface.points[v]).norm();
+          (onBoundary[v] ? boundary : interior) = std::max(onBoundary[v] ? boundary : interior, moved);
+        }
+        CHECK(boundary < 1e-9 * size);
+        CHECK(interior > 1e-4 * size);
+      } else if (!templated) {
+        // With holes the domain itself follows the ribbons (the holes are
+        // placed in it by the distances that the cross-derivatives of all
+        // loops suggest), as it does when their control points are moved:
+        // the meshes differ, the boundary curves do not.  (The template
+        // types do not reproduce the boundary of such a patch exactly.)
+        const auto curves = boundaryCurves(model, 2000);  // (finely sampled: polylines)
+        double boundary = 0;
+        std::size_t count = 0;
+        for (std::size_t v = 0; v < onBoundary.size(); ++v) {
+          if (!onBoundary[v]) continue;
+          double nearest = std::numeric_limits<double>::infinity();
+          for (const auto& polyline : curves)
+            nearest = std::min(nearest, distanceToPolyline(a->surface.points[v], polyline));
+          boundary = std::max(boundary, nearest);
+          ++count;
+        }
+        CHECK(count > 20);
+        CHECK(boundary < 1e-5 * size);
+      }
+      // The control points are those of the ribbons as given.
+      CHECK(handles(multiplied, type).size() == handles(model, type).size());
+    }
+  }
+}
+
+TEST_CASE("ribbon multipliers: a quick update gives the patch of a full evaluation") {
+  // (On one loop.  A quick update keeps the domain, and that of a patch with
+  // holes follows the ribbons: there the full evaluation is another patch,
+  // as after any change of the inner control rows.)
+  for (const char* file : {"patch-1.mgbs", "DoubleVB.gbs"})
+    for (const PatchType type : {PatchType::CurvedDomainGBS, PatchType::CurvedDomainBiharmonic}) {
+      INFO(std::string(file));
+      CAPTURE(int(type));
+      PatchModel model = samples::load(file);
+      const Settings settings = samples::settingsFor(type);
+      Evaluator evaluator;
+      const auto plain = evaluator.evaluate(model, settings);
+      multiply(model);
+      const auto quick = evaluator.evaluate(model, settings, Change::Interior);
+      const auto full = fresh(model, settings);
+      const double size = sizeOf(full->surface);
+      CHECK(samples::distance(quick->surface.points, full->surface.points) < 1e-9 * size);
+      CHECK(samples::distance(quick->surface.points, plain->surface.points) > 1e-4 * size);
+      // And back: 1 is the patch as it was.
+      for (auto& loop : model.loops)
+        for (Side& side : loop) side.scale = 1.0;
+      const auto back = evaluator.evaluate(model, settings, Change::Interior);
+      CHECK(samples::distance(back->surface.points, plain->surface.points) < 1e-9 * size);
+    }
+}
+
+TEST_CASE("ribbon multipliers: a constant alpha of a constrained side is the same scaling") {
+  // Scaling the direction blend by m multiplies its cross-derivative, as
+  // alpha = m does: the tips of the control vectors (the cross-derivative
+  // over the cross-degree) are where those of the constraint are.
+  PatchModel model = samples::load("patch-1.mgbs");
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+  const auto plain = fresh(model, settings);
+  PatchModel multiplied = model;
+  multiplied.loops[0][1].scale = 1.5;
+  const auto a = fresh(multiplied, settings);
+  REQUIRE(a->constraints.size() == plain->constraints.size());
+  REQUIRE(a->constraints[1].vectors.size() == plain->constraints[1].vectors.size());
+  REQUIRE(!plain->constraints[1].vectors.empty());
+  const double size = sizeOf(plain->surface);
+  for (std::size_t k = 0; k < plain->constraints[1].vectors.size(); ++k) {
+    const auto& before = plain->constraints[1].vectors[k];
+    const auto& after = a->constraints[1].vectors[k];
+    CHECK((after.base - before.base).norm() < 1e-12 * size);
+    CHECK(((after.tip - after.base) - 1.5 * (before.tip - before.base)).norm() < 1e-9 * size);
+  }
+  // The other sides are untouched.
+  for (std::size_t k = 0; k < plain->constraints[0].vectors.size(); ++k)
+    CHECK((a->constraints[0].vectors[k].tip - plain->constraints[0].vectors[k].tip).norm() < 1e-12 * size);
+}
+
+TEST_CASE("ribbon multipliers: the types over a polygonal domain do not use them") {
+  PatchModel model = samples::load("patch-1.mgbs");
+  PatchModel multiplied = model;
+  multiply(multiplied);
+  for (const PatchType type : {PatchType::SideBased, PatchType::Midpoint}) {
+    const Settings settings = samples::settingsFor(type);
+    CHECK(samples::distance(fresh(model, settings)->surface.points, fresh(multiplied, settings)->surface.points) == 0.0);
+  }
+  // Ribbons generated from the curves keep the multipliers of the sides.
+  PatchModel curves = samples::load("cagd86.lop");
+  curves.loops[0][1].scale = 2.0;
+  generateRibbons(curves);
+  CHECK(curves.loops[0][1].scale == 2.0);
+}

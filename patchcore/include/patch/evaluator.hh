@@ -631,8 +631,9 @@ struct Evaluation {
   /// A control vector of a constrained ribbon: the cross-derivative
   /// R_h = alpha D + beta R_s of the side at parameter `s`, drawn from the
   /// boundary point `base` and divided by the side's cross-degree, so that
-  /// `tip` is on the second control row of the ribbon as the model has it
-  /// (for alpha = 1, beta = 0: on the curve of rows[1]).
+  /// `tip` is on the second control row of the ribbon as the model has it,
+  /// with its ribbon multiplier (for alpha = 1, beta = 0: on the curve of
+  /// the second of scaledRows(); with a multiplier of 1 that is rows[1]).
   struct ControlVector {
     double s = 0;
     af::Vec3 base = af::Vec3::Zero(), tip = af::Vec3::Zero();

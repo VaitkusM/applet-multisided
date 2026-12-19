@@ -208,6 +208,34 @@ selected control point or control vector with its coordinates.
   with functions are merged as the file is read, their functions are joined
   (not into a closed side, and not if their degrees differ: such a side has
   its ribbons as they are, with a note).
+- **Ribbon multipliers** (*Ribbon multipliers* at the end of the Ribbons
+  tab; `patch.multipliers`). For the patches over the curved domain, every
+  side has a multiplier `m` from 0.05 to 5 that scales its ribbon across:
+  the patch is that of a ribbon whose second control row is
+  `boundary + m * (second row - boundary)`. The cross-derivative along the
+  side becomes `m` times as long; with more than two rows the `k`-th
+  cross-derivative is multiplied by `m^k`, as if the ribbon `R(s, h)` were
+  read as `R(s, m h)`.
+  - The boundary and the tangent planes along it stay. The control points
+    stay too: they are those of the ribbon as given, and the multiplier is a
+    setting of the side beside them. 1 is the ribbon as given; *Reset the
+    multipliers* brings every side back to it.
+  - It is the simple alternative to scaling a side with `alpha`: the
+    ribbon keeps its degree and knots, and ribbons with any number of rows
+    can be scaled. A side that is also scaled or sheared is scaled on top
+    (its direction blend is multiplied, so its control vectors are `m` times
+    as long with `alpha` unchanged).
+  - In a patch with holes the domain follows the ribbons (libcdgbs places
+    the holes by distances that the cross-derivatives suggest), so a
+    multiplier can move the holes in the domain a little, as moving an inner
+    control point does. While a slider is dragged the domain is kept; the
+    patch is evaluated in full when it is let go.
+  - The multipliers belong to the patch on screen: they stay over a change of
+    type or settings, are 1 again when a file is read (also when *Merge
+    smooth corners* reads it again), and are not used by the types over a
+    polygonal domain, whose *Ribbon lengths* are another thing (they
+    stretch the cross-tangent at the middle of a side only). The multipliers
+    stored at the end of a `.cgb` file are not read.
 - **Inspects the construction.** The *Domain* window shows the parametric
   domain, in white, and its mesh on request (*Wireframe*). In the *Inspect* tab, tick what to see as iso-lines, on the
   surface and in the domain at once: the distance parameter `h` and the side
@@ -441,7 +469,8 @@ Julia like every applet of the framework
 [scripting](https://github.com/VaitkusM/applet-framework/blob/main/docs/scripting.md)).
 Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
 `patch.inspect`, `patch.examine`, `patch.net`, `patch.constraints`,
-`patch.constrain`, `patch.move`, `patch.recent`, `patch.messages` and `patch.field`.
+`patch.constrain`, `patch.multipliers`, `patch.move`, `patch.recent`,
+`patch.messages` and `patch.field`.
 
 The quickest way to try them is the Python console of the applet itself:
 add `?python` to its address

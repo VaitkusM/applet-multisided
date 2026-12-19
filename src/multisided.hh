@@ -716,6 +716,10 @@ private:
   // The template of a Template GBS or Hybrid GBS patch.
   void templateControls();
 
+  // The ribbon multipliers of the sides (patch::Side::scale), at the end of
+  // the Ribbons tab.
+  void multiplierControls();
+
   // The sidebar, from top to bottom:
   //  - what is shown, and whether the libraries have notes on it;
   //  - the controls, sorted into tabs by what one is doing — choosing the

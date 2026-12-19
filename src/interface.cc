@@ -715,6 +715,7 @@ void Multisided::ribbonsTab() {
   if (!any) {
     ImGui::TextWrapped("The ribbons of this patch have more than two rows; a constrained ribbon has exactly two.");
     ImGui::PopID();
+    multiplierControls();
     return;
   }
 
@@ -903,6 +904,39 @@ void Multisided::ribbonsTab() {
   ImGui::PopID();
   if (elevate >= 0) constrain([&] { patch::elevateScalars(model_, *evaluation_, elevate); });
   if (refine >= 0) constrain([&] { patch::refineScalars(model_, *evaluation_, refine); });
+  multiplierControls();
+}
+
+void Multisided::multiplierControls() {
+  ImGui::PushID("multipliers");
+  ImGui::SeparatorText("Ribbon multipliers");
+  ImGui::SetItemTooltip("Scale the ribbon of a side across: its cross-derivative along the side becomes the\n"
+                        "multiplier times that of its control rows (a k-th cross-derivative: the k-th power\n"
+                        "of the multiplier times). The boundary and the tangent planes along it stay, and so\n"
+                        "do the control points, which are those of the ribbon as given. A scaled or sheared\n"
+                        "side is scaled on top: its alpha is multiplied.");
+  bool any = false;
+  std::size_t running = 0;
+  for (auto& loop : model_.loops)
+    for (patch::Side& side : loop) {
+      const std::string label = "Side " + std::to_string(running++);
+      if (slider(label.c_str(), side.scale, patch::kMinRibbonScale, patch::kMaxRibbonScale))
+        edited(patch::Change::Interior);
+      any = any || side.scale != 1.0;
+    }
+  ImGui::BeginDisabled(!any);
+  if (ImGui::Button("Reset the multipliers")) {
+    const patch::PatchModel before = model_;
+    for (auto& loop : model_.loops)
+      for (patch::Side& side : loop) side.scale = 1.0;
+    if (!evaluate(patch::Change::Everything)) {
+      model_ = before;
+      evaluate(patch::Change::Everything);
+    }
+  }
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Every multiplier back to 1: the ribbons as given");
+  ImGui::PopID();
 }
 
 void Multisided::hWidthControls() {
