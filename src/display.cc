@@ -37,6 +37,7 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   pick_.reset();  // a point of the previous patch
   constantAlpha_ = 1.0;
   constantBeta_ = 0.0;
+  allMultiplier_ = 1.0;
   placementNote_.clear();
   rememberConstraints();
 
@@ -234,6 +235,11 @@ void Multisided::showInputRibbons() {
   if (evaluation_ && patch::grouping(shown_.type) == patch::Grouping::Ribbon)
     for (const patch::Evaluation::Constraint& c : evaluation_->constraints)
       if (!c.net[0].empty()) replaced.insert(replaced.end(), c.ribbons.begin(), c.ribbons.end());
+  // ... or by a scaled one (a ribbon multiplier other than 1).
+  if (evaluation_ && patch::grouping(shown_.type) == patch::Grouping::Ribbon)
+    for (const patch::Evaluation::ScaledNet& net : evaluation_->scaledNets) replaced.push_back(net.ribbon);
+  std::sort(replaced.begin(), replaced.end());
+  replaced.erase(std::unique(replaced.begin(), replaced.end()), replaced.end());
   if (!controls_->setReplaced(std::move(replaced), showInputRibbons_)) return;
 
   // The handles of the model are other ones now, and those of the template
@@ -271,6 +277,20 @@ void Multisided::showConstrainedNets() {
         if (next != 0 || (closed && count > 2)) markers.addSegment(c.ribbon, row[column], row[next]);
       }
       if (showRibbonNets_) markers.addSegment(c.ribbon, c.net[0][column], c.net[1][column]);
+    }
+  }
+  // The same for the sides with a ribbon multiplier: the net of the scaled
+  // ribbon, with all its rows.
+  for (const patch::Evaluation::ScaledNet& net : evaluation_->scaledNets) {
+    const std::size_t count = net.rows.empty() ? 0 : net.rows[0].size();
+    const std::size_t rows = showRibbonNets_ ? net.rows.size() : std::min<std::size_t>(net.rows.size(), 1);
+    for (std::size_t column = 0; column < count; ++column) {
+      const std::size_t next = column + 1 < count ? column + 1 : 0;
+      for (std::size_t r = 0; r < rows; ++r) {
+        markers.addPoint(net.ribbon, net.rows[r][column]);
+        if (next != 0 || (net.closed && count > 2)) markers.addSegment(net.ribbon, net.rows[r][column], net.rows[r][next]);
+        if (r + 1 < rows) markers.addSegment(net.ribbon, net.rows[r][column], net.rows[r + 1][column]);
+      }
     }
   }
   requestRedraw();

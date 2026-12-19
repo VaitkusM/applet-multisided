@@ -1838,3 +1838,93 @@ TEST_CASE("ribbon multipliers: the types over a polygonal domain do not use them
   generateRibbons(curves);
   CHECK(curves.loops[0][1].scale == 2.0);
 }
+
+TEST_CASE("ribbon multipliers: the evaluation has the nets of the scaled ribbons") {
+  for (const char* file : {"patch-1.mgbs", "VShape_hole.mgbs"}) {
+    INFO(std::string(file));
+    PatchModel model = samples::load(file);
+    const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+    CHECK(fresh(model, settings)->scaledNets.empty());  // nothing is scaled
+    multiply(model);
+    Evaluator evaluator;
+    for (const Change change : {Change::Everything, Change::Interior}) {
+      const auto evaluation = evaluator.evaluate(model, settings, change);
+      // One per side with a multiplier, in the order of the sides.
+      std::size_t found = 0;
+      int ribbon = 0;
+      for (const auto& loop : model.loops)
+        for (const Side& side : loop) {
+          if (side.scale != 1.0) {
+            REQUIRE(found < evaluation->scaledNets.size());
+            const Evaluation::ScaledNet& net = evaluation->scaledNets[found++];
+            CHECK(net.ribbon == ribbon);
+            CHECK(net.closed == side.closed);
+            CHECK(net.rows == scaledRows(side));
+            CHECK(net.rows != side.rows);
+            CHECK(net.rows[0] == side.rows[0]);
+          }
+          ++ribbon;
+        }
+      CHECK(found == evaluation->scaledNets.size());
+      CHECK(found == model.loops.size() + 1);  // (multiply(): two sides of the perimeter, one of every hole)
+    }
+    // The other types have none.
+    if (model.loops.size() == 1)
+      CHECK(fresh(model, samples::settingsFor(PatchType::SideBased))->scaledNets.empty());
+  }
+}
+
+TEST_CASE("ribbon multipliers: a scaled or sheared side has the net of its constrained ribbon, multiplier included") {
+  PatchModel model = samples::load("patch-1.mgbs");
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+  Evaluator evaluator;
+  setConstantScalars(model, *evaluator.evaluate(model, settings), 1.2, 0.0);
+  const auto constrained = evaluator.evaluate(model, settings);
+  REQUIRE(!constrained->constraints[1].net[0].empty());
+  model.loops[0][1].scale = 1.5;
+  model.loops[0][2].scale = 0.5;
+  const auto both = evaluator.evaluate(model, settings);
+  // Every side is constrained here: none has a net of its own for the multiplier ...
+  CHECK(both->scaledNets.empty());
+  // ... and the constrained net is that of alpha times the scaled ribbon: at
+  // the first column, where the boundary point is the same, the second row
+  // is 1.5 times as far from it.
+  const double size = sizeOf(both->surface);
+  for (const auto& [side, m] : {std::pair<std::size_t, double>{1, 1.5}, {2, 0.5}, {0, 1.0}}) {
+    const auto& before = constrained->constraints[side].net;
+    const auto& after = both->constraints[side].net;
+    REQUIRE(!before[0].empty());
+    REQUIRE(after[0].size() == before[0].size());
+    CHECK((after[0][0] - before[0][0]).norm() < 1e-12 * size);
+    CHECK(((after[1][0] - after[0][0]) - m * (before[1][0] - before[0][0])).norm() < 1e-9 * size);
+  }
+}
+
+TEST_CASE("ribbon multipliers: the ribbon surfaces are those of the scaled ribbons") {
+  PatchModel model = samples::load("patch-1.mgbs");  // ribbons of two rows
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS);
+  const int along = 9, across = 4;
+  const auto plain = fresh(model, settings)->ribbonSurfaces(0.5, along, across);
+  model.loops[0][1].scale = 1.6;
+  const auto scaled = fresh(model, settings)->ribbonSurfaces(0.5, along, across);
+  REQUIRE(plain.size() == 4);
+  REQUIRE(scaled.size() == 4);
+  double size = 0;
+  for (const af::TriMesh& strip : plain) size = std::max(size, sizeOf(strip));
+  for (std::size_t side = 0; side < 4; ++side) {
+    CAPTURE(side);
+    const double m = side == 1 ? 1.6 : 1.0;
+    REQUIRE(plain[side].points.size() == std::size_t(along * across));
+    REQUIRE(scaled[side].points.size() == plain[side].points.size());
+    // Vertex j * along + i: step i along the side, j across.  Row 0 is the
+    // boundary; every other row is m times as far from it.
+    for (int j = 0; j < across; ++j)
+      for (int i = 0; i < along; ++i) {
+        const std::size_t v = std::size_t(j * along + i), b = std::size_t(i);
+        const af::Vec3 before = plain[side].points[v] - plain[side].points[b];
+        const af::Vec3 after = scaled[side].points[v] - scaled[side].points[b];
+        CHECK((scaled[side].points[b] - plain[side].points[b]).norm() < 1e-12 * size);
+        CHECK((after - m * before).norm() < 1e-9 * size);
+      }
+  }
+}

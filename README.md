@@ -219,7 +219,16 @@ selected control point or control vector with its coordinates.
   - The boundary and the tangent planes along it stay. The control points
     stay too: they are those of the ribbon as given, and the multiplier is a
     setting of the side beside them. 1 is the ribbon as given; *Reset the
-    multipliers* brings every side back to it.
+    multipliers* brings every side back to it. *All sides* gives every side
+    the same multiplier (`patch.multipliers {"all": 1.5}`), replacing what
+    the sides have.
+  - What is drawn is the ribbon the patch is blended from, as for a scaled
+    or sheared side: a side with a multiplier other than 1 has the control
+    net of its scaled ribbon, and the ribbon surfaces (*View* tab) are the
+    scaled ones too. The control points the side has to itself are not drawn
+    then; *Input ribbons* shows the ribbon as given, fainter, and lets its
+    control points be dragged. Points that belong to a neighbour's net as
+    well stay handles.
   - It is the simple alternative to scaling a side with `alpha`: the
     ribbon keeps its degree and knots, and ribbons with any number of rows
     can be scaled. A side that is also scaled or sheared is scaled on top

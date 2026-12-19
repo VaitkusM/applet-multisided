@@ -706,6 +706,18 @@ struct Evaluation {
   };
   /// One per side, in the order of `outline`; empty for the other types.
   std::vector<Constraint> constraints;
+  /// The types overCurvedDomain(): the control net of the ribbon that a side
+  /// with a ribbon multiplier other than 1 is blended from — the rows that
+  /// scaledRows() gives for it — unless the side is scaled or sheared as
+  /// well and has the net of its constrained ribbon (Constraint::net), which
+  /// includes the multiplier.  `ribbon` is patch::ribbonIndex() of the side
+  /// in the model; the rows of a closed side close on themselves.
+  struct ScaledNet {
+    int ribbon = 0;
+    bool closed = false;
+    std::vector<std::vector<af::Vec3>> rows;
+  };
+  std::vector<ScaledNet> scaledNets;
   /// A number that stands for the sides of this patch as they consist of
   /// the model's: equal to sideStructure(model) exactly if no sides were
   /// merged.

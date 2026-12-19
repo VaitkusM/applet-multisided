@@ -754,8 +754,9 @@ Example: {"handle": 0, "position": [0, 0, 10]})",
 
   af::commands().add(
       "patch.multipliers",
-      R"(Get or set the ribbon multipliers of a patch over the curved domain. The multiplier m of a side scales its ribbon across: the cross-derivative along the side becomes m times that of its control rows, and the k-th cross-derivative m^k times (the second control row counts as boundary + m * (second row - boundary)). The boundary and the tangent planes along it stay, and so do the control points, which are those of the ribbon as given. With constrained ribbons it is the direction blend that is scaled, which multiplies alpha by m. Without arguments nothing is changed. If the patch cannot be evaluated with the new multipliers it is an error and nothing has changed.
-Arguments (none; or values; or side and value):
+      R"(Get or set the ribbon multipliers of a patch over the curved domain. The multiplier m of a side scales its ribbon across: the cross-derivative along the side becomes m times that of its control rows, and the k-th cross-derivative m^k times (the second control row counts as boundary + m * (second row - boundary)). The boundary and the tangent planes along it stay, and so do the control points, which are those of the ribbon as given; the net drawn for a side with a multiplier other than 1 is that of the scaled ribbon, and its control points as given are shown, as handles, with patch.show {"inputRibbons": true}. With constrained ribbons it is the direction blend that is scaled, which multiplies alpha by m. Without arguments nothing is changed. If the patch cannot be evaluated with the new multipliers it is an error and nothing has changed.
+Arguments (none; or all; or values; or side and value):
+  all: number from 0.05 to 5 - the multiplier of every side
   values: list of numbers from 0.05 to 5 - one per side, over all loops in their order
   side: integer - one side, counted from 0 over all loops ...
   value: number from 0.05 to 5 - ... and its multiplier
@@ -769,12 +770,16 @@ Example: {"side": 2, "value": 1.5})",
           for (patch::Side& side : loop) sides.push_back(&side);
         std::vector<double> wanted;
         for (const patch::Side* side : sides) wanted.push_back(side->scale);
-        const bool set = args.contains("values") || args.contains("side") || args.contains("value");
+        const bool set = args.contains("all") || args.contains("values") || args.contains("side") || args.contains("value");
         if (set) {
           if (!isCurvedDomain()) throw af::Error("only the patches over the curved domain have ribbon multipliers");
-          if (args.contains("values")) {
+          if (args.contains("all")) {
+            if (args.contains("values") || args.contains("side") || args.contains("value"))
+              throw af::Error("give either all, or values, or side and value");
+            wanted.assign(sides.size(), args["all"].get<double>());
+          } else if (args.contains("values")) {
             if (args.contains("side") || args.contains("value"))
-              throw af::Error("give either values, or side and value");
+              throw af::Error("give either all, or values, or side and value");
             wanted = args["values"].get<std::vector<double>>();
             if (wanted.size() != sides.size())
               throw af::Error("values must have one number per side: " + std::to_string(sides.size()));
@@ -796,6 +801,7 @@ Example: {"side": 2, "value": 1.5})",
             showEvaluation();  // the patch on screen, as it was
             throw af::Error(why);
           }
+          if (args.contains("all")) allMultiplier_ = wanted.empty() ? 1.0 : wanted[0];
           refineAfterDrag_ = false;
           requestRedraw();
         }

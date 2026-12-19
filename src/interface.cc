@@ -747,7 +747,8 @@ void Multisided::ribbonsTab() {
   // of a scaled or sheared side, the constrained ribbon.  The ribbon such a
   // side was given is an extra.  (The checkbox is alive only while there is
   // such a side, but always there, so that nothing moves when that changes.)
-  ImGui::BeginDisabled(std::none_of(e.constraints.begin(), e.constraints.end(),
+  ImGui::BeginDisabled(e.scaledNets.empty() &&
+                       std::none_of(e.constraints.begin(), e.constraints.end(),
                                     [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
   if (ImGui::Checkbox("Input ribbons", &showInputRibbons_)) {
     if (showInputRibbons_) wakeControlStructure();
@@ -756,9 +757,11 @@ void Multisided::ribbonsTab() {
   ImGui::EndDisabled();
   ImGui::SetItemTooltip("The control nets drawn are those of the ribbons the patch is blended from: for a\n"
                         "scaled or sheared side the constrained ribbon, which the control vectors edit.\n"
-                        "(In the exact form it has a higher degree, and so more points.)\n"
+                        "(In the exact form it has a higher degree, and so more points.) For a side with\n"
+                        "a ribbon multiplier other than 1 it is the scaled ribbon.\n"
                         "This also shows the ribbons such sides were given, fainter, and lets their\n"
-                        "control points be dragged. Available once a side is scaled or sheared.");
+                        "control points be dragged. Available once a side is scaled or sheared,\n"
+                        "or has a ribbon multiplier other than 1.");
 
   ImGui::SeparatorText("Constrained ribbon");
   using Settings = patch::Settings;
@@ -914,7 +917,19 @@ void Multisided::multiplierControls() {
                         "multiplier times that of its control rows (a k-th cross-derivative: the k-th power\n"
                         "of the multiplier times). The boundary and the tangent planes along it stay, and so\n"
                         "do the control points, which are those of the ribbon as given. A scaled or sheared\n"
-                        "side is scaled on top: its alpha is multiplied.");
+                        "side is scaled on top: its alpha is multiplied.\n"
+                        "The net drawn for a side with a multiplier other than 1 is that of the scaled ribbon;\n"
+                        "its control points as given are shown, and can be dragged, with \"Input ribbons\".");
+  {
+    const double before = allMultiplier_;
+    if (slider("All sides", allMultiplier_, patch::kMinRibbonScale, patch::kMaxRibbonScale) &&
+        allMultiplier_ != before) {
+      for (auto& loop : model_.loops)
+        for (patch::Side& side : loop) side.scale = allMultiplier_;
+      edited(patch::Change::Interior);
+    }
+    ImGui::SetItemTooltip("Give every side this multiplier (replaces what the sides have)");
+  }
   bool any = false;
   std::size_t running = 0;
   for (auto& loop : model_.loops)
@@ -929,7 +944,9 @@ void Multisided::multiplierControls() {
     const patch::PatchModel before = model_;
     for (auto& loop : model_.loops)
       for (patch::Side& side : loop) side.scale = 1.0;
-    if (!evaluate(patch::Change::Everything)) {
+    if (evaluate(patch::Change::Everything)) {
+      allMultiplier_ = 1.0;
+    } else {
       model_ = before;
       evaluate(patch::Change::Everything);
     }
@@ -1146,7 +1163,8 @@ void Multisided::showSection() {
         showControlVectors(selected);
       }
       ImGui::SetItemTooltip("The control vectors of constrained ribbons (also in the Ribbons tab, with their settings)");
-      ImGui::BeginDisabled(std::none_of(e->constraints.begin(), e->constraints.end(),
+      ImGui::BeginDisabled(e->scaledNets.empty() &&
+                           std::none_of(e->constraints.begin(), e->constraints.end(),
                                         [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
       bool inputOn = awake && showInputRibbons_;
       if (ImGui::Checkbox("Input ribbons", &inputOn)) {
@@ -1155,8 +1173,8 @@ void Multisided::showSection() {
         showInputRibbons();
       }
       ImGui::EndDisabled();
-      ImGui::SetItemTooltip("The ribbons as given of the sides that are scaled or sheared, with all their rows\n"
-                            "(also in the Ribbons tab)");
+      ImGui::SetItemTooltip("The ribbons as given of the sides that are scaled or sheared, or have a ribbon\n"
+                            "multiplier other than 1, with all their rows (also in the Ribbons tab)");
     }
   }
   ImGui::PopID();

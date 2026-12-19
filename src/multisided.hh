@@ -176,6 +176,7 @@ private:
   std::optional<std::pair<int, std::size_t>> lastControlVector_;
   bool placeAlphaOnly_ = false;   // the initial placement sets alpha only
   double constantAlpha_ = 1.0, constantBeta_ = 0.0;  // of the two sliders that set all sides
+  double allMultiplier_ = 1.0;                        // of the slider that gives all sides one ribbon multiplier
   std::string placementNote_;     // what the last initial placement did
   // The constraints of the last successful evaluation, to go back to if an
   // edit of them cannot be evaluated.
