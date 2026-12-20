@@ -73,6 +73,8 @@ const char* const kUsage =
     "                       of the boundary's edge length, 0.05 ... 20 (default 1)\n"
     "  --implicit euc|alg|rad  the same: implicit local parameters on the simplified domain,\n"
     "                       with the distance from a parabola measured this way\n"
+    "  --segment-distance   with --implicit: the distance from a straight side is the Euclidean\n"
+    "                       one from the segment (default: the smooth one, twice differentiable)\n"
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
     "  --cut-fade <x>       with --implicit: the h-widths taken up gradually between 1 and\n"
     "                       1 - x, 0 ... 1 (default 0: off)\n"
@@ -218,6 +220,7 @@ int run(int argc, char** argv) {
       domain.meshAreaFactor = number(value(), arg, patch::Settings::kMinMeshArea, patch::Settings::kMaxMeshArea);
     else if (arg == "--pullback") pullback = std::atof(value().c_str());
     else if (arg == "--cut-fade") domain.implicitCutFade = number(value(), arg, 0.0, 1.0);
+    else if (arg == "--segment-distance") domain.implicitSmoothLines = false;
     else if (arg == "--foot-s") footS = true;
     else if (arg == "--confocal-s") confocalS = true;
     else if (arg == "--arc-s") domain.implicitArcLength = true;
@@ -323,6 +326,7 @@ int run(int argc, char** argv) {
                          : footS   ? patch::Settings::ImplicitS::Foot
                                    : patch::Settings::ImplicitS::Blended;
     settings.implicitCutFade = domain.implicitCutFade;
+    settings.implicitSmoothLines = domain.implicitSmoothLines;
     settings.implicitArcLength = domain.implicitArcLength;
     settings.implicitBlendPower = domain.implicitBlendPower;
     settings.implicitFootSoftness = footSoftness;

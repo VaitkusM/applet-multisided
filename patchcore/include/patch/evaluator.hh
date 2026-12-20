@@ -213,10 +213,17 @@ struct Settings {
   enum class LocalParameters { Harmonic, Implicit };
   LocalParameters localParameters = LocalParameters::Harmonic;
   /// Implicit parameters: how the distance from a parabolic side is measured
-  /// (libcdgbs::SimpleDomain::Distance).  Straight sides and circles always
-  /// have their Euclidean distance.
+  /// (libcdgbs::SimpleDomain::Distance).  Circles have their Euclidean
+  /// distance; straight sides what implicitSmoothLines says.
   enum class ImplicitDistance { Euclidean, Algebraic, Radial };
   ImplicitDistance implicitDistance = ImplicitDistance::Radial;
+  /// Implicit parameters: the distance from a straight side
+  /// (libcdgbs::SimpleDomain::LineDistance).  true: Smooth, the distance
+  /// from its line blended into the distance from its end beyond the end,
+  /// twice continuously differentiable.  false: Segment, the Euclidean
+  /// distance from the segment, with which the curvature of the patch jumps
+  /// along the perpendiculars through the ends of the side.
+  bool implicitSmoothLines = true;
   /// Implicit parameters, for sides with an h-width below 1: how much nearer
   /// the sides beyond the two neighbours are taken to be with the distance
   /// from the side, which makes its h reach 1 sooner

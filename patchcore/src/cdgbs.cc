@@ -652,6 +652,8 @@ private:
                                 : settings.implicitDistance == Settings::ImplicitDistance::Radial
                                     ? libcdgbs::SimpleDomain::Distance::Radial
                                     : libcdgbs::SimpleDomain::Distance::Algebraic;
+      surf->implicit_line_distance = settings.implicitSmoothLines ? libcdgbs::SimpleDomain::LineDistance::Smooth
+                                                                  : libcdgbs::SimpleDomain::LineDistance::Segment;
       surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);
       surf->implicit_cut_fade = std::clamp(settings.implicitCutFade, 0.0, 1.0);
       surf->implicit_side_parameter = settings.implicitS == Settings::ImplicitS::Foot

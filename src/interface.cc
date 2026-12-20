@@ -574,11 +574,16 @@ void Multisided::patchTab() {
             patch::Settings::ImplicitDistance::Euclidean, patch::Settings::ImplicitDistance::Algebraic,
             patch::Settings::ImplicitDistance::Radial};
         changed |= combo("Distance", settings_.implicitDistance, kDistances, kImplicitDistanceNames);
-        ImGui::SetItemTooltip("How the distance from a parabolic side is measured (straight sides and circles have\n"
-                              "their Euclidean distance):\n"
+        ImGui::SetItemTooltip("How the distance from a parabolic side is measured (circles have their Euclidean\n"
+                              "distance, straight sides the one of the checkbox below):\n"
                               "Euclidean: to the nearest point of the arc\n"
                               "Algebraic: the implicit equation of the parabola, scaled to about 1 at unit distance\n"
                               "Radial: along the line towards the centre of the arc's osculating circle");
+        changed |= ImGui::Checkbox("Smooth line distance", &settings_.implicitSmoothLines);
+        ImGui::SetItemTooltip("The distance from a straight side: from its line, blended into the distance from its\n"
+                              "end beyond the end; twice continuously differentiable. Off: the Euclidean distance from\n"
+                              "the segment, with which the curvature of the patch jumps along the perpendiculars\n"
+                              "through the ends of every straight side.");
         changed |= slider("Pullback", settings_.implicitPullback, kMinImplicitPullback, kMaxImplicitPullback);
         ImGui::SetItemTooltip("For a side with an h-width below 1: the sides beyond its two neighbours are taken to be\n"
                               "nearer the farther a point is from the side, so that its h reaches 1 sooner.\n"

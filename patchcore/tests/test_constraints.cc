@@ -2169,3 +2169,47 @@ TEST_CASE("ribbon multipliers: what cannot be set is an error that changes nothi
   const auto polygonal = evaluated(model, samples::settingsFor(PatchType::SideBased));
   CHECK_THROWS_AS(setMultipliers(model, *polygonal, Values(4)), af::Error);
 }
+
+TEST_CASE("implicit parameters: the distance from a straight side, smooth or from the segment") {
+  // The default is the library's: the smooth one.
+  CHECK(Settings().implicitSmoothLines);
+  CHECK(SurfGBS::InputParams().implicit_line_distance == libcdgbs::SimpleDomain::LineDistance::Smooth);
+  // (All have straight sides and corners of more than a quarter turn.)
+  for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs", "VShape_hole.mgbs"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Settings::LocalParameters::Implicit;
+    const auto smooth = Evaluator().evaluate(model, settings);
+    REQUIRE(smooth->implicitParameters.has_value());
+    REQUIRE(smooth->implicitParameters->applied);
+    const double size = sizeOf(*smooth);
+    Settings changed = settings;
+    changed.implicitSmoothLines = false;
+    CHECK(changed != settings);
+    const auto segment = Evaluator().evaluate(model, changed);
+    REQUIRE(segment->implicitParameters.has_value());
+    CHECK(segment->implicitParameters->applied);
+    // Each is the library's patch with that distance ...
+    SurfGBS::InputParams params;
+    params.implicit_parameters = true;
+    CHECK(samples::distance(smooth->surface.points, reference(samples::path(file), settings.resolution, params, {}).points) <
+          1e-9 * size);
+    params.implicit_line_distance = libcdgbs::SimpleDomain::LineDistance::Segment;
+    CHECK(samples::distance(segment->surface.points, reference(samples::path(file), settings.resolution, params, {}).points) <
+          1e-9 * size);
+    // ... and they are two patches, over the same domain.
+    REQUIRE(segment->surface.points.size() == smooth->surface.points.size());
+    CHECK(samples::distance(segment->surface.points, smooth->surface.points) > 1e-6 * size);
+    CHECK(segment->domain == smooth->domain);
+    // The same evaluator, given the changed setting, computes the parameters anew.
+    Evaluator again;
+    again.evaluate(model, settings);
+    CHECK(samples::distance(again.evaluate(model, changed)->surface.points, segment->surface.points) < 1e-12 * size);
+    // With the harmonic parameters the setting changes nothing.
+    Settings harmonic = samples::settingsFor(PatchType::CurvedDomainGBS, 8), other = harmonic;
+    other.implicitSmoothLines = false;
+    CHECK(samples::distance(Evaluator().evaluate(model, harmonic)->surface.points,
+                            Evaluator().evaluate(model, other)->surface.points) == 0.0);
+  }
+}

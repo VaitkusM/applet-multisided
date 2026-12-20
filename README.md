@@ -380,8 +380,14 @@ selected control point or control vector with its coordinates.
   *Distance* chooses how the distance from a parabolic side is measured —
   *Euclidean* (to the nearest point of the arc), *Algebraic* (the implicit
   equation of the parabola, scaled) or *Radial* (along a line towards the
-  centre of the arc's osculating circle; the default); straight sides and
-  circles always have their Euclidean distance. *Pullback* acts on sides
+  centre of the arc's osculating circle; the default); circles have their
+  Euclidean distance. *Smooth line distance* (`implicitSmoothLines`, on by
+  default) is for straight sides: the distance from the side's line,
+  blended into the distance from its end beyond the end, which is twice
+  continuously differentiable; off, it is the Euclidean distance from the
+  segment (that of the fork), with which the curvature of the patch jumps
+  along the perpendiculars through the ends of every straight side.
+  *Pullback* acts on sides
   with an h-width below 1 only: the sides beyond the two neighbours count as
   nearer the farther a point is from the side, so that its `h` reaches 1
   sooner (2 by default; 0: off). It has nothing to do with the *drawback* of the blend
