@@ -656,6 +656,9 @@ private:
                                                                   : libcdgbs::SimpleDomain::LineDistance::Segment;
       surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);
       surf->implicit_cut_fade = std::clamp(settings.implicitCutFade, 0.0, 1.0);
+      surf->implicit_line_blend_order = std::clamp(settings.implicitLineOrder, 1, Settings::kMaxBlendOrder);
+      surf->implicit_parabola_blend_order = std::clamp(settings.implicitParabolaOrder, 1, Settings::kMaxBlendOrder);
+      surf->implicit_cut_fade_order = std::clamp(settings.implicitCutFadeOrder, 1, Settings::kMaxBlendOrder);
       surf->implicit_side_parameter = settings.implicitS == Settings::ImplicitS::Foot
                                           ? libcdgbs::SimpleDomain::SideParameter::Foot
                                       : settings.implicitS == Settings::ImplicitS::Confocal

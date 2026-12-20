@@ -2213,3 +2213,84 @@ TEST_CASE("implicit parameters: the distance from a straight side, smooth or fro
                             Evaluator().evaluate(model, other)->surface.points) == 0.0);
   }
 }
+
+TEST_CASE("implicit parameters: the smoothness orders of the blends") {
+  // The defaults are the library's.
+  {
+    const Settings s;
+    const SurfGBS::InputParams p;
+    CHECK(s.implicitLineOrder == p.implicit_line_blend_order);
+    CHECK(s.implicitParabolaOrder == p.implicit_parabola_blend_order);
+    CHECK(s.implicitCutFadeOrder == p.implicit_cut_fade_order);
+    CHECK(s.implicitLineOrder == 2);
+    CHECK(s.implicitParabolaOrder == 2);
+    CHECK(s.implicitCutFadeOrder == 1);
+  }
+  struct Case {
+    const char* name;
+    void (*set)(Settings&);
+    void (*library)(SurfGBS::InputParams&);
+  };
+  const Case cases[] = {
+      {"line order 1", [](Settings& s) { s.implicitLineOrder = 1; }, [](SurfGBS::InputParams& p) { p.implicit_line_blend_order = 1; }},
+      {"line order 4", [](Settings& s) { s.implicitLineOrder = 4; }, [](SurfGBS::InputParams& p) { p.implicit_line_blend_order = 4; }},
+      {"parabola order 1", [](Settings& s) { s.implicitParabolaOrder = 1; },
+       [](SurfGBS::InputParams& p) { p.implicit_parabola_blend_order = 1; }},
+      {"parabola order 5", [](Settings& s) { s.implicitParabolaOrder = 5; },
+       [](SurfGBS::InputParams& p) { p.implicit_parabola_blend_order = 5; }},
+      {"cut fade order 3",
+       [](Settings& s) {
+         s.implicitCutFade = 0.9;
+         s.implicitCutFadeOrder = 3;
+       },
+       [](SurfGBS::InputParams& p) {
+         p.implicit_cut_fade = 0.9;
+         p.implicit_cut_fade_order = 3;
+       }},
+      // (Beyond the range: the nearest end of it.)
+      {"line order 9, taken as 6", [](Settings& s) { s.implicitLineOrder = 9; },
+       [](SurfGBS::InputParams& p) { p.implicit_line_blend_order = 6; }},
+      {"cut fade order 0, taken as 1",
+       [](Settings& s) {
+         s.implicitCutFade = 0.9;
+         s.implicitCutFadeOrder = 0;
+       },
+       [](SurfGBS::InputParams& p) { p.implicit_cut_fade = 0.9; }},
+  };
+  for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Settings::LocalParameters::Implicit;
+    const auto base = Evaluator().evaluate(model, settings);
+    REQUIRE(base->implicitParameters.has_value());
+    REQUIRE(base->implicitParameters->applied);
+    const double size = sizeOf(*base);
+    for (const Case& c : cases) {
+      INFO(std::string(c.name));
+      Settings changed = settings;
+      c.set(changed);
+      CHECK(changed != settings);
+      const auto e = Evaluator().evaluate(model, changed);
+      REQUIRE(e->implicitParameters.has_value());
+      CHECK(e->implicitParameters->applied);
+      SurfGBS::InputParams params;
+      params.implicit_parameters = true;
+      c.library(params);
+      const Reference expected = reference(samples::path(file), settings.resolution, params, {});
+      REQUIRE(e->surface.points.size() == expected.points.size());
+      CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+    }
+    // The line order makes another patch where the domain reaches beyond the ends of straight sides.
+    Settings other = settings;
+    other.implicitLineOrder = 4;
+    CHECK(samples::distance(Evaluator().evaluate(model, other)->surface.points, base->surface.points) > 1e-7 * size);
+    // With the harmonic parameters no order changes anything.
+    Settings harmonic = samples::settingsFor(PatchType::CurvedDomainGBS, 8), orders = harmonic;
+    orders.implicitLineOrder = 5;
+    orders.implicitParabolaOrder = 1;
+    orders.implicitCutFadeOrder = 4;
+    CHECK(samples::distance(Evaluator().evaluate(model, harmonic)->surface.points,
+                            Evaluator().evaluate(model, orders)->surface.points) == 0.0);
+  }
+}

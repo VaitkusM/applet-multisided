@@ -395,7 +395,15 @@ selected control point or control vector with its coordinates.
   takes the h-widths up gradually: just below a width of 1 a neighbour is
   cut, the piece cut off counts as a side of its own however short it is,
   and the pullback sets in in full, so that `h` jumps; with a fade both
-  come in smoothly over the widths from 1 down to 1 − fade. *s parameter* chooses what `s` of a side of the
+  come in smoothly over the widths from 1 down to 1 − fade. Under
+  *Smoothness orders*, three sliders set the order, 1 to 6, of the blends
+  in these formulas: *Line ends* (`implicitLineOrder`, 2 by default) for the
+  end of a straight side with the smooth line distance, *Parabola ends*
+  (`implicitParabolaOrder`, 2) for the end of a parabola with the algebraic
+  or the radial distance, and *Width fade* (`implicitCutFadeOrder`, 1) for
+  the fade. A blend of order k uses the step polynomial of degree 2k + 1
+  and is k times continuously differentiable where it starts and ends; a
+  higher order is smoother there and steeper in between. *s parameter* chooses what `s` of a side of the
   perimeter is: *Blended* (the default), the distance from the previous side
   over the sum of those from the previous and the next one, which is 0 and 1
   on the two neighbours but on the side itself not the parameter of its

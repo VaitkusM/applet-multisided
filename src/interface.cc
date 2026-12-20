@@ -594,6 +594,20 @@ void Multisided::patchTab() {
                               "piece cut off counts as a side of its own however short it is, and the pullback sets\n"
                               "in in full: h jumps. With a fade above 0 both come in smoothly over the widths from\n"
                               "1 down to 1 - fade; widths below that are as without. 0: off.");
+        ImGui::SeparatorText("Smoothness orders");
+        const char* const kOrderTip =
+            "A blend of order k uses the step polynomial of degree 2k + 1 and is k times continuously\n"
+            "differentiable where it starts and ends. Higher: smoother there, steeper in between.";
+        changed |= ImGui::SliderInt("Line ends", &settings_.implicitLineOrder, 1, patch::Settings::kMaxBlendOrder, "%d",
+                                    ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("The blend at the end of a straight side, with the smooth line distance (2 by default).\n%s", kOrderTip);
+        changed |= ImGui::SliderInt("Parabola ends", &settings_.implicitParabolaOrder, 1, patch::Settings::kMaxBlendOrder, "%d",
+                                    ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("The blend at the end of a parabola, with the algebraic or the radial distance (2 by default).\n%s",
+                              kOrderTip);
+        changed |= ImGui::SliderInt("Width fade##order", &settings_.implicitCutFadeOrder, 1, patch::Settings::kMaxBlendOrder, "%d",
+                                    ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("The gradual take-up of the h-widths, with a width fade above 0 (1 by default).\n%s", kOrderTip);
         static const std::vector<patch::Settings::ImplicitS> kSParameters{patch::Settings::ImplicitS::Blended,
                                                                           patch::Settings::ImplicitS::Foot,
                                                                           patch::Settings::ImplicitS::Confocal};

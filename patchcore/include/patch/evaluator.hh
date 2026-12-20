@@ -238,6 +238,17 @@ struct Settings {
   /// from 1 down to 1 - implicitCutFade; widths below that are as without.
   /// From 0 (off, the default) to 1.
   double implicitCutFade = 0.0;
+  /// Implicit parameters: the smoothness orders of the three blends, 1 to
+  /// kMaxBlendOrder (libcdgbs: `implicit_line_blend_order`,
+  /// `implicit_parabola_blend_order`, `implicit_cut_fade_order`).  A blend of
+  /// order k uses the step polynomial of degree 2k + 1 and is k times
+  /// continuously differentiable where it starts and ends.  Of the end of a
+  /// straight side with implicitSmoothLines; of the end of a parabola with
+  /// the algebraic or the radial distance; of implicitCutFade.
+  int implicitLineOrder = 2;
+  int implicitParabolaOrder = 2;
+  int implicitCutFadeOrder = 1;
+  static constexpr int kMaxBlendOrder = 6;
   /// Implicit parameters: what s of a side of the perimeter is
   /// (libcdgbs::SimpleDomain::SideParameter).  Blended: the distance from
   /// the previous side over the sum of those from the previous and the next

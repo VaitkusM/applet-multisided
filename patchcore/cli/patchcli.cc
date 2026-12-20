@@ -78,6 +78,10 @@ const char* const kUsage =
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
     "  --cut-fade <x>       with --implicit: the h-widths taken up gradually between 1 and\n"
     "                       1 - x, 0 ... 1 (default 0: off)\n"
+    "  --line-order <k>, --parabola-order <k>, --cut-fade-order <k>\n"
+    "                       with --implicit: the smoothness order, 1 ... 6, of the blend at the\n"
+    "                       end of a straight side, at the end of a parabola (alg, rad) and of\n"
+    "                       --cut-fade (defaults 2, 2, 1)\n"
     "  --foot-s             with --implicit: s of a side mixed with the parameter of its\n"
     "                       point nearest to the point (default: the blended s alone)\n"
     "  --confocal-s         ... or with the confocal parameter of a parabolic side (one\n"
@@ -220,6 +224,9 @@ int run(int argc, char** argv) {
       domain.meshAreaFactor = number(value(), arg, patch::Settings::kMinMeshArea, patch::Settings::kMaxMeshArea);
     else if (arg == "--pullback") pullback = std::atof(value().c_str());
     else if (arg == "--cut-fade") domain.implicitCutFade = number(value(), arg, 0.0, 1.0);
+    else if (arg == "--line-order") domain.implicitLineOrder = int(std::lround(number(value(), arg, 1.0, 6.0)));
+    else if (arg == "--parabola-order") domain.implicitParabolaOrder = int(std::lround(number(value(), arg, 1.0, 6.0)));
+    else if (arg == "--cut-fade-order") domain.implicitCutFadeOrder = int(std::lround(number(value(), arg, 1.0, 6.0)));
     else if (arg == "--segment-distance") domain.implicitSmoothLines = false;
     else if (arg == "--foot-s") footS = true;
     else if (arg == "--confocal-s") confocalS = true;
@@ -326,6 +333,9 @@ int run(int argc, char** argv) {
                          : footS   ? patch::Settings::ImplicitS::Foot
                                    : patch::Settings::ImplicitS::Blended;
     settings.implicitCutFade = domain.implicitCutFade;
+    settings.implicitLineOrder = domain.implicitLineOrder;
+    settings.implicitParabolaOrder = domain.implicitParabolaOrder;
+    settings.implicitCutFadeOrder = domain.implicitCutFadeOrder;
     settings.implicitSmoothLines = domain.implicitSmoothLines;
     settings.implicitArcLength = domain.implicitArcLength;
     settings.implicitBlendPower = domain.implicitBlendPower;
