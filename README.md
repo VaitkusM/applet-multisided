@@ -344,6 +344,13 @@ selected control point or control vector with its coordinates.
   here (libcdgbs by itself has them as projected):
   - *Sample by arc length* (`arcLengthSampling`): the samples of a side
     evenly by arc length, or by the parameter of its curve.
+  - *Sample holes by parameter* (`uniformHoleSampling`, off by default), for
+    a patch with holes: the holes are sampled evenly in the parameter of
+    their curves, whatever the setting above, with as many samples on every
+    side of a hole. With the implicit local parameters the `s` of a hole is
+    then the angle around it itself; without, that angle is mapped
+    piecewise linearly between the samples, which leaves a faint crease in
+    the patch on the ray from the hole through each sample.
   - *Holes* (`holePlacement`), for a patch with holes: *Fitted*, the
     default, each shifted and scaled so that the distances in the domain
     between the hole and the other loops, and across the hole, come near

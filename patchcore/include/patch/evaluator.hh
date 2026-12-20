@@ -160,6 +160,13 @@ struct Settings {
   /// The samples of a side evenly by arc length (false: by the parameter of
   /// its curve); `arclength_sampling`.
   bool arcLengthSampling = true;
+  /// The holes sampled evenly in the parameter of their curves, whatever
+  /// arcLengthSampling is, with as many samples on every side of a hole;
+  /// `uniform_hole_sampling`.  With the implicit local parameters the s of a
+  /// hole is then the angle around it itself, a smooth function; without,
+  /// that angle is mapped piecewise linearly between the samples, and the
+  /// patch has a faint crease on the ray through each.
+  bool uniformHoleSampling = false;
   /// Where the holes are in the domain (`global_inner_loop_scale`).
   /// Projected: as they project onto the patch of the perimeter.  Scaled:
   /// that, shrunk about their centroids to holeScale of their size.  Fitted:

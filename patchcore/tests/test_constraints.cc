@@ -864,6 +864,7 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
     const Settings s;
     const SurfGBS::InputParams p;
     CHECK(s.arcLengthSampling == p.arclength_sampling);
+    CHECK(s.uniformHoleSampling == p.uniform_hole_sampling);
     // (But for the holes: fitted here, as projected there.)
     CHECK(s.holePlacement == Settings::HolePlacement::Fitted);
     CHECK(p.global_inner_loop_scale == 1.0);
@@ -888,6 +889,8 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
   const Case cases[] = {
       {"by parameter", [](Settings& s) { s.arcLengthSampling = false; },
        [](SurfGBS::InputParams& p) { p.arclength_sampling = false; }, false},
+      {"holes by parameter", [](Settings& s) { s.uniformHoleSampling = true; },
+       [](SurfGBS::InputParams& p) { p.uniform_hole_sampling = true; }, true},
       {"holes scaled",
        [](Settings& s) {
          s.holePlacement = Settings::HolePlacement::Scaled;

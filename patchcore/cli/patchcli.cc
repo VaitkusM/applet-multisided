@@ -58,6 +58,9 @@ const char* const kUsage =
     "                       it curves in by this fraction of its chord, 0 ... 2 (default 0.1)\n"
     "  --no-arclength       the patches over the curved domain: the samples of the boundary\n"
     "                       by the parameter of the curves (default: by arc length)\n"
+    "  --uniform-holes      ... the holes sampled by the parameter of their curves, as many\n"
+    "                       samples on every side of a hole; with --implicit the s of a hole\n"
+    "                       is then the angle around it, without a crease at the samples\n"
     "  --holes projected|scaled|fitted  ... where the holes are in the domain (default fitted)\n"
     "  --hole-scale <x>     with --holes scaled: 0.05 ... 1 (default 0.7)\n"
     "  --fit-iterations <n>, --fit-damping <x>, --fit-step-tolerance <x>,\n"
@@ -192,6 +195,7 @@ int run(int argc, char** argv) {
     else if (arg == "--implicit") implicit = value();
     else if (arg == "--min-bulge") domain.simpleDomainMinBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
     else if (arg == "--no-arclength") domain.arcLengthSampling = false;
+    else if (arg == "--uniform-holes") domain.uniformHoleSampling = true;
     else if (arg == "--holes") {
       const std::string how = value();
       if (how != "projected" && how != "scaled" && how != "fitted") throw af::Error("--holes takes projected, scaled or fitted");
@@ -300,6 +304,7 @@ int run(int argc, char** argv) {
   settings.simpleDomainFit = domain.simpleDomainFit;
   settings.simpleDomainArcSamples = domain.simpleDomainArcSamples;
   settings.arcLengthSampling = domain.arcLengthSampling;
+  settings.uniformHoleSampling = domain.uniformHoleSampling;
   settings.holePlacement = domain.holePlacement;
   settings.holeScale = domain.holeScale;
   settings.holeFit = domain.holeFit;

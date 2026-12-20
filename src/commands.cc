@@ -174,7 +174,7 @@ Returns:
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
   simpleDomain, localParameters, implicitDistance, implicitPullback, implicitCutFade, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
   implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones) and problem (why, if they are the harmonic ones)
-  simpleDomainMinBulge, arcLengthSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
+  simpleDomainMinBulge, arcLengthSampling, uniformHoleSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
   simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
   medialTemplate: object with depth, ofPatch, views, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, where it is drawn (a list of "3d", "2d"), and how much is drawn
@@ -219,6 +219,7 @@ Returns:
         r["simpleDomain"] = settings_.simpleDomain;
         r["simpleDomainMinBulge"] = settings_.simpleDomainMinBulge;
         r["arcLengthSampling"] = settings_.arcLengthSampling;
+        r["uniformHoleSampling"] = settings_.uniformHoleSampling;
         r["holePlacement"] = kHolePlacementNames[std::size_t(settings_.holePlacement)].key;
         r["holeScale"] = settings_.holeScale;
         r["holeFit"] = {{"iterations", settings_.holeFit.iterations},
@@ -324,6 +325,7 @@ Arguments (all optional):
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
   simpleDomainMinBulge: number from 0 to 2 - simplified domain: a side becomes a parabola if it curves into the domain by at least this fraction of its chord, else the straight line between its ends (default 0.1). The measure is the distance of the parabola's middle control point from the chord, twice as far as the arc itself departs: a side as round as a half circle has about 1
   arcLengthSampling: true or false - curved domain: the samples of a side of the boundary evenly by arc length (default true), or by the parameter of its curve
+  uniformHoleSampling: true or false - curved domain with holes: the holes sampled evenly in the parameter of their curves, whatever arcLengthSampling is, with as many samples on every side of a hole (default false). With the implicit local parameters the s of a hole is then the angle around it itself; without, that angle is mapped piecewise linearly between the samples, which leaves a faint crease in the patch on the ray through each
   holePlacement: "projected", "scaled" or "fitted" - curved domain with holes: the holes where they project onto the patch of the perimeter (libcdgbs's own default), that shrunk about their centres by holeScale, or each shifted and scaled by a fit that brings the distances in the domain between the hole and the other loops, and across the hole, near those measured in space (the default here)
   holeScale: number from 0.05 to 1 - for "scaled" (default 0.7)
   holeFit: object - for "fitted", any of: iterations (integer, 0 to 10000: the most steps, default 100; 0 leaves the holes as the fit starts from them, at half their size), damping (number, 1e-9 to 1e6: what the solve starts with, default 0.001), stepTolerance and costTolerance (numbers from 0 to 1: done when a step is shorter, or lowers the cost by a smaller fraction; defaults 1e-9 and 1e-13), relative (true or false: residuals relative to the distances, default true), rotate (true or false: the holes may turn as well, default false), diameterStride (integer, 0 to 1000: the size of a hole is held by the distances across it from every n-th of its samples, default 5; 0: none)
@@ -394,6 +396,7 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
         next.simpleDomain = args.value("simpleDomain", next.simpleDomain);
         next.simpleDomainMinBulge = std::clamp(args.value("simpleDomainMinBulge", next.simpleDomainMinBulge), 0.0, kMaxMinBulge);
         next.arcLengthSampling = args.value("arcLengthSampling", next.arcLengthSampling);
+        next.uniformHoleSampling = args.value("uniformHoleSampling", next.uniformHoleSampling);
         if (args.contains("holePlacement"))
           next.holePlacement =
               parse<patch::Settings::HolePlacement>(args["holePlacement"], kHolePlacementNames, "placement of the holes");

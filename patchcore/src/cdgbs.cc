@@ -278,6 +278,7 @@ struct Input {
     params.merge_smooth_corners = false;
     // The domain.  (Everything clamped into its range: see Settings.)
     params.arclength_sampling = settings.arcLengthSampling;
+    params.uniform_hole_sampling = settings.uniformHoleSampling;
     switch (settings.holePlacement) {
       case Settings::HolePlacement::Projected: params.global_inner_loop_scale = 1.0; break;
       case Settings::HolePlacement::Scaled:

@@ -1039,6 +1039,11 @@ void Multisided::domainControls() {
   changed |= ImGui::Checkbox("Sample by arc length", &settings_.arcLengthSampling);
   ImGui::SetItemTooltip("The samples of a side of the boundary evenly by arc length.\n"
                         "Off: evenly in the parameter of its curve.");
+  changed |= ImGui::Checkbox("Sample holes by parameter", &settings_.uniformHoleSampling);
+  ImGui::SetItemTooltip("The holes are sampled evenly in the parameter of their curves, whatever the setting above,\n"
+                        "with as many samples on every side of a hole. With the implicit local parameters the s of\n"
+                        "a hole is then the angle around it itself. Off: that angle is mapped piecewise linearly\n"
+                        "between the samples, which leaves a faint crease in the patch on the ray through each.");
   changed |= slider("Mesh angle", settings_.meshMinAngle, 0.0, kMaxMeshAngle, "%.1f deg");
   ImGui::SetItemTooltip("The smallest angle of the triangles of the domain mesh (0: no bound). The samples of the\n"
                         "boundary stay as they are, so triangles at the boundary may still be worse.");
@@ -1113,6 +1118,7 @@ void Multisided::domainControls() {
   if (ImGui::Button("Defaults")) {
     const patch::Settings defaults;
     settings_.arcLengthSampling = defaults.arcLengthSampling;
+    settings_.uniformHoleSampling = defaults.uniformHoleSampling;
     settings_.meshMinAngle = defaults.meshMinAngle;
     settings_.meshAreaFactor = defaults.meshAreaFactor;
     settings_.simpleDomainMinBulge = defaults.simpleDomainMinBulge;
