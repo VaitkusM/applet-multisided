@@ -60,6 +60,10 @@ private:
   std::optional<af::File> lastFile_;
   bool lastSample_ = false;
   int mergedCorners_ = 0;
+  // How the ribbons of the file are changed at the corners when it is read
+  // (patch::compatibleCorners), and what that found.
+  bool compatibleTwists_ = false, compatibleDerivatives_ = false;
+  patch::CornerReport corners_;
   bool hasPatch_ = false;  // false: nothing, or a plain mesh / Bezier surface is shown
   patch::PatchModel model_;
   patch::Settings settings_;
@@ -236,8 +240,11 @@ private:
         // merged sides and knows nothing of the ones in the file.
         std::string note;
         const int merged = mergeSmoothCorners_ ? patch::mergeSmoothCorners(model, &note, mergeAngle_, mergeContinuity_) : 0;
+        // ... and the ribbons made to agree at the corners, if that is asked for.
+        const patch::CornerReport corners = patch::compatibleCorners(model, compatibleTwists_, compatibleDerivatives_);
         showPatch(std::move(model), file.name);
         mergedCorners_ = merged;
+        corners_ = corners;
         lastFile_ = file;
         lastSample_ = sample;
         if (!note.empty()) say(note);
@@ -296,6 +303,31 @@ private:
     }
     // (The type may not be there for the sides as read now: then the patch
     // stays as a fresh file is shown.)
+    const auto offered = patch::availableTypes(model_);
+    if (std::find(offered.begin(), offered.end(), wanted.type) != offered.end()) setSettings(wanted);
+    return true;
+  }
+
+  // Read the file of the patch again with the ribbons made to agree at the
+  // corners in their twists and derivatives, or not; as setMergeSmoothCorners().
+  bool setCompatibleCorners(bool twists, bool derivatives, bool tell) {
+    if (!lastFile_ || !hasPatch_) return false;
+    if (twists == compatibleTwists_ && derivatives == compatibleDerivatives_) return true;
+    const bool twistsBefore = compatibleTwists_, derivativesBefore = compatibleDerivatives_;
+    const af::File file = *lastFile_;
+    const bool sample = lastSample_;
+    const patch::Settings wanted = settings_;  // (the sides are the same sides: the settings per side apply)
+    compatibleTwists_ = twists;
+    compatibleDerivatives_ = derivatives;
+    try {
+      load(file, sample, false);
+    } catch (const af::Error& e) {
+      compatibleTwists_ = twistsBefore;
+      compatibleDerivatives_ = derivativesBefore;
+      error_ = e.what();
+      if (tell) say(error_);
+      return false;
+    }
     const auto offered = patch::availableTypes(model_);
     if (std::find(offered.begin(), offered.end(), wanted.type) != offered.end()) setSettings(wanted);
     return true;
@@ -775,6 +807,7 @@ private:
   // off, computed by the library, or set per side by hand.
   void hWidthControls();
   void domainControls();
+  void cornerControls();
 
   // What is drawn besides the surface.
   void showSection();

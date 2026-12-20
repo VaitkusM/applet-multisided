@@ -63,7 +63,18 @@ selected control point or control vector with its coordinates.
   side), so that the side is C2 along its length. It is the sides of the
   file where they were C2 and moves further from them than C1 does where
   they were not; sides of degree 2 along their length are joined as with
-  C1. The switch, the angle and the joints are about how the
+  C1. *Corners*, folded at the end of the Patch tab (`compatibleTwists`,
+  `compatibleDerivatives`; off by default), changes the ribbons themselves
+  where two sides meet at a corner, so that they agree there: with
+  *Compatible twists* the mixed derivatives — along the one side and
+  across the other — become the same vector, the mean of the two (one
+  control point of the second row of each ribbon moves, each giving way by
+  half); with *Compatible derivatives* the cross-derivative of each side
+  becomes the direction of the other's boundary curve. Where they
+  disagree, the derivatives of the patch at the corner depend on the
+  direction from which it is approached: its curvature, if only the twists
+  differ. The section tells how far the file is from agreeing and what was
+  moved. The switch, the angle, the joints and the corners are about how the
   file is read: changing them reads the file again, so what was edited
   since the file was opened is lost (the settings stay). The patch is the one libcdgbs
   makes when it merges the ribbons itself.

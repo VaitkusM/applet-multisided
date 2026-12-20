@@ -21,6 +21,7 @@
 #include "template_layout.hh"
 #include "scalars.hh"
 
+#include <libcdgbs/CornerCompatibility.hpp>
 #include <libcdgbs/MedialTemplate.hpp>
 #include <libcdgbs/SurfGBS.hpp>
 #include <libcdgbs/TemplatePatch.hpp>
@@ -103,6 +104,38 @@ std::vector<std::vector<af::Vec3>> boundaryCurves(const PatchModel& model, int s
       for (int i = 0; i < samples; ++i) polyline.push_back(fromGeom(curve.eval(double(i) / (samples - 1))));
     }
   return curves;
+}
+
+CornerReport compatibleCorners(PatchModel& model, bool twists, bool derivatives) {
+  CornerReport report;
+  libcdgbs::CornerCompatibilityOptions options;
+  options.twists = twists;
+  options.derivatives = derivatives;
+  for (auto& loop : model.loops) {
+    if (loop.size() < 2 || loop[0].closed) continue;
+    const bool ribbons = std::all_of(loop.begin(), loop.end(), [](const Side& side) { return side.rows.size() >= 2 && side.columns() >= 2; });
+    if (!ribbons) continue;
+    std::vector<SurfGBS::Ribbon> surfaces;
+    std::vector<std::size_t> degrees;
+    for (const Side& side : loop) {
+      surfaces.push_back(toRibbon(side));
+      degrees.push_back(side.crossDegree > 0 ? std::size_t(side.crossDegree) : SurfGBS::default_cross_degree(side.rows.size()));
+    }
+    const libcdgbs::CornerCompatibilityReport found = libcdgbs::makeCornersCompatible(surfaces, degrees, options);
+    for (const auto& corner : found.corners) {
+      if (corner.skipped) continue;
+      ++report.corners;
+      report.changed += corner.changed ? 1 : 0;
+      report.derivativeGap = std::max(report.derivativeGap, corner.derivative_gap);
+      report.twistGap = std::max(report.twistGap, corner.twist_gap);
+      report.moved = std::max({report.moved, corner.derivative_move, corner.twist_move});
+    }
+    if (found.changed() == 0) continue;
+    // (Only the second rows are changed.)
+    for (std::size_t s = 0; s < loop.size(); ++s)
+      for (std::size_t c = 0; c < loop[s].rows[1].size(); ++c) loop[s].rows[1][c] = fromGeom(surfaces[s].controlPoint(c, 1));
+  }
+  return report;
 }
 
 int mergeSmoothCorners(PatchModel& model, std::string* note, double angleTolerance, int continuity) {

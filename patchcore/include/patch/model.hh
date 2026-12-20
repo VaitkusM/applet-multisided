@@ -327,6 +327,39 @@ inline constexpr double kMaxMergeAngle = 45.0;
 int mergeSmoothCorners(PatchModel& model, std::string* note = nullptr, double angleTolerance = kMergeAngleDefault,
                        int continuity = 1);
 
+/// What compatibleCorners() found and did: over all corners of the model
+/// (where two sides of a loop meet at an angle).
+struct CornerReport {
+  int corners = 0;  ///< corners looked at
+  int changed = 0;  ///< of them, where control points were moved
+  /// The largest gaps before the change, relative to the sizes of the vectors
+  /// compared (0: they agree): between the cross-derivative of a side and the
+  /// direction of its neighbour's boundary curve, and between the twists of
+  /// the two sides.
+  double derivativeGap = 0.0, twistGap = 0.0;
+  /// The farthest a control point was moved.
+  double moved = 0.0;
+};
+
+/// Makes the ribbons that meet at a corner agree there
+/// (libcdgbs::makeCornersCompatible), by changing control points of their
+/// second rows; the boundary curves stay.
+///  - `twists`: the mixed derivatives — along the one side and across the
+///    other — become the same vector, the mean of the two: the control point
+///    next to the end of the second row of each ribbon moves, each ribbon
+///    giving way by half.
+///  - `derivatives`: the cross-derivative of each of the two sides becomes
+///    the direction of the other's boundary curve (the end points of the
+///    second rows).
+/// With neither nothing is changed and the gaps are reported.  For the sides
+/// with at least two rows, in loops that have corners; joints where the
+/// boundary turns by less than 5 degrees are not corners; twists need four
+/// control points along both sides.  Like mergeSmoothCorners() it is meant
+/// for a model as it comes from a file, after the merging: the sides are
+/// changed, and what refers to their control points as given (template
+/// points placed by hand) is not adjusted.
+CornerReport compatibleCorners(PatchModel& model, bool twists, bool derivatives);
+
 /// The types `model` can be shown as, in the order of PatchType:
 ///  - the types fromBoundaryCurves(): a single loop of 3 or more clamped
 ///    sides (only rows[0] is used; the ribbons are computed from the loop);

@@ -318,3 +318,83 @@ TEST_CASE("malformed files are reported") {
     CHECK(std::string(e.what()).find("line 3") != std::string::npos);
   }
 }
+
+TEST_CASE("compatible corners: the ribbons of a file made to agree where sides meet") {
+  // Measured only: nothing changes.
+  {
+    PatchModel model = samples::load("patch-1.mgbs");
+    const PatchModel given = model;
+    const CornerReport found = compatibleCorners(model, false, false);
+    CHECK(found.corners == 4);
+    CHECK(found.changed == 0);
+    CHECK(found.moved == 0.0);
+    CHECK(found.derivativeGap < 1e-12);  // the cross-derivatives are the directions of the neighbours
+    CHECK(found.twistGap == doctest::Approx(0.170069).epsilon(1e-4));
+    for (std::size_t s = 0; s < 4; ++s) CHECK(model.loops[0][s].rows == given.loops[0][s].rows);
+  }
+  // The twists: one control point of the second row of each ribbon at a corner moves.
+  {
+    PatchModel model = samples::load("patch-1.mgbs");
+    const PatchModel given = model;
+    const CornerReport done = compatibleCorners(model, true, false);
+    CHECK(done.corners == 4);
+    CHECK(done.changed == 4);
+    CHECK(done.moved > 1e-3);
+    const CornerReport after = compatibleCorners(model, false, false);
+    CHECK(after.twistGap < 1e-12);
+    CHECK(after.derivativeGap < 1e-12);
+    for (std::size_t s = 0; s < 4; ++s) {
+      const Side &now = model.loops[0][s], &was = given.loops[0][s];
+      CHECK(now.rows[0] == was.rows[0]);  // the boundary curve
+      REQUIRE(now.rows[1].size() == 4);
+      CHECK(now.rows[1].front() == was.rows[1].front());  // the cross-derivatives at the corners
+      CHECK(now.rows[1].back() == was.rows[1].back());
+      CHECK((now.rows[1][1] - was.rows[1][1]).norm() > 1e-6);
+      CHECK((now.rows[1][2] - was.rows[1][2]).norm() > 1e-6);
+      CHECK(now.knots == was.knots);
+      CHECK(now.crossDegree == was.crossDegree);
+    }
+    // Again: nothing left to do.
+    CHECK(compatibleCorners(model, true, false).moved < 1e-12);
+  }
+  // Derivatives and twists, on files that have neither.
+  for (const char* file : {"DoubleVB.gbs", "pd-pocket.mgbs"}) {
+    INFO(std::string(file));
+    PatchModel model = samples::load(file);
+    const PatchModel given = model;
+    const CornerReport found = compatibleCorners(model, true, true);
+    CHECK(found.corners == int(model.loops[0].size()));
+    CHECK(found.changed == found.corners);
+    CHECK(found.derivativeGap > 0.1);
+    CHECK(found.twistGap > 0.1);
+    const CornerReport after = compatibleCorners(model, false, false);
+    CHECK(after.derivativeGap < 1e-12);
+    CHECK(after.twistGap < 1e-11);
+    for (std::size_t s = 0; s < model.loops[0].size(); ++s) CHECK(model.loops[0][s].rows[0] == given.loops[0][s].rows[0]);
+  }
+  // A file whose ribbons agree is left as it is.
+  {
+    PatchModel model = samples::load("Pocket6.gbp");
+    const PatchModel given = model;
+    const CornerReport found = compatibleCorners(model, true, true);
+    CHECK(found.corners == 6);
+    CHECK(found.derivativeGap < 1e-12);
+    CHECK(found.twistGap < 1e-12);
+    CHECK(found.moved < 1e-12);
+  }
+  // Holes that became closed sides have no corners; the perimeter has.
+  {
+    PatchModel model = samples::load("threeloops.mlp");
+    const PatchModel given = model;
+    const CornerReport found = compatibleCorners(model, true, true);
+    CHECK(found.corners == 4);
+    for (std::size_t loop = 1; loop < model.loops.size(); ++loop) CHECK(model.loops[loop][0].rows == given.loops[loop][0].rows);
+  }
+  // Curves alone: no ribbons, nothing.
+  {
+    PatchModel curves = samples::load("cagd86.lop");
+    const CornerReport found = compatibleCorners(curves, true, true);
+    CHECK(found.corners == 0);
+    CHECK(found.changed == 0);
+  }
+}

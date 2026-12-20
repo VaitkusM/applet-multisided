@@ -2371,3 +2371,28 @@ TEST_CASE("sides merged C2 are evaluated like any others") {
     }
   }
 }
+
+TEST_CASE("a patch whose ribbons were made compatible at the corners is evaluated like any other") {
+  for (const char* file : {"patch-1.mgbs", "DoubleVB.gbs", "pd-pocket.mgbs"}) {
+    INFO(std::string(file));
+    const PatchModel given = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    const auto before = Evaluator().evaluate(given, settings);
+    for (const bool derivatives : {false, true}) {
+      CAPTURE(derivatives);
+      PatchModel model = given;
+      compatibleCorners(model, true, derivatives);
+      const auto after = Evaluator().evaluate(model, settings);
+      REQUIRE(after->surface.points.size() > 30);
+      bool finite = true;
+      for (const af::Vec3& p : after->surface.points) finite = finite && p.allFinite();
+      CHECK(finite);
+      // Another patch, with the same boundary curves: near the one before.
+      if (after->surface.points.size() == before->surface.points.size()) {
+        const double apart = samples::distance(after->surface.points, before->surface.points);
+        CHECK(apart > 1e-9 * sizeOf(*before));
+        CHECK(apart < 0.3 * sizeOf(*before));
+      }
+    }
+  }
+}

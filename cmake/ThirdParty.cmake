@@ -130,7 +130,7 @@ ams_third_party(ams_libcdgbs "${AMS_EXTERN}/libcdgbs/src"
   INCLUDE "${AMS_EXTERN}/libcdgbs/include"
   FORCE_INCLUDE vector numeric iomanip
   SOURCES
-    BaseRefinement.cpp ConstrainedRibbon.cpp EvalBiharmonic.cpp GeomUtil.cpp
+    BaseRefinement.cpp ConstrainedRibbon.cpp CornerCompatibility.cpp EvalBiharmonic.cpp GeomUtil.cpp
     LocalParameterization.cpp LoopFlattener.cpp MatrixUtil.cpp MedialTemplate.cpp Mesh.cpp
     PeriodicBSpline.cpp PeriodicRibbon.cpp ReadCGB.cpp ReadGBP.cpp ReadGBS.cpp ReadMGBS.cpp
     ReadMLP.cpp ReadNGBS.cpp RibbonConstraints.cpp SimpleDomain.cpp SimpleDomainParameters.cpp

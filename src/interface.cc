@@ -687,6 +687,7 @@ void Multisided::patchTab() {
     if (changed) evaluate(patch::Change::Everything);
     hWidthControls();
     domainControls();
+    cornerControls();
   }
 
   // The S-patch the net is turned into.
@@ -1056,6 +1057,37 @@ void Multisided::hWidthControls() {
 // How the domain is generated: the samples of the boundary, the place of the
 // holes, the mesh.  Folded by default: the values are the library's own and
 // seldom need a change.
+// How the ribbons of the file are made to agree at the corners: at the end of
+// the Patch tab, folded.
+void Multisided::cornerControls() {
+  if (!ImGui::CollapsingHeader("Corners")) return;
+  ImGui::PushID("corners");
+  ImGui::BeginDisabled(!lastFile_.has_value());
+  bool twists = compatibleTwists_, derivatives = compatibleDerivatives_;
+  if (ImGui::Checkbox("Compatible twists", &twists)) setCompatibleCorners(twists, compatibleDerivatives_, true);
+  ImGui::SetItemTooltip("Change the ribbons that meet at a corner so that their twists there -- the mixed\n"
+                        "derivative along the one side and across the other -- are the same vector, the mean of\n"
+                        "the two: one control point of the second row of each ribbon moves, each giving way by\n"
+                        "half. Without it the curvature of the patch at a corner depends on the direction from\n"
+                        "which the corner is approached. Changing this reads the file again: what was edited\n"
+                        "since it was opened is lost.");
+  if (ImGui::Checkbox("Compatible derivatives", &derivatives)) setCompatibleCorners(compatibleTwists_, derivatives, true);
+  ImGui::SetItemTooltip("Change the ribbons so that the cross-derivative of each of the two sides at a corner is\n"
+                        "the direction of the other's boundary curve (the end points of the second rows are set).\n"
+                        "Equal twists only describe one surface where this holds too. (Scalar functions alpha\n"
+                        "and beta can make it hold as well, without changing the ribbons.) Reads the file again.");
+  ImGui::EndDisabled();
+  if (corners_.corners > 0) {
+    ImGui::TextWrapped("As given, at %d corners: derivatives off by %.0f %%, twists by %.0f %%.%s", corners_.corners,
+                       100.0 * corners_.derivativeGap, 100.0 * corners_.twistGap,
+                       corners_.changed > 0 ? "" : " Nothing was changed.");
+    if (corners_.changed > 0) ImGui::TextWrapped("%d changed; control points moved by up to %.3g.", corners_.changed, corners_.moved);
+  } else {
+    ImGui::TextWrapped("The patch has no corners of ribbons.");
+  }
+  ImGui::PopID();
+}
+
 void Multisided::domainControls() {
   if (!ImGui::CollapsingHeader("Domain generation")) return;
   ImGui::PushID("domain generation");

@@ -167,6 +167,8 @@ Returns:
   mergeSmoothCorners: true or false - as patch.set takes it
   mergeAngle: number - as patch.set takes it, in degrees
   mergeContinuity: "c0", "c1" or "c2" - as patch.set takes it
+  compatibleTwists, compatibleDerivatives: true or false - as patch.set takes them
+  corners: object - the corners of the ribbons as the file has them: count (corners looked at), derivativeGap and twistGap (how far the cross-derivatives are from the directions of the neighbouring curves, and the twists from each other, at worst; relative, 0: they agree), changed (corners where control points were moved) and moved (the farthest a control point was moved)
   mergedCorners: integer - how many sides fewer the patch has because smooth corners were merged when its file was read
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
   hWidthMode: "off", "automatic", "knotSpans" or "manual" - how they are set: what patch.set takes as hWidths
@@ -205,6 +207,13 @@ Returns:
         r["mergeAngle"] = mergeAngle_;
         r["mergeContinuity"] = mergeContinuity_ == 0 ? "c0" : mergeContinuity_ == 1 ? "c1" : "c2";
         r["mergedCorners"] = mergedCorners_;
+        r["compatibleTwists"] = compatibleTwists_;
+        r["compatibleDerivatives"] = compatibleDerivatives_;
+        r["corners"] = {{"count", corners_.corners},
+                        {"changed", corners_.changed},
+                        {"derivativeGap", corners_.derivativeGap},
+                        {"twistGap", corners_.twistGap},
+                        {"moved", corners_.moved}};
         r["vertices"] = evaluation_->surface.points.size();
         r["triangles"] = evaluation_->surface.triangles.size();
         r["handles"] = controls_->patchHandles().size();
@@ -326,6 +335,8 @@ Arguments (all optional):
   mergeSmoothCorners: true or false - how files of ribbons are read: sides that join smoothly as ONE side and a hole without a corner as one closed side (default true). Changing it reads the file of the patch again FIRST - what was edited since it was opened is lost - and the other arguments apply to the patch as read
   mergeAngle: number from 0 to 45 - for mergeSmoothCorners: two sides join smoothly if the boundary turns by less than this angle at their corner, in degrees (default 5; 0: nothing is merged). Changing it reads the file again likewise
   mergeContinuity: "c0", "c1" or "c2" - for mergeSmoothCorners: how the sides are joined at a merged corner. "c1" (default): the control points at the joint are dropped and the side is C1 along its length; it is the sides of the file only if they were C1 there, otherwise near them (a kink is smoothed away, a joint of unequal tangents moves). "c0": every control point is kept and the side is exactly the sides of the file, with a crease in the patch across the joint. Changing it reads the file again likewise "c2": as "c1", and then the two columns of control points next to the joint become one (the joint knot removed once more; the new column is the mean of what the removal gives from either side), so that the side is C2 along its length: the sides of the file where they were C2, otherwise near them, and further from them than with "c1"; sides of degree 2 along their length are joined as with "c1"
+  compatibleTwists: true or false - how files of ribbons are read: the ribbons that meet at a corner are changed so that their twists there (the mixed derivative along the one side and across the other) are the same vector, the mean of the two; one control point of the second row of each ribbon moves, each giving way by half (default false). Without it the curvature of the patch at a corner depends on the direction of approach. Changing it reads the file again, as mergeSmoothCorners does
+  compatibleDerivatives: true or false - likewise: the cross-derivative of each of the two sides at a corner becomes the direction of the other's boundary curve; the end points of the second rows are set (default false). Equal twists only describe one surface where this holds too
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
   simpleDomainMinBulge: number from 0 to 2 - simplified domain: a side becomes a parabola if it curves into the domain by at least this fraction of its chord, else the straight line between its ends (default 0.1). The measure is the distance of the parabola's middle control point from the chord, twice as far as the arc itself departs: a side as round as a half circle has about 1
   arcLengthSampling: true or false - curved domain: the samples of a side of the boundary evenly by arc length (default true), or by the parameter of its curve
@@ -390,6 +401,17 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           if (merge != mergeSmoothCorners_ || angle != mergeAngle_ || c1 != mergeContinuity_) {
             if (!lastFile_) throw af::Error("there is no file to read again");
             if (!setMergeSmoothCorners(merge, angle, c1, false)) throw af::Error(error_);
+          }
+        }
+        if (args.contains("compatibleTwists") || args.contains("compatibleDerivatives")) {
+          if ((args.contains("compatibleTwists") && !args["compatibleTwists"].is_boolean()) ||
+              (args.contains("compatibleDerivatives") && !args["compatibleDerivatives"].is_boolean()))
+            throw af::Error("compatibleTwists and compatibleDerivatives are true or false");
+          const bool twists = args.value("compatibleTwists", compatibleTwists_);
+          const bool derivatives = args.value("compatibleDerivatives", compatibleDerivatives_);
+          if (twists != compatibleTwists_ || derivatives != compatibleDerivatives_) {
+            if (!lastFile_) throw af::Error("there is no file to read again");
+            if (!setCompatibleCorners(twists, derivatives, false)) throw af::Error(error_);
           }
         }
         // Read everything first: a bad request must change nothing.
