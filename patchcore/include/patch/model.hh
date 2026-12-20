@@ -316,8 +316,16 @@ inline constexpr double kMaxMergeAngle = 45.0;
 /// Returns the number of sides the model has fewer now (0: nothing was
 /// merged, and the model is untouched) — or, if only a single side was
 /// closed, 1.
+///
+/// `continuity`: how the sides are joined, 0, 1 or 2 (libcdgbs's
+/// `merge_continuity`; other values count as the nearer).  0: every control
+/// point is kept.  1: the control points at the joint are dropped, and the
+/// side is C1 along its length.  2: as 1, and the two columns next to the
+/// joint become one (the joint knot removed once more, the new column the
+/// mean of what the removal gives from either side), so that the side is
+/// C2; sides of degree 2 along their length are joined as with 1.
 int mergeSmoothCorners(PatchModel& model, std::string* note = nullptr, double angleTolerance = kMergeAngleDefault,
-                       bool c1 = true);
+                       int continuity = 1);
 
 /// The types `model` can be shown as, in the order of PatchType:
 ///  - the types fromBoundaryCurves(): a single loop of 3 or more clamped

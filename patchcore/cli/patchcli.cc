@@ -48,6 +48,8 @@ const char* const kUsage =
     "  --c0-merge           keep the control points at the merged corners: the sides as\n"
     "                       given, with a crease across the joint (default: C1, the\n"
     "                       column at the joint dropped)\n"
+    "  --c2-merge           join the merged sides C2: as C1, and the two columns next to a\n"
+    "                       joint become one (sides of degree 2: as C1)\n"
     "  --no-merge           read every ribbon of the file as a side (default: sides that\n"
     "                       join smoothly are read as one, a hole without a corner as\n"
     "                       one closed side)\n"
@@ -176,7 +178,7 @@ int run(int argc, char** argv) {
     }
     return x;
   };
-  bool mergeC1 = true;
+  int mergeContinuity = 1;
   bool footS = false, confocalS = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -196,7 +198,8 @@ int run(int argc, char** argv) {
     else if (arg == "--hwidths") hWidths = value();
     else if (arg == "--simple-domain") simpleDomain = true;
     else if (arg == "--no-merge") merge = false;
-    else if (arg == "--c0-merge") mergeC1 = false;
+    else if (arg == "--c0-merge") mergeContinuity = 0;
+    else if (arg == "--c2-merge") mergeContinuity = 2;
     else if (arg == "--merge-angle") mergeAngle = std::atof(value().c_str());
     else if (arg == "--implicit") implicit = value();
     else if (arg == "--min-bulge") domain.simpleDomainMinBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
@@ -258,7 +261,7 @@ int run(int argc, char** argv) {
   patch::PatchModel model = patch::load(data, af::formatOf(file));
   std::string mergeNote;
   if (!(mergeAngle >= 0 && mergeAngle <= patch::kMaxMergeAngle)) throw af::Error("--merge-angle takes a number from 0 to 45");
-  const int mergedCorners = merge ? patch::mergeSmoothCorners(model, &mergeNote, mergeAngle, mergeC1) : 0;
+  const int mergedCorners = merge ? patch::mergeSmoothCorners(model, &mergeNote, mergeAngle, mergeContinuity) : 0;
 
 
   patch::Settings settings = patch::defaults(model);

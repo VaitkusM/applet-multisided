@@ -57,7 +57,13 @@ selected control point or control vector with its coordinates.
   smoothed away, and a joint of unequal tangents moves a little, in the
   second row too. **C0** keeps every control point: the side is exactly the
   sides of the file, kink and all, and the patch has a crease running in
-  from the joint. The switch, the angle and the joints are about how the
+  from the joint. **C2** goes one step beyond C1: the two columns of control
+  points next to the joint become one (the joint knot is removed once more,
+  and the new column is the mean of what the removal gives from either
+  side), so that the side is C2 along its length. It is the sides of the
+  file where they were C2 and moves further from them than C1 does where
+  they were not; sides of degree 2 along their length are joined as with
+  C1. The switch, the angle and the joints are about how the
   file is read: changing them reads the file again, so what was edited
   since the file was opened is lost (the settings stay). The patch is the one libcdgbs
   makes when it merges the ribbons itself.

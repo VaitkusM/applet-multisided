@@ -174,6 +174,52 @@ TEST_CASE("smooth corners are merged in the model, once, when a file is read") {
       CHECK(holes.loops[l][0].columns() == 4 * holes.loops[l][0].degree);
     }
   }
+  // Merged C2: the two columns next to a joint become one, the mean of what
+  // the removal of the joint's knot gives from either side -- for these
+  // cubics at equal speeds, of 2 a2 - a1 and 2 b1 - b2.
+  {
+    const PatchModel raw = samples::loadRaw("pd-pocket.mgbs");
+    PatchModel twice = raw;
+    CHECK(mergeSmoothCorners(twice, nullptr, kMergeAngleDefault, 2) == 2);
+    REQUIRE(twice.loops[0].size() == 6);
+    const Side& side = twice.loops[0][1];
+    CHECK(side.segments == 3);
+    CHECK(side.degree == 3);
+    CHECK(side.knots == std::vector<double>{0, 0, 0, 0, 1.0 / 3, 2.0 / 3, 1, 1, 1, 1});
+    REQUIRE(side.columns() == 6);
+    const auto& a = raw.loops[0][1].rows;
+    const auto& b = raw.loops[0][2].rows;
+    const auto& c = raw.loops[0][3].rows;
+    for (std::size_t r = 0; r < side.rows.size(); ++r) {
+      CHECK((side.rows[r][0] - a[r][0]).norm() < 1e-12);
+      CHECK((side.rows[r][1] - a[r][1]).norm() < 1e-12);
+      CHECK((side.rows[r][2] - ((2 * a[r][2] - a[r][1]) + (2 * b[r][1] - b[r][2])) / 2).norm() < 1e-12);
+      CHECK((side.rows[r][3] - ((2 * b[r][2] - b[r][1]) + (2 * c[r][1] - c[r][2])) / 2).norm() < 1e-12);
+      CHECK((side.rows[r][4] - c[r][2]).norm() < 1e-12);
+      CHECK((side.rows[r][5] - c[r][3]).norm() < 1e-12);
+    }
+    // The other sides are those of the C1 form.
+    for (std::size_t s = 0; s < 6; ++s) {
+      if (s == 1) continue;
+      CHECK(twice.loops[0][s].knots == pocket.loops[0][s].knots);
+      CHECK(twice.loops[0][s].columns() == pocket.loops[0][s].columns());
+    }
+    // Holes that become closed sides: two columns for every joint fewer than with C0.
+    PatchModel holes = samples::loadRaw("threeloops.mlp");
+    CHECK(mergeSmoothCorners(holes, nullptr, kMergeAngleDefault, 2) == 6);
+    for (std::size_t l = 1; l < 3; ++l) {
+      REQUIRE(holes.loops[l].size() == 1);
+      CHECK(holes.loops[l][0].closed);
+      REQUIRE(holes.loops[l][0].degree >= 3);
+      CHECK(holes.loops[l][0].columns() == 4 * (holes.loops[l][0].degree - 2));
+    }
+    // A continuity beyond the range counts as the nearer end of it.
+    PatchModel beyond = raw, below = raw;
+    CHECK(mergeSmoothCorners(beyond, nullptr, kMergeAngleDefault, 5) == 2);
+    CHECK(beyond.loops[0][1].knots == side.knots);
+    CHECK(mergeSmoothCorners(below, nullptr, kMergeAngleDefault, -1) == 2);
+    CHECK(below.loops[0][1].columns() == 10);
+  }
   // Template points placed by hand belonged to the sides of the file.
   PatchModel placed = samples::loadRaw("pd-pocket.mgbs");
   placed.templatePoints[{0, 2, 1}] = af::Vec3(1, 2, 3);

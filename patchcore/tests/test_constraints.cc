@@ -1379,7 +1379,7 @@ TEST_CASE("constraints: sides merged at smooth corners") {
     CHECK(c0->constraints[1].vectors.size() == 10);  // the scalars may have a kink where the side has one
     const Reference expected = reference(samples::path("pd-pocket.mgbs"), settings.resolution, [] {
       SurfGBS::InputParams params;
-      params.c1_merge = false;
+      params.merge_continuity = 0;
       return params;
     }(), {});
     CHECK(samples::distance(c0->surface.points, expected.points) < 1e-9 * size);
@@ -2292,5 +2292,82 @@ TEST_CASE("implicit parameters: the smoothness orders of the blends") {
     orders.implicitCutFadeOrder = 4;
     CHECK(samples::distance(Evaluator().evaluate(model, harmonic)->surface.points,
                             Evaluator().evaluate(model, orders)->surface.points) == 0.0);
+  }
+}
+
+TEST_CASE("sides merged C2 are evaluated like any others") {
+  for (const char* file : {"pd-pocket.mgbs", "threeloops.mlp"}) {
+    INFO(std::string(file));
+    PatchModel c1 = samples::loadRaw(file), c2 = c1;
+    REQUIRE(mergeSmoothCorners(c1, nullptr, kMergeAngleDefault, 1) > 0);
+    REQUIRE(mergeSmoothCorners(c2, nullptr, kMergeAngleDefault, 2) > 0);
+    REQUIRE(c1.loops.size() == c2.loops.size());
+    for (const bool implicit : {false, true}) {
+      CAPTURE(implicit);
+      Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+      if (implicit) settings.localParameters = Settings::LocalParameters::Implicit;
+      const auto first = Evaluator().evaluate(c1, settings);
+      const auto second = Evaluator().evaluate(c2, settings);
+      REQUIRE(first->surface.points.size() > 30);
+      REQUIRE(second->surface.points.size() > 30);
+      const double size = sizeOf(*first);
+      bool finite = true;
+      for (const af::Vec3& p : second->surface.points) finite = finite && std::isfinite(p.x()) && std::isfinite(p.y()) && std::isfinite(p.z());
+      CHECK(finite);
+      CHECK(second->warning.find("failed") == std::string::npos);
+      // The same patch but for the joints: near the C1 one, and not it.
+      // (Point by point from the nearest point of the other: the two
+      // domains are meshed apart, their vertices do not correspond.)
+      double apart = 0.0;
+      for (const af::Vec3& p : second->surface.points) {
+        double nearest = std::numeric_limits<double>::max();
+        for (const af::Vec3& q : first->surface.points) nearest = std::min(nearest, (p - q).norm());
+        apart = std::max(apart, nearest);
+      }
+      CAPTURE(apart);
+      CHECK(apart < 0.05 * size);
+      // And it is the patch libcdgbs makes of the file with C2 joints.  (As
+      // direct::prepare does it, but for the edge length: the resolution
+      // stands for the mean length of the sides as they are merged, per
+      // side of the file, and the C2 form has moved them a little.)
+      {
+        const Quiet quiet;
+        SurfGBS::InputParams params;
+        params.merge_continuity = 2;
+        params.implicit_parameters = implicit;
+        params.deform_value = 0.5;
+        params.global_inner_loop_scale = 0.0;
+        SurfGBS merged, plain;
+        REQUIRE(direct::read(merged, samples::path(file), params));
+        SurfGBS::InputParams unmerged;
+        unmerged.merge_smooth_corners = false;
+        REQUIRE(direct::read(plain, samples::path(file), unmerged));
+        double length = 0;
+        std::size_t count = 0;
+        for (const auto& loop : merged.ribbons)
+          for (const auto& ribbon : loop) {
+            Geometry::PointVector row;
+            for (std::size_t c = 0; c < ribbon.numControlPoints()[0]; ++c) row.push_back(ribbon.controlPoint(c, 0));
+            length += Geometry::BSCurve(ribbon.basisU().degree(), ribbon.basisU().knots(), row).arcLength(0, 1);
+          }
+        for (const auto& loop : plain.ribbons) count += loop.size();
+        params.target_length = length / double(count) / settings.resolution;
+        SurfGBS surf;
+        REQUIRE(direct::read(surf, samples::path(file), params));
+        surf.compute_domain_boundary();
+        for (auto& loop : surf.domain_boundary_curves)
+          for (auto& side : loop)
+            for (Eigen::Vector3d& p : side) p = p.cast<float>().cast<double>();
+        surf.compute_domain_mesh();
+        REQUIRE(surf.compute_local_parameters());
+        surf.compute_blend_functions();
+        REQUIRE(surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS));
+        const std::vector<af::Vec3> expected = direct::surfacePoints(surf);
+        REQUIRE(second->surface.points.size() == expected.size());
+        CHECK(samples::distance(second->surface.points, expected) < 1e-9 * size);
+      }
+      CHECK((second->surface.points.size() != first->surface.points.size() ||
+             samples::distance(first->surface.points, second->surface.points) > 1e-9 * size));
+    }
   }
 }

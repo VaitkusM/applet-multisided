@@ -166,7 +166,7 @@ Returns:
   controlNets: "none", "boundary" or "full" - how much of the control nets is shown, as patch.show takes it
   mergeSmoothCorners: true or false - as patch.set takes it
   mergeAngle: number - as patch.set takes it, in degrees
-  mergeContinuity: "c1" or "c0" - as patch.set takes it
+  mergeContinuity: "c0", "c1" or "c2" - as patch.set takes it
   mergedCorners: integer - how many sides fewer the patch has because smooth corners were merged when its file was read
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
   hWidthMode: "off", "automatic", "knotSpans" or "manual" - how they are set: what patch.set takes as hWidths
@@ -203,7 +203,7 @@ Returns:
         r["sides"] = sideCount(*evaluation_);
         r["mergeSmoothCorners"] = mergeSmoothCorners_;
         r["mergeAngle"] = mergeAngle_;
-        r["mergeContinuity"] = mergeC1_ ? "c1" : "c0";
+        r["mergeContinuity"] = mergeContinuity_ == 0 ? "c0" : mergeContinuity_ == 1 ? "c1" : "c2";
         r["mergedCorners"] = mergedCorners_;
         r["vertices"] = evaluation_->surface.points.size();
         r["triangles"] = evaluation_->surface.triangles.size();
@@ -325,7 +325,7 @@ Arguments (all optional):
   parameterization: "bilinear", "barycentric", "meanValue", "interconnected", "parallel" or "constrainedBarycentric" - as far as the type has it
   mergeSmoothCorners: true or false - how files of ribbons are read: sides that join smoothly as ONE side and a hole without a corner as one closed side (default true). Changing it reads the file of the patch again FIRST - what was edited since it was opened is lost - and the other arguments apply to the patch as read
   mergeAngle: number from 0 to 45 - for mergeSmoothCorners: two sides join smoothly if the boundary turns by less than this angle at their corner, in degrees (default 5; 0: nothing is merged). Changing it reads the file again likewise
-  mergeContinuity: "c1" or "c0" - for mergeSmoothCorners: how the sides are joined at a merged corner. "c1" (default): the control points at the joint are dropped and the side is C1 along its length; it is the sides of the file only if they were C1 there, otherwise near them (a kink is smoothed away, a joint of unequal tangents moves). "c0": every control point is kept and the side is exactly the sides of the file, with a crease in the patch across the joint. Changing it reads the file again likewise
+  mergeContinuity: "c0", "c1" or "c2" - for mergeSmoothCorners: how the sides are joined at a merged corner. "c1" (default): the control points at the joint are dropped and the side is C1 along its length; it is the sides of the file only if they were C1 there, otherwise near them (a kink is smoothed away, a joint of unequal tangents moves). "c0": every control point is kept and the side is exactly the sides of the file, with a crease in the patch across the joint. Changing it reads the file again likewise "c2": as "c1", and then the two columns of control points next to the joint become one (the joint knot removed once more; the new column is the mean of what the removal gives from either side), so that the side is C2 along its length: the sides of the file where they were C2, otherwise near them, and further from them than with "c1"; sides of degree 2 along their length are joined as with "c1"
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
   simpleDomainMinBulge: number from 0 to 2 - simplified domain: a side becomes a parabola if it curves into the domain by at least this fraction of its chord, else the straight line between its ends (default 0.1). The measure is the distance of the parabola's middle control point from the chord, twice as far as the arc itself departs: a side as round as a half circle has about 1
   arcLengthSampling: true or false - curved domain: the samples of a side of the boundary evenly by arc length (default true), or by the parameter of its curve
@@ -379,13 +379,15 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           const bool merge = args.value("mergeSmoothCorners", mergeSmoothCorners_);
           const double angle = args.value("mergeAngle", mergeAngle_);
           if (!(angle >= 0.0 && angle <= patch::kMaxMergeAngle)) throw af::Error("mergeAngle is a number from 0 to 45");
-          bool c1 = mergeC1_;
+          int c1 = mergeContinuity_;
           if (args.contains("mergeContinuity")) {
+            if (!args["mergeContinuity"].is_string()) throw af::Error("mergeContinuity is \"c0\", \"c1\" or \"c2\"");
             const std::string continuity = args["mergeContinuity"].get<std::string>();
-            if (continuity != "c1" && continuity != "c0") throw af::Error("mergeContinuity is \"c1\" or \"c0\"");
-            c1 = continuity == "c1";
+            if (continuity != "c0" && continuity != "c1" && continuity != "c2")
+              throw af::Error("mergeContinuity is \"c0\", \"c1\" or \"c2\"");
+            c1 = continuity[1] - '0';
           }
-          if (merge != mergeSmoothCorners_ || angle != mergeAngle_ || c1 != mergeC1_) {
+          if (merge != mergeSmoothCorners_ || angle != mergeAngle_ || c1 != mergeContinuity_) {
             if (!lastFile_) throw af::Error("there is no file to read again");
             if (!setMergeSmoothCorners(merge, angle, c1, false)) throw af::Error(error_);
           }

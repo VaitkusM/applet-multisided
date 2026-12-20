@@ -55,7 +55,7 @@ private:
   // value while that is being dragged (the file is read again on release).
   double mergeAngle_ = patch::kMergeAngleDefault;
   // Merged C1 (the column at a joint dropped) or C0 (every column kept).
-  bool mergeC1_ = true;
+  int mergeContinuity_ = 1;  // 0, 1 or 2: C0, C1 or C2 joints
   std::optional<double> mergeAngleEdit_;
   std::optional<af::File> lastFile_;
   bool lastSample_ = false;
@@ -235,7 +235,7 @@ private:
         // Smooth corners are merged here, once: all that follows has the
         // merged sides and knows nothing of the ones in the file.
         std::string note;
-        const int merged = mergeSmoothCorners_ ? patch::mergeSmoothCorners(model, &note, mergeAngle_, mergeC1_) : 0;
+        const int merged = mergeSmoothCorners_ ? patch::mergeSmoothCorners(model, &note, mergeAngle_, mergeContinuity_) : 0;
         showPatch(std::move(model), file.name);
         mergedCorners_ = merged;
         lastFile_ = file;
@@ -262,15 +262,17 @@ private:
   // if the file cannot be shown that way (error_ says why; `tell`: also said).
   // (Nothing is read if nothing would change: the angle and the continuity
   // alone, without merging, are only kept.)
-  bool setMergeSmoothCorners(bool merge, double angle, bool c1, bool tell) {
+  bool setMergeSmoothCorners(bool merge, double angle, int continuity, bool tell) {
+    continuity = std::clamp(continuity, 0, 2);
     if (!lastFile_ || !hasPatch_) return false;
     angle = std::clamp(angle, 0.0, patch::kMaxMergeAngle);
-    if (merge == mergeSmoothCorners_ && ((angle == mergeAngle_ && c1 == mergeC1_) || !merge)) {
+    if (merge == mergeSmoothCorners_ && ((angle == mergeAngle_ && continuity == mergeContinuity_) || !merge)) {
       mergeAngle_ = angle;
-      mergeC1_ = c1;
+      mergeContinuity_ = continuity;
       return true;
     }
-    const bool mergeBefore = mergeSmoothCorners_, c1Before = mergeC1_;
+    const bool mergeBefore = mergeSmoothCorners_;
+    const int continuityBefore = mergeContinuity_;
     const double angleBefore = mergeAngle_;
     const af::File file = *lastFile_;
     const bool sample = lastSample_;
@@ -281,13 +283,13 @@ private:
     wanted.hWidthValues.clear();
     mergeSmoothCorners_ = merge;
     mergeAngle_ = angle;
-    mergeC1_ = c1;
+    mergeContinuity_ = continuity;
     try {
       load(file, sample, false);
     } catch (const af::Error& e) {
       mergeSmoothCorners_ = mergeBefore;
       mergeAngle_ = angleBefore;
-      mergeC1_ = c1Before;
+      mergeContinuity_ = continuityBefore;
       error_ = e.what();
       if (tell) say(error_);
       return false;
