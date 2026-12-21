@@ -40,27 +40,35 @@ endfunction()
 patchcore_program(patchcli cli/patchcli.cc)
 
 # The tests compare against the libraries used directly, so they link them too.
-patchcore_program(patchcore_tests
-  tests/main.cc
-  tests/test_biharmonic.cc
-  tests/test_biharmonic_spatch.cc
-  tests/test_constraints.cc
-  tests/test_formats.cc
-  tests/test_groups.cc
-  tests/test_hybrid_gb.cc
-  tests/test_model.cc
-  tests/test_more_transfinite.cc
-  tests/test_evaluation.cc
-  tests/test_reference.cc
-  tests/test_ribbons.cc
-  tests/test_sides.cc
-  tests/test_spatch.cc
-  tests/test_template.cc
-  tests/test_template_layout.cc)
+set(patchcore_test_files
+  biharmonic
+  biharmonic_spatch
+  constraints
+  formats
+  groups
+  hybrid_gb
+  model
+  more_transfinite
+  evaluation
+  reference
+  ribbons
+  sides
+  spatch
+  template
+  template_layout)
+set(patchcore_test_sources tests/main.cc)
+foreach(file IN LISTS patchcore_test_files)
+  list(APPEND patchcore_test_sources tests/test_${file}.cc)
+endforeach()
+patchcore_program(patchcore_tests ${patchcore_test_sources})
 # (test_template_layout.cc tests what is internal: src/template_layout.hh.)
 target_include_directories(patchcore_tests PRIVATE src)
 target_link_libraries(patchcore_tests PRIVATE
   doctest::doctest ams_transfinite_utils ams_libcdgbs)
 target_compile_definitions(patchcore_tests PRIVATE
   PATCH_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
-add_test(NAME patchcore COMMAND patchcore_tests)
+# One test per source file, so that `ctest -j` runs them side by side: the suite is many
+# cases of a second or so, a minute in a row.  (All of them in one go: run patchcore_tests.)
+foreach(file IN LISTS patchcore_test_files)
+  add_test(NAME patchcore.${file} COMMAND patchcore_tests "--source-file=*test_${file}.cc")
+endforeach()

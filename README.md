@@ -608,11 +608,11 @@ the Emscripten SDK the framework pins (`extern/applet-framework/tools/setup-emsd
 git clone https://github.com/VaitkusM/applet-multisided && cd applet-multisided
 git submodule update --init          # NOT --recursive: nested submodules are not used
 
-cmake --preset native && cmake --build --preset native && ctest --preset native
+cmake --preset native && cmake --build --preset native && ctest --preset native -j 8
 ./build/native/applet-multisided
 
 source extern/applet-framework/tools/env.sh
-cmake --preset web && cmake --build --preset web && ctest --preset web
+cmake --preset web && cmake --build --preset web && ctest --preset web -j 8
 python3 -m http.server -d build/web/dist/applet-multisided 8000
 ```
 
