@@ -328,7 +328,9 @@ TEST_CASE("compatible corners: the ribbons of a file made to agree where sides m
     CHECK(found.corners == 4);
     CHECK(found.changed == 0);
     CHECK(found.moved == 0.0);
-    CHECK(found.derivativeGap < 1e-12);  // the cross-derivatives are the directions of the neighbours
+    CHECK(found.directionGap < 1e-9);  // the cross-derivatives point along the neighbours' curves
+    CHECK(found.rateMin == doctest::Approx(1.0).epsilon(1e-9));  // ... and are as long as their tangents
+    CHECK(found.rateMax == doctest::Approx(1.0).epsilon(1e-9));
     CHECK(found.twistGap == doctest::Approx(0.170069).epsilon(1e-4));
     for (std::size_t s = 0; s < 4; ++s) CHECK(model.loops[0][s].rows == given.loops[0][s].rows);
   }
@@ -342,7 +344,7 @@ TEST_CASE("compatible corners: the ribbons of a file made to agree where sides m
     CHECK(done.moved > 1e-3);
     const CornerReport after = compatibleCorners(model, false, false);
     CHECK(after.twistGap < 1e-12);
-    CHECK(after.derivativeGap < 1e-12);
+    CHECK(after.directionGap < 1e-9);
     for (std::size_t s = 0; s < 4; ++s) {
       const Side &now = model.loops[0][s], &was = given.loops[0][s];
       CHECK(now.rows[0] == was.rows[0]);  // the boundary curve
@@ -355,22 +357,49 @@ TEST_CASE("compatible corners: the ribbons of a file made to agree where sides m
       CHECK(now.crossDegree == was.crossDegree);
     }
     // Again: nothing left to do.
-    CHECK(compatibleCorners(model, true, false).moved < 1e-12);
+    CHECK(compatibleCorners(model, true, false).moved == 0.0);
   }
-  // Derivatives and twists, on files that have neither.
-  for (const char* file : {"DoubleVB.gbs", "pd-pocket.mgbs"}) {
-    INFO(std::string(file));
-    PatchModel model = samples::load(file);
+  // Ribbons that reach only part of the way along their neighbours agree as they are: the
+  // length of a cross-derivative is a rate, not a condition.  (To the digits of the file.)
+  {
+    PatchModel model = samples::load("DoubleVB.gbs");
+    const PatchModel given = model;
+    const CornerReport found = compatibleCorners(model, true, true);
+    CHECK(found.corners == 8);
+    CHECK(found.directionGap < 1e-3);
+    CHECK(found.twistGap < 1e-4);
+    CHECK(found.rateMin == doctest::Approx(0.3823).epsilon(1e-3));
+    CHECK(found.rateMax == doctest::Approx(0.6177).epsilon(1e-3));
+    double extent = 0.0, moved = 0.0;
+    for (std::size_t s = 0; s < 8; ++s)
+      for (std::size_t c = 0; c < given.loops[0][s].rows[1].size(); ++c) {
+        extent = std::max(extent, (given.loops[0][s].rows[0][c] - given.loops[0][0].rows[0][0]).norm());
+        moved = std::max(moved, (model.loops[0][s].rows[1][c] - given.loops[0][s].rows[1][c]).norm());
+      }
+    CHECK(moved < 1e-6 * extent);
+    CHECK(found.moved < 1e-6 * extent);
+  }
+  // Directions and twists, on a file that has neither: the cross-derivatives are turned, not stretched.
+  {
+    PatchModel model = samples::load("pd-pocket.mgbs");
     const PatchModel given = model;
     const CornerReport found = compatibleCorners(model, true, true);
     CHECK(found.corners == int(model.loops[0].size()));
     CHECK(found.changed == found.corners);
-    CHECK(found.derivativeGap > 0.1);
+    CHECK(found.directionGap > 10.0);  // degrees
     CHECK(found.twistGap > 0.1);
     const CornerReport after = compatibleCorners(model, false, false);
-    CHECK(after.derivativeGap < 1e-12);
+    CHECK(after.directionGap < 1e-9);
     CHECK(after.twistGap < 1e-11);
-    for (std::size_t s = 0; s < model.loops[0].size(); ++s) CHECK(model.loops[0][s].rows[0] == given.loops[0][s].rows[0]);
+    CHECK(after.rateMin == doctest::Approx(found.rateMin).epsilon(1e-12));
+    CHECK(after.rateMax == doctest::Approx(found.rateMax).epsilon(1e-12));
+    for (std::size_t s = 0; s < model.loops[0].size(); ++s) {
+      const Side &now = model.loops[0][s], &was = given.loops[0][s];
+      CHECK(now.rows[0] == was.rows[0]);
+      // The end points of the second row are as far from the boundary as they were.
+      CHECK((now.rows[1].front() - now.rows[0].front()).norm() == doctest::Approx((was.rows[1].front() - was.rows[0].front()).norm()).epsilon(1e-12));
+      CHECK((now.rows[1].back() - now.rows[0].back()).norm() == doctest::Approx((was.rows[1].back() - was.rows[0].back()).norm()).epsilon(1e-12));
+    }
   }
   // A file whose ribbons agree is left as it is.
   {
@@ -378,17 +407,22 @@ TEST_CASE("compatible corners: the ribbons of a file made to agree where sides m
     const PatchModel given = model;
     const CornerReport found = compatibleCorners(model, true, true);
     CHECK(found.corners == 6);
-    CHECK(found.derivativeGap < 1e-12);
+    CHECK(found.directionGap < 1e-9);
     CHECK(found.twistGap < 1e-12);
-    CHECK(found.moved < 1e-12);
+    CHECK(found.moved == 0.0);
+    for (std::size_t s = 0; s < 6; ++s) CHECK(model.loops[0][s].rows == given.loops[0][s].rows);
   }
-  // Holes that became closed sides have no corners; the perimeter has.
+  // Holes that became closed sides have no corners; the perimeter has, and its ribbons agree.
   {
     PatchModel model = samples::load("threeloops.mlp");
     const PatchModel given = model;
     const CornerReport found = compatibleCorners(model, true, true);
     CHECK(found.corners == 4);
-    for (std::size_t loop = 1; loop < model.loops.size(); ++loop) CHECK(model.loops[loop][0].rows == given.loops[loop][0].rows);
+    CHECK(found.directionGap < 1e-9);
+    CHECK(found.twistGap < 1e-12);
+    CHECK(found.rateMax < 1.0);
+    for (std::size_t loop = 0; loop < model.loops.size(); ++loop)
+      for (std::size_t s = 0; s < model.loops[loop].size(); ++s) CHECK(model.loops[loop][s].rows == given.loops[loop][s].rows);
   }
   // Curves alone: no ribbons, nothing.
   {

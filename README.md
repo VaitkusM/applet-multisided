@@ -64,17 +64,19 @@ selected control point or control vector with its coordinates.
   file where they were C2 and moves further from them than C1 does where
   they were not; sides of degree 2 along their length are joined as with
   C1. *Corners*, folded at the end of the Patch tab (`compatibleTwists`,
-  `compatibleDerivatives`; off by default), changes the ribbons themselves
-  where two sides meet at a corner, so that they agree there: with
+  `compatibleDirections`; off by default), changes the ribbons themselves
+  where two sides meet at a corner, so that they agree there. With
+  *Compatible directions* the cross-derivative of each side is turned onto
+  the direction of the other's boundary curve, at the length it has — the
+  length is the ribbon's own: how far along its neighbour it reaches. With
   *Compatible twists* the mixed derivatives — along the one side and
-  across the other — become the same vector, the mean of the two (one
-  control point of the second row of each ribbon moves, each giving way by
-  half); with *Compatible derivatives* the cross-derivative of each side
-  becomes the direction of the other's boundary curve. Where they
-  disagree, the derivatives of the patch at the corner depend on the
-  direction from which it is approached: its curvature, if only the twists
-  differ. The section tells how far the file is from agreeing and what was
-  moved. The switch, the angle, the joints and the corners are about how the
+  across the other, each at the rate of its ribbon — become the same
+  vector, the mean of the two (one control point of the second row of each
+  ribbon moves, each giving way by half). Where the ribbons disagree, the
+  derivatives of the patch at the corner depend on the direction from
+  which it is approached: its curvature, if only the twists differ. The
+  section tells how far the file is from agreeing, at which rates its
+  ribbons reach along their neighbours, and what was moved. The switch, the angle, the joints and the corners are about how the
   file is read: changing them reads the file again, so what was edited
   since the file was opened is lost (the settings stay). The patch is the one libcdgbs
   makes when it merges the ribbons itself.

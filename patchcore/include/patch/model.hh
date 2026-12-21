@@ -332,11 +332,16 @@ int mergeSmoothCorners(PatchModel& model, std::string* note = nullptr, double an
 struct CornerReport {
   int corners = 0;  ///< corners looked at
   int changed = 0;  ///< of them, where control points were moved
-  /// The largest gaps before the change, relative to the sizes of the vectors
-  /// compared (0: they agree): between the cross-derivative of a side and the
-  /// direction of its neighbour's boundary curve, and between the twists of
-  /// the two sides.
-  double derivativeGap = 0.0, twistGap = 0.0;
+  /// Before the change, at worst: the angle, in degrees, between the
+  /// cross-derivative of a side and the direction of its neighbour's boundary
+  /// curve; and the difference of the twists of the two sides, each at the
+  /// rate of its ribbon, relative to their sizes (0: they agree).
+  double directionGap = 0.0, twistGap = 0.0;
+  /// The smallest and the largest rate of a ribbon at a corner: the length of
+  /// its cross-derivative there over that of the tangent of the neighbouring
+  /// curve (how far along the neighbour the ribbon reaches; 1 for the ribbons
+  /// of a tensor-product patch).
+  double rateMin = 0.0, rateMax = 0.0;
   /// The farthest a control point was moved.
   double moved = 0.0;
 };
@@ -344,13 +349,15 @@ struct CornerReport {
 /// Makes the ribbons that meet at a corner agree there
 /// (libcdgbs::makeCornersCompatible), by changing control points of their
 /// second rows; the boundary curves stay.
+///  - `directions`: the cross-derivative of each of the two sides is turned
+///    onto the direction of the other's boundary curve, at the length it has
+///    (the end points of the second rows move).  The length is not touched:
+///    it is the rate at which the ribbon reaches into the patch, which is the
+///    ribbon's own.
 ///  - `twists`: the mixed derivatives — along the one side and across the
-///    other — become the same vector, the mean of the two: the control point
-///    next to the end of the second row of each ribbon moves, each ribbon
-///    giving way by half.
-///  - `derivatives`: the cross-derivative of each of the two sides becomes
-///    the direction of the other's boundary curve (the end points of the
-///    second rows).
+///    other, each at the rate of its ribbon — become the same vector, the
+///    mean of the two: the control point next to the end of the second row
+///    of each ribbon moves, each ribbon giving way by half.
 /// With neither nothing is changed and the gaps are reported.  For the sides
 /// with at least two rows, in loops that have corners; joints where the
 /// boundary turns by less than 5 degrees are not corners; twists need four
@@ -358,7 +365,7 @@ struct CornerReport {
 /// for a model as it comes from a file, after the merging: the sides are
 /// changed, and what refers to their control points as given (template
 /// points placed by hand) is not adjusted.
-CornerReport compatibleCorners(PatchModel& model, bool twists, bool derivatives);
+CornerReport compatibleCorners(PatchModel& model, bool twists, bool directions);
 
 /// The types `model` can be shown as, in the order of PatchType:
 ///  - the types fromBoundaryCurves(): a single loop of 3 or more clamped

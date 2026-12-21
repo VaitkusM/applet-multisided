@@ -1063,23 +1063,24 @@ void Multisided::cornerControls() {
   if (!ImGui::CollapsingHeader("Corners")) return;
   ImGui::PushID("corners");
   ImGui::BeginDisabled(!lastFile_.has_value());
-  bool twists = compatibleTwists_, derivatives = compatibleDerivatives_;
-  if (ImGui::Checkbox("Compatible twists", &twists)) setCompatibleCorners(twists, compatibleDerivatives_, true);
+  bool twists = compatibleTwists_, directions = compatibleDirections_;
+  if (ImGui::Checkbox("Compatible twists", &twists)) setCompatibleCorners(twists, compatibleDirections_, true);
   ImGui::SetItemTooltip("Change the ribbons that meet at a corner so that their twists there -- the mixed\n"
-                        "derivative along the one side and across the other -- are the same vector, the mean of\n"
-                        "the two: one control point of the second row of each ribbon moves, each giving way by\n"
-                        "half. Without it the curvature of the patch at a corner depends on the direction from\n"
-                        "which the corner is approached. Changing this reads the file again: what was edited\n"
-                        "since it was opened is lost.");
-  if (ImGui::Checkbox("Compatible derivatives", &derivatives)) setCompatibleCorners(compatibleTwists_, derivatives, true);
-  ImGui::SetItemTooltip("Change the ribbons so that the cross-derivative of each of the two sides at a corner is\n"
-                        "the direction of the other's boundary curve (the end points of the second rows are set).\n"
-                        "Equal twists only describe one surface where this holds too. (Scalar functions alpha\n"
-                        "and beta can make it hold as well, without changing the ribbons.) Reads the file again.");
+                        "derivative along the one side and across the other, each at the rate of its ribbon --\n"
+                        "are the same vector, the mean of the two: one control point of the second row of each\n"
+                        "ribbon moves, each giving way by half. Without it the curvature of the patch at a\n"
+                        "corner depends on the direction from which the corner is approached. Changing this\n"
+                        "reads the file again: what was edited since it was opened is lost.");
+  if (ImGui::Checkbox("Compatible directions", &directions)) setCompatibleCorners(compatibleTwists_, directions, true);
+  ImGui::SetItemTooltip("Change the ribbons so that the cross-derivative of each of the two sides at a corner\n"
+                        "points along the other's boundary curve: the end points of the second rows are turned\n"
+                        "onto those directions, at the distance they have. (The length of a cross-derivative is\n"
+                        "the ribbon's own: how far along its neighbour it reaches.) Equal twists only describe\n"
+                        "one surface where the directions agree. Reads the file again.");
   ImGui::EndDisabled();
   if (corners_.corners > 0) {
-    ImGui::TextWrapped("As given, at %d corners: derivatives off by %.0f %%, twists by %.0f %%.%s", corners_.corners,
-                       100.0 * corners_.derivativeGap, 100.0 * corners_.twistGap,
+    ImGui::TextWrapped("As given, at %d corners: directions off by %.3g deg, twists by %.3g %%; rates %.2f to %.2f.%s",
+                       corners_.corners, corners_.directionGap, 100.0 * corners_.twistGap, corners_.rateMin, corners_.rateMax,
                        corners_.changed > 0 ? "" : " Nothing was changed.");
     if (corners_.changed > 0) ImGui::TextWrapped("%d changed; control points moved by up to %.3g.", corners_.changed, corners_.moved);
   } else {

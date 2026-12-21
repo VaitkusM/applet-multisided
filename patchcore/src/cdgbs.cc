@@ -106,11 +106,12 @@ std::vector<std::vector<af::Vec3>> boundaryCurves(const PatchModel& model, int s
   return curves;
 }
 
-CornerReport compatibleCorners(PatchModel& model, bool twists, bool derivatives) {
+CornerReport compatibleCorners(PatchModel& model, bool twists, bool directions) {
   CornerReport report;
   libcdgbs::CornerCompatibilityOptions options;
   options.twists = twists;
-  options.derivatives = derivatives;
+  options.directions = directions;
+  bool any = false;
   for (auto& loop : model.loops) {
     if (loop.size() < 2 || loop[0].closed) continue;
     const bool ribbons = std::all_of(loop.begin(), loop.end(), [](const Side& side) { return side.rows.size() >= 2 && side.columns() >= 2; });
@@ -126,9 +127,13 @@ CornerReport compatibleCorners(PatchModel& model, bool twists, bool derivatives)
       if (corner.skipped) continue;
       ++report.corners;
       report.changed += corner.changed ? 1 : 0;
-      report.derivativeGap = std::max(report.derivativeGap, corner.derivative_gap);
+      report.directionGap = std::max(report.directionGap, corner.direction_gap);
       report.twistGap = std::max(report.twistGap, corner.twist_gap);
-      report.moved = std::max({report.moved, corner.derivative_move, corner.twist_move});
+      report.moved = std::max({report.moved, corner.direction_move, corner.twist_move});
+      const double least = std::min(corner.rate_a, corner.rate_b), most = std::max(corner.rate_a, corner.rate_b);
+      report.rateMin = any ? std::min(report.rateMin, least) : least;
+      report.rateMax = any ? std::max(report.rateMax, most) : most;
+      any = true;
     }
     if (found.changed() == 0) continue;
     // (Only the second rows are changed.)

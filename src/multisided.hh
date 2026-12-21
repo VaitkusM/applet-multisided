@@ -62,7 +62,7 @@ private:
   int mergedCorners_ = 0;
   // How the ribbons of the file are changed at the corners when it is read
   // (patch::compatibleCorners), and what that found.
-  bool compatibleTwists_ = false, compatibleDerivatives_ = false;
+  bool compatibleTwists_ = false, compatibleDirections_ = false;
   patch::CornerReport corners_;
   bool hasPatch_ = false;  // false: nothing, or a plain mesh / Bezier surface is shown
   patch::PatchModel model_;
@@ -241,7 +241,7 @@ private:
         std::string note;
         const int merged = mergeSmoothCorners_ ? patch::mergeSmoothCorners(model, &note, mergeAngle_, mergeContinuity_) : 0;
         // ... and the ribbons made to agree at the corners, if that is asked for.
-        const patch::CornerReport corners = patch::compatibleCorners(model, compatibleTwists_, compatibleDerivatives_);
+        const patch::CornerReport corners = patch::compatibleCorners(model, compatibleTwists_, compatibleDirections_);
         showPatch(std::move(model), file.name);
         mergedCorners_ = merged;
         corners_ = corners;
@@ -309,21 +309,22 @@ private:
   }
 
   // Read the file of the patch again with the ribbons made to agree at the
-  // corners in their twists and derivatives, or not; as setMergeSmoothCorners().
-  bool setCompatibleCorners(bool twists, bool derivatives, bool tell) {
+  // corners in their twists and in the directions of their cross-derivatives,
+  // or not; as setMergeSmoothCorners().
+  bool setCompatibleCorners(bool twists, bool directions, bool tell) {
     if (!lastFile_ || !hasPatch_) return false;
-    if (twists == compatibleTwists_ && derivatives == compatibleDerivatives_) return true;
-    const bool twistsBefore = compatibleTwists_, derivativesBefore = compatibleDerivatives_;
+    if (twists == compatibleTwists_ && directions == compatibleDirections_) return true;
+    const bool twistsBefore = compatibleTwists_, directionsBefore = compatibleDirections_;
     const af::File file = *lastFile_;
     const bool sample = lastSample_;
     const patch::Settings wanted = settings_;  // (the sides are the same sides: the settings per side apply)
     compatibleTwists_ = twists;
-    compatibleDerivatives_ = derivatives;
+    compatibleDirections_ = directions;
     try {
       load(file, sample, false);
     } catch (const af::Error& e) {
       compatibleTwists_ = twistsBefore;
-      compatibleDerivatives_ = derivativesBefore;
+      compatibleDirections_ = directionsBefore;
       error_ = e.what();
       if (tell) say(error_);
       return false;
