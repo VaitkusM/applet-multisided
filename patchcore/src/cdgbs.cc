@@ -106,11 +106,11 @@ std::vector<std::vector<af::Vec3>> boundaryCurves(const PatchModel& model, int s
   return curves;
 }
 
-CornerReport compatibleCorners(PatchModel& model, bool twists, bool directions) {
+CornerReport compatibleCorners(PatchModel& model, bool twists, bool derivatives) {
   CornerReport report;
   libcdgbs::CornerCompatibilityOptions options;
   options.twists = twists;
-  options.directions = directions;
+  options.derivatives = derivatives;
   bool any = false;
   for (auto& loop : model.loops) {
     if (loop.size() < 2 || loop[0].closed) continue;
@@ -127,9 +127,9 @@ CornerReport compatibleCorners(PatchModel& model, bool twists, bool directions) 
       if (corner.skipped) continue;
       ++report.corners;
       report.changed += corner.changed ? 1 : 0;
-      report.directionGap = std::max(report.directionGap, corner.direction_gap);
+      report.derivativeGap = std::max(report.derivativeGap, corner.derivative_gap);
       report.twistGap = std::max(report.twistGap, corner.twist_gap);
-      report.moved = std::max({report.moved, corner.direction_move, corner.twist_move});
+      report.moved = std::max({report.moved, corner.derivative_move, corner.twist_move});
       const double least = std::min(corner.rate_a, corner.rate_b), most = std::max(corner.rate_a, corner.rate_b);
       report.rateMin = any ? std::min(report.rateMin, least) : least;
       report.rateMax = any ? std::max(report.rateMax, most) : most;

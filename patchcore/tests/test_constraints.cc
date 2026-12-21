@@ -2378,10 +2378,10 @@ TEST_CASE("a patch whose ribbons were made compatible at the corners is evaluate
     const PatchModel given = samples::load(file);
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     const auto before = Evaluator().evaluate(given, settings);
-    for (const bool directions : {false, true}) {
-      CAPTURE(directions);
+    for (const bool derivatives : {false, true}) {
+      CAPTURE(derivatives);
       PatchModel model = given;
-      const CornerReport done = compatibleCorners(model, true, directions);
+      const CornerReport done = compatibleCorners(model, true, derivatives);
       const auto after = Evaluator().evaluate(model, settings);
       REQUIRE(after->surface.points.size() > 30);
       bool finite = true;
@@ -2392,7 +2392,7 @@ TEST_CASE("a patch whose ribbons were made compatible at the corners is evaluate
       // Near the patch of the file; and the file's own patch where its ribbons agreed already
       // (DoubleVB, to the digits it is written with).
       CHECK(apart < 0.1 * sizeOf(*before));
-      if (done.twistGap > 1e-3 || (directions && done.directionGap > 1e-3)) CHECK(apart > 1e-9 * sizeOf(*before));
+      if (done.twistGap > 1e-3 || (derivatives && done.derivativeGap > 1e-3)) CHECK(apart > 1e-9 * sizeOf(*before));
       else CHECK(apart < 1e-5 * sizeOf(*before));
     }
   }

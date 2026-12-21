@@ -64,19 +64,20 @@ selected control point or control vector with its coordinates.
   file where they were C2 and moves further from them than C1 does where
   they were not; sides of degree 2 along their length are joined as with
   C1. *Corners*, folded at the end of the Patch tab (`compatibleTwists`,
-  `compatibleDirections`; off by default), changes the ribbons themselves
-  where two sides meet at a corner, so that they agree there. With
-  *Compatible directions* the cross-derivative of each side is turned onto
-  the direction of the other's boundary curve, at the length it has — the
-  length is the ribbon's own: how far along its neighbour it reaches. With
-  *Compatible twists* the mixed derivatives — along the one side and
-  across the other, each at the rate of its ribbon — become the same
-  vector, the mean of the two (one control point of the second row of each
-  ribbon moves, each giving way by half). Where the ribbons disagree, the
-  derivatives of the patch at the corner depend on the direction from
-  which it is approached: its curvature, if only the twists differ. The
-  section tells how far the file is from agreeing, at which rates its
-  ribbons reach along their neighbours, and what was moved. The switch, the angle, the joints and the corners are about how the
+  `compatibleDerivatives`; off by default), changes the ribbons themselves
+  where two sides meet at a corner, so that they have the control points
+  of one control net there. With *Compatible derivatives* the end of the
+  second row of each side is put on the control point next to the corner
+  of the other's boundary curve (for cubic ribbons; in proportion for
+  other degrees, and over the end knot span of a side that has several),
+  which changes how far the ribbons reach. With *Compatible twists* the
+  twist points — next to those ends — move so that the mixed derivatives
+  become the same vector, the mean of the two, each ribbon giving way by
+  half; with both, the twist points of cubic ribbons become one point.
+  Where the ribbons disagree, the derivatives of the patch at the corner
+  depend on the direction from which it is approached: its curvature, if
+  only the twists differ. The section tells how far the file is from
+  agreeing and what was moved. The switch, the angle, the joints and the corners are about how the
   file is read: changing them reads the file again, so what was edited
   since the file was opened is lost (the settings stay). The patch is the one libcdgbs
   makes when it merges the ribbons itself.

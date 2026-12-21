@@ -332,32 +332,37 @@ int mergeSmoothCorners(PatchModel& model, std::string* note = nullptr, double an
 struct CornerReport {
   int corners = 0;  ///< corners looked at
   int changed = 0;  ///< of them, where control points were moved
-  /// Before the change, at worst: the angle, in degrees, between the
-  /// cross-derivative of a side and the direction of its neighbour's boundary
-  /// curve; and the difference of the twists of the two sides, each at the
-  /// rate of its ribbon, relative to their sizes (0: they agree).
-  double directionGap = 0.0, twistGap = 0.0;
+  /// Before the change, at worst and relative to the sizes of what is
+  /// compared (0: they agree): how far the cross-derivative of a side is from
+  /// the derivative of its neighbour's boundary curve over that curve's end
+  /// knot span — for cubic sides, how far the end of the second row is from
+  /// the neighbour's control point next to the corner —; and how far the
+  /// twists of the two sides are from each other, each at the rate of its
+  /// ribbon.
+  double derivativeGap = 0.0, twistGap = 0.0;
   /// The smallest and the largest rate of a ribbon at a corner: the length of
-  /// its cross-derivative there over that of the tangent of the neighbouring
-  /// curve (how far along the neighbour the ribbon reaches; 1 for the ribbons
-  /// of a tensor-product patch).
+  /// its cross-derivative there over that of the neighbouring curve's
+  /// derivative (1 where the ribbon reaches as far as the neighbour's control
+  /// point next to the corner, for equal degrees).
   double rateMin = 0.0, rateMax = 0.0;
   /// The farthest a control point was moved.
   double moved = 0.0;
 };
 
 /// Makes the ribbons that meet at a corner agree there
-/// (libcdgbs::makeCornersCompatible), by changing control points of their
-/// second rows; the boundary curves stay.
-///  - `directions`: the cross-derivative of each of the two sides is turned
-///    onto the direction of the other's boundary curve, at the length it has
-///    (the end points of the second rows move).  The length is not touched:
-///    it is the rate at which the ribbon reaches into the patch, which is the
-///    ribbon's own.
-///  - `twists`: the mixed derivatives — along the one side and across the
-///    other, each at the rate of its ribbon — become the same vector, the
-///    mean of the two: the control point next to the end of the second row
-///    of each ribbon moves, each ribbon giving way by half.
+/// (libcdgbs::makeCornersCompatible) — gives them the control points of one
+/// control net —, by changing control points of their second rows; the
+/// boundary curves stay.
+///  - `derivatives`: the end point of the second row of each of the two
+///    sides is put on the control point next to the corner of the other's
+///    boundary curve (for equal degrees; in proportion otherwise): the
+///    cross-derivative of each is the derivative of the other's curve over
+///    its end knot span.  This changes how far the ribbons reach.
+///  - `twists`: the twist points — next to those ends in the second rows —
+///    move so that the mixed derivatives become the same vector, the mean of
+///    the two, each ribbon giving way by half; with compatible derivatives
+///    and equal degrees they become one point.  (Where the derivatives are
+///    left, each twist is taken at the rate of its ribbon.)
 /// With neither nothing is changed and the gaps are reported.  For the sides
 /// with at least two rows, in loops that have corners; joints where the
 /// boundary turns by less than 5 degrees are not corners; twists need four
@@ -365,7 +370,7 @@ struct CornerReport {
 /// for a model as it comes from a file, after the merging: the sides are
 /// changed, and what refers to their control points as given (template
 /// points placed by hand) is not adjusted.
-CornerReport compatibleCorners(PatchModel& model, bool twists, bool directions);
+CornerReport compatibleCorners(PatchModel& model, bool twists, bool derivatives);
 
 /// The types `model` can be shown as, in the order of PatchType:
 ///  - the types fromBoundaryCurves(): a single loop of 3 or more clamped

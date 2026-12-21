@@ -50,11 +50,11 @@ const char* const kUsage =
     "                       column at the joint dropped)\n"
     "  --c2-merge           join the merged sides C2: as C1, and the two columns next to a\n"
     "                       joint become one (sides of degree 2: as C1)\n"
-    "  --compatible-twists  change the ribbons that meet at a corner so that their twists\n"
-    "                       there, each at the rate of its ribbon, are the same vector, each\n"
-    "                       giving way by half\n"
-    "  --compatible-directions  ... and so that the cross-derivative of each points along the\n"
-    "                       other's boundary curve, at the length it has\n"
+    "  --compatible-derivatives  change the ribbons that meet at a corner so that the end of\n"
+    "                       the second row of each is on the control point next to the\n"
+    "                       corner of the other's curve (equal degrees; else in proportion)\n"
+    "  --compatible-twists  ... and so that their twists there are the same vector (their\n"
+    "                       twist points one point), each giving way by half\n"
     "  --no-merge           read every ribbon of the file as a side (default: sides that\n"
     "                       join smoothly are read as one, a hole without a corner as\n"
     "                       one closed side)\n"
@@ -184,7 +184,7 @@ int run(int argc, char** argv) {
     return x;
   };
   int mergeContinuity = 1;
-  bool compatibleTwists = false, compatibleDirections = false;
+  bool compatibleTwists = false, compatibleDerivatives = false;
   bool footS = false, confocalS = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -207,7 +207,7 @@ int run(int argc, char** argv) {
     else if (arg == "--c0-merge") mergeContinuity = 0;
     else if (arg == "--c2-merge") mergeContinuity = 2;
     else if (arg == "--compatible-twists") compatibleTwists = true;
-    else if (arg == "--compatible-directions") compatibleDirections = true;
+    else if (arg == "--compatible-derivatives") compatibleDerivatives = true;
     else if (arg == "--merge-angle") mergeAngle = std::atof(value().c_str());
     else if (arg == "--implicit") implicit = value();
     else if (arg == "--min-bulge") domain.simpleDomainMinBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
@@ -270,7 +270,7 @@ int run(int argc, char** argv) {
   std::string mergeNote;
   if (!(mergeAngle >= 0 && mergeAngle <= patch::kMaxMergeAngle)) throw af::Error("--merge-angle takes a number from 0 to 45");
   const int mergedCorners = merge ? patch::mergeSmoothCorners(model, &mergeNote, mergeAngle, mergeContinuity) : 0;
-  const patch::CornerReport corners = patch::compatibleCorners(model, compatibleTwists, compatibleDirections);
+  const patch::CornerReport corners = patch::compatibleCorners(model, compatibleTwists, compatibleDerivatives);
 
 
   patch::Settings settings = patch::defaults(model);
@@ -387,9 +387,9 @@ int run(int argc, char** argv) {
   const af::TriMesh& mesh = evaluation->surface;
   std::printf("file       %s: %zu loop(s), %zu side(s) in loop 0\n", file.c_str(), model.loops.size(), model.loops[0].size());
   if (mergedCorners > 0) std::printf("merged     %d smooth corner(s)\n", mergedCorners);
-  if (corners.corners > 0 && (compatibleTwists || compatibleDirections))
-    std::printf("corners    %d of %d changed (as given: directions off by %.3g deg, twists by %.3g, relative; rates %.3g to %.3g; moved by up to %.3g)\n",
-                corners.changed, corners.corners, corners.directionGap, corners.twistGap, corners.rateMin, corners.rateMax, corners.moved);
+  if (corners.corners > 0 && (compatibleTwists || compatibleDerivatives))
+    std::printf("corners    %d of %d changed (as given: derivatives off by %.3g, twists by %.3g, relative; rates %.3g to %.3g; moved by up to %.3g)\n",
+                corners.changed, corners.corners, corners.derivativeGap, corners.twistGap, corners.rateMin, corners.rateMax, corners.moved);
   if (!mergeNote.empty()) std::printf("note       %s\n", mergeNote.c_str());
   std::printf("type       %s, resolution %d\n", nameOf(settings.type), resolution);
   std::printf("mesh       %zu vertices, %zu triangles\n", mesh.points.size(), mesh.triangles.size());
