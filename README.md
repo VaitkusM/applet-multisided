@@ -452,7 +452,21 @@ selected control point or control vector with its coordinates.
   runs evenly along the side. *Blend power* (`implicitBlendPower`, 1 by
   default) is the exponent of the weight above, and *Parabola samples by
   arc* (`simpleDomainArcSamples`) places the samples of a parabolic side at
-  equal arc lengths. All of them are off by default. The h-widths cut the neighbouring sides as for the
+  equal arc lengths. All of them are off by default.
+  *Confocal (Bézier)* (`implicitS: "confocalBezier"`; after the note
+  *Konfokális s koordináta*, v2.8) is another answer to the same trouble,
+  which leaves the sides alone that do not have it. For every side the
+  blended `s` is measured on the side itself against the side's own
+  parameter; the largest difference is the side's deviation. A side whose
+  deviation is above the *Dev. limit* (`implicitDeviationThreshold`,
+  0.2 by default) gets `s = (1 - w) blended + w confocal` with
+  `w = 2 blended (1 - blended)`: the blended `s` near the two neighbours,
+  where it is 0 and 1 exactly, and half way to the confocal parameter in
+  the middle. The other sides keep the blended `s`, so a patch without such
+  a side is the patch of *Blended*. The panel says which sides are confocal
+  (their deviations in the tooltip; `patch.info` gives them as
+  `implicitParameters.sideDeviations`). Softness, arc length and blend
+  power are not used by it. The h-widths cut the neighbouring sides as for the
   harmonic parameters. Implicit parameters need a perimeter of three sides
   or more and holes without corners (of the samples, `threeloops.mlp` has
   holes with corners); where they cannot be had the harmonic ones are used,

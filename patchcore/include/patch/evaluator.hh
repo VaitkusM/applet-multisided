@@ -261,9 +261,27 @@ struct Settings {
   /// parabola through the point that shares its focus and axis and opens the
   /// other way.  Those cross the side at right angles as the normals do, but
   /// the parameter is one expression, with no root to choose; on the side and
-  /// next to it it is the foot parameter.
-  enum class ImplicitS { Blended, Foot, Confocal };
+  /// next to it it is the foot parameter.  ConfocalBezier (after the note
+  /// "Konfokalis s koordinata", v2.8): the blended s, corrected only on the
+  /// sides where it runs badly.  For every side the blended s is measured on
+  /// the side itself against the side's parameter t (delta: the largest
+  /// | s - t | at t = 1/16 ... 15/16; Evaluation::ImplicitParameters::
+  /// sideDeviations); a side whose delta is above
+  /// implicitDeviationThreshold gets
+  ///     s = (1 - w) sA + w tau,   w = 2 sA (1 - sA),
+  /// sA being the blended s and tau the confocal parameter, not clamped (of
+  /// a straight side the projection on its line): 0 and 1 on the two
+  /// neighbours exactly, the blended s near them, half way to the confocal
+  /// parameter in the middle.  The other sides keep the blended s.
+  /// implicitArcLength, implicitBlendPower and implicitFootSoftness are not
+  /// used by it.
+  enum class ImplicitS { Blended, Foot, Confocal, ConfocalBezier };
   ImplicitS implicitS = ImplicitS::Blended;
+  /// ImplicitS::ConfocalBezier: the sides whose delta is above this take the
+  /// confocal form (libcdgbs::SimpleDomain::ParameterOptions::
+  /// deviation_threshold); 0.2 in the note.  From 0 (every side whose
+  /// blended s deviates at all) to 1 (none: the blended s).
+  double implicitDeviationThreshold = 0.2;
   /// Foot and Confocal: the parameter along a parabolic side by arc length
   /// (libcdgbs::SimpleDomain::ParameterOptions::arc_length) — s then runs
   /// evenly along the side, where the parabola's own parameter is slow
@@ -650,6 +668,11 @@ struct Evaluation {
   struct ImplicitParameters {
     bool applied = false;
     std::string problem;
+    /// With Settings::ImplicitS::ConfocalBezier, per side of the perimeter:
+    /// how far its blended s is from the parameter of the side, on the side
+    /// (delta, in [0, 1)).  Those above Settings::implicitDeviationThreshold
+    /// have the confocal parameter mixed in.  Empty otherwise.
+    std::vector<double> sideDeviations;
   };
   std::optional<ImplicitParameters> implicitParameters;  ///< nothing unless asked for
 

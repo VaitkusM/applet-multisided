@@ -1136,6 +1136,8 @@ TEST_CASE("the fit of the parabolas and the parameter along a side are those of 
     CHECK(p.implicit_side_parameter == LibS::Blended);
     CHECK(s.implicitArcLength == p.implicit_arc_length);
     CHECK(s.implicitBlendPower == p.implicit_blend_power);
+    CHECK(s.implicitDeviationThreshold == p.implicit_deviation_threshold);
+    CHECK(s.implicitDeviationThreshold == 0.2);
     CHECK(s.simpleDomainFit == Fit::Parameter);
     CHECK(p.simple_domain_fit == LibFit::Parameter);
     CHECK(s.simpleDomainArcSamples == p.simple_domain_arc_samples);
@@ -1148,6 +1150,24 @@ TEST_CASE("the fit of the parabolas and the parameter along a side are those of 
   const Case cases[] = {
       {"confocal", [](Settings& s) { s.implicitS = S::Confocal; },
        [](SurfGBS::InputParams& p) { p.implicit_side_parameter = LibS::Confocal; }},
+      {"confocal (Bezier), on every side",
+       [](Settings& s) {
+         s.implicitS = S::ConfocalBezier;
+         s.implicitDeviationThreshold = 0.0;
+       },
+       [](SurfGBS::InputParams& p) {
+         p.implicit_side_parameter = LibS::ConfocalBezier;
+         p.implicit_deviation_threshold = 0.0;
+       }},
+      {"confocal (Bezier), above a deviation of 0.05",
+       [](Settings& s) {
+         s.implicitS = S::ConfocalBezier;
+         s.implicitDeviationThreshold = 0.05;
+       },
+       [](SurfGBS::InputParams& p) {
+         p.implicit_side_parameter = LibS::ConfocalBezier;
+         p.implicit_deviation_threshold = 0.05;
+       }},
       {"confocal by arc length",
        [](Settings& s) {
          s.implicitS = S::Confocal;
@@ -1229,6 +1249,46 @@ TEST_CASE("the fit of the parabolas and the parameter along a side are those of 
       changed.implicitArcLength = true;
       changed.implicitBlendPower = 3.0;
       CHECK(samples::distance(Evaluator().evaluate(model, changed)->surface.points, base->surface.points) == 0.0);
+    }
+    // Confocal (Bezier): the deviations of the sides are told; with the limit 1 no side is
+    // above it and the patch is the one of the blended s; a limit beyond [0, 1] is the nearest
+    // end of it, and one that is no number an error.
+    {
+      CHECK(base->implicitParameters->sideDeviations.empty());
+      Settings bezier = settings;
+      bezier.implicitS = S::ConfocalBezier;
+      const auto byDefault = Evaluator().evaluate(model, bezier);
+      REQUIRE(byDefault->implicitParameters.has_value());
+      const std::vector<double>& deviations = byDefault->implicitParameters->sideDeviations;
+      CHECK(deviations.size() == std::size_t(byDefault->sides(0)));
+      double largest = 0.0;
+      for (const double delta : deviations) {
+        CHECK(delta >= 0.0);
+        CHECK(delta < 1.0);
+        largest = std::max(largest, delta);
+      }
+      CHECK(largest > 0.0);
+      // (Whether a side is above the limit of the note decides whether the patch is another.)
+      const bool above = largest > bezier.implicitDeviationThreshold;
+      CHECK((samples::distance(byDefault->surface.points, base->surface.points) > 1e-9 * size) == above);
+      bezier.implicitDeviationThreshold = 1.0;
+      const auto none = Evaluator().evaluate(model, bezier);
+      CHECK(samples::distance(none->surface.points, base->surface.points) == 0.0);
+      CHECK(none->implicitParameters->sideDeviations == deviations);
+      Settings a = bezier, b = bezier;
+      a.implicitDeviationThreshold = -3.0;
+      b.implicitDeviationThreshold = 0.0;
+      CHECK(samples::distance(Evaluator().evaluate(model, a)->surface.points, Evaluator().evaluate(model, b)->surface.points) == 0.0);
+      a.implicitDeviationThreshold = 7.0;
+      CHECK(samples::distance(Evaluator().evaluate(model, a)->surface.points, base->surface.points) == 0.0);
+      a.implicitDeviationThreshold = std::numeric_limits<double>::quiet_NaN();
+      CHECK_THROWS_AS(Evaluator().evaluate(model, a), af::Error);
+      // The arc length, the blend power and the softness are not for it.
+      Settings other = b;
+      other.implicitArcLength = true;
+      other.implicitBlendPower = 3.0;
+      other.implicitFootSoftness = 1.5;
+      CHECK(samples::distance(Evaluator().evaluate(model, other)->surface.points, Evaluator().evaluate(model, b)->surface.points) == 0.0);
     }
     // A blend power beyond its range is the nearest end of it; one that is no number is an error.
     {

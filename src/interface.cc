@@ -615,7 +615,8 @@ void Multisided::patchTab() {
         ImGui::SetItemTooltip("The gradual take-up of the h-widths, with a width fade above 0 (1 by default).\n%s", kOrderTip);
         static const std::vector<patch::Settings::ImplicitS> kSParameters{patch::Settings::ImplicitS::Blended,
                                                                           patch::Settings::ImplicitS::Foot,
-                                                                          patch::Settings::ImplicitS::Confocal};
+                                                                          patch::Settings::ImplicitS::Confocal,
+                                                                          patch::Settings::ImplicitS::ConfocalBezier};
         changed |= combo("s parameter", settings_.implicitS, kSParameters, kImplicitSNames);
         ImGui::SetItemTooltip("What s of a side of the perimeter is:\n"
                               "Blended: d of the previous side / (that + d of the next side). 0 and 1 on the two\n"
@@ -628,8 +629,32 @@ void Multisided::patchTab() {
                               "changes.\n"
                               "Confocal: as Foot point, with another parameter along a parabolic side - where the side\n"
                               "is met by the parabola through the point that shares its focus and opens the other\n"
-                              "way. One expression, with no root to choose; next to the side it is the foot point's.");
-        if (settings_.implicitS != patch::Settings::ImplicitS::Blended) {
+                              "way. One expression, with no root to choose; next to the side it is the foot point's.\n"
+                              "Confocal (B\u00e9zier): the blended s, corrected only on the sides where it runs badly -\n"
+                              "where on the side itself it is far from the side's own parameter (see the limit\n"
+                              "below). There s = (1 - w) blended + w confocal, w = 2 blended (1 - blended): the\n"
+                              "blended s near the two neighbours, half way to the confocal parameter in the middle.");
+        if (settings_.implicitS == patch::Settings::ImplicitS::ConfocalBezier) {
+          changed |= slider("Dev. limit", settings_.implicitDeviationThreshold, 0.0, 1.0);
+          ImGui::SetItemTooltip("For every side the blended s is measured on the side itself against the side's own\n"
+                                "parameter: the largest difference is its deviation. The sides whose deviation is\n"
+                                "above this limit get the confocal parameter mixed in; the others keep the blended\n"
+                                "s. 0.2 by default. 0: every side; 1: none.");
+          // Which sides: their deviations, as the patch on screen has them.
+          if (evaluation_ && evaluation_->implicitParameters && !evaluation_->implicitParameters->sideDeviations.empty() &&
+              shown_.implicitS == patch::Settings::ImplicitS::ConfocalBezier) {
+            const std::vector<double>& deviations = evaluation_->implicitParameters->sideDeviations;
+            std::string above, all;
+            for (std::size_t side = 0; side < deviations.size(); ++side) {
+              char text[32];
+              std::snprintf(text, sizeof text, "%s%zu: %.2f", side > 0 ? ", " : "", side, deviations[side]);
+              all += text;
+              if (deviations[side] > shown_.implicitDeviationThreshold) above += (above.empty() ? "" : ", ") + std::to_string(side);
+            }
+            ImGui::TextWrapped("Confocal on %s.", above.empty() ? "no side" : ("side " + above).c_str());
+            ImGui::SetItemTooltip("The deviation of every side of the perimeter:\n%s", all.c_str());
+          }
+        } else if (settings_.implicitS != patch::Settings::ImplicitS::Blended) {
           changed |= slider("Softness", settings_.implicitFootSoftness, kMinFootSoftness, kMaxFootSoftness);
           ImGui::SetItemTooltip("How softly the parameter along the side is kept within the side beyond its ends -\n"
                                 "over a width of this times the distance from the side. 0 clamps it, which leaves a\n"

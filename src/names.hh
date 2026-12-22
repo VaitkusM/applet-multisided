@@ -200,6 +200,7 @@ inline constexpr std::array kImplicitSNames{
     Name{"Blended", "blended"},
     Name{"Foot point", "foot"},
     Name{"Confocal", "confocal"},
+    Name{"Confocal (B\u00e9zier)", "confocalBezier"},
 };
 // How the parabolas of the simplified domain are fitted.
 inline constexpr std::array kParabolaFitNames{

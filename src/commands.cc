@@ -179,8 +179,8 @@ Returns:
   hWidthMode: "off", "automatic", "knotSpans" or "manual" - how they are set: what patch.set takes as hWidths
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
-  simpleDomain, localParameters, implicitDistance, implicitSmoothLines, implicitPullback, implicitCutFade, implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
-  implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones) and problem (why, if they are the harmonic ones)
+  simpleDomain, localParameters, implicitDistance, implicitSmoothLines, implicitPullback, implicitCutFade, implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, implicitDeviationThreshold, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
+  implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones), problem (why, if they are the harmonic ones) and sideDeviations (with implicitS "confocalBezier": per side of the perimeter, how far its blended s is from the side's own parameter on the side; the sides above implicitDeviationThreshold have the confocal parameter mixed in; empty otherwise)
   simpleDomainMinBulge, arcLengthSampling, uniformHoleSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
   simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
@@ -259,10 +259,13 @@ Returns:
         r["implicitFootSoftness"] = settings_.implicitFootSoftness;
         r["implicitArcLength"] = settings_.implicitArcLength;
         r["implicitBlendPower"] = settings_.implicitBlendPower;
+        r["implicitDeviationThreshold"] = settings_.implicitDeviationThreshold;
         r["simpleDomainFit"] = kParabolaFitNames[std::size_t(settings_.simpleDomainFit)].key;
         r["simpleDomainArcSamples"] = settings_.simpleDomainArcSamples;
         if (const auto& implicit = evaluation_->implicitParameters)
-          r["implicitParameters"] = {{"applied", implicit->applied}, {"problem", implicit->problem}};
+          r["implicitParameters"] = {{"applied", implicit->applied},
+                                     {"problem", implicit->problem},
+                                     {"sideDeviations", implicit->sideDeviations}};
         if (const auto& simple = evaluation_->simpleDomain) {
           af::Json& s = r["simplifiedDomain"];
           s["applied"] = simple->applied;
@@ -359,7 +362,8 @@ Arguments (all optional):
   implicitPullback: number from 0 to 10 - for "implicit", on sides with an h-width below 1: how much nearer the sides beyond the two neighbours count with the distance from the side (default 2; 0: not at all); not the drawback of the blend functions
   implicitCutFade: number from 0 to 1 - for "implicit": the h-widths taken up gradually, so that h does not jump when a width drops just below 1 (where the neighbour is cut, the piece cut off counts as a side of its own, and the pullback sets in): both come in smoothly over the widths from 1 down to 1 - implicitCutFade, and widths below that are as without (default 0: off)
   implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder: whole numbers from 1 to 6 - for "implicit": the smoothness orders of the three blends (defaults 2, 2, 1): at the end of a straight side with implicitSmoothLines, at the end of a parabola with the algebraic or the radial distance, and of implicitCutFade. A blend of order k uses the step polynomial of degree 2k + 1 and is k times continuously differentiable where it starts and ends; a higher order is smoother there and steeper in between
-  implicitS: "blended", "foot" or "confocal" - for "implicit": s of a side of the perimeter as the distance from the previous side over the sum of those from the previous and the next (default), or that mixed with the parameter of the point of the side nearest to the point, so that on the side s is the parameter of its curve; or ("confocal") with the parameter of the point where a parabolic side is met by the parabola through the point that shares its focus and axis and opens the other way - one expression, with no root to choose, and next to the side the foot point's parameter
+  implicitS: "blended", "foot", "confocal" or "confocalBezier" - for "implicit": s of a side of the perimeter as the distance from the previous side over the sum of those from the previous and the next (default), or that mixed with the parameter of the point of the side nearest to the point, so that on the side s is the parameter of its curve; or ("confocal") with the parameter of the point where a parabolic side is met by the parabola through the point that shares its focus and axis and opens the other way - one expression, with no root to choose, and next to the side the foot point's parameter; or ("confocalBezier") the blended s corrected only on the sides where it runs badly: for every side the blended s is measured on the side itself against the side's own parameter (its deviation, see implicitDeviationThreshold), and a side above the threshold gets s = (1 - w) blended + w tau with w = 2 blended (1 - blended) and tau the confocal parameter, not clamped - 0 and 1 on the two neighbours exactly, the blended s near them, half way to the confocal parameter in the middle; the other sides keep the blended s
+  implicitDeviationThreshold: number from 0 to 1 - for implicitS "confocalBezier": the sides whose deviation is above this take the confocal form (default 0.2; 0: every side whose blended s deviates at all; 1: none). patch.info gives the deviations (implicitParameters.sideDeviations)
   implicitFootSoftness: number from 0 to 2 - for implicitS "foot": how softly the foot parameter is kept within the side beyond the normals at its ends (default 0.5; 0: clamped)
   implicitArcLength: true or false - for implicitS "foot" or "confocal": the parameter along a parabolic side by arc length, so that s runs evenly along the side (default false: the parabola's own parameter, slow around its apex and fast along its legs)
   implicitBlendPower: number from 0.25 to 4 - for implicitS "foot" or "confocal": the exponent k of the weight P^k / (P^k + d^(2k)) of the parameter along the side against the blended s, P being the product of the distances from the two neighbours and d the distance from the side (default 1)
@@ -456,6 +460,7 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           next.implicitArcLength = args.value("implicitArcLength", next.implicitArcLength);
           next.implicitBlendPower =
               std::clamp(args.value("implicitBlendPower", next.implicitBlendPower), kMinBlendPower, kMaxBlendPower);
+          next.implicitDeviationThreshold = std::clamp(args.value("implicitDeviationThreshold", next.implicitDeviationThreshold), 0.0, 1.0);
           if (args.contains("simpleDomainFit"))
             next.simpleDomainFit =
                 parse<patch::Settings::ParabolaFit>(args["simpleDomainFit"], kParabolaFitNames, "fit of the parabolas");

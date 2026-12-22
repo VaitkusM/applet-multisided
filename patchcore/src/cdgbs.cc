@@ -712,7 +712,10 @@ private:
                                           ? libcdgbs::SimpleDomain::SideParameter::Foot
                                       : settings.implicitS == Settings::ImplicitS::Confocal
                                           ? libcdgbs::SimpleDomain::SideParameter::Confocal
+                                      : settings.implicitS == Settings::ImplicitS::ConfocalBezier
+                                          ? libcdgbs::SimpleDomain::SideParameter::ConfocalBezier
                                           : libcdgbs::SimpleDomain::SideParameter::Blended;
+      surf->implicit_deviation_threshold = std::clamp(settings.implicitDeviationThreshold, 0.0, 1.0);
       surf->implicit_arc_length = settings.implicitArcLength;
       surf->implicit_blend_power =
           std::clamp(settings.implicitBlendPower, Settings::kMinBlendPower, Settings::kMaxBlendPower);
@@ -732,6 +735,9 @@ private:
       implicitParameters.emplace();
       implicitParameters->applied = surf->implicit_parameters_applied;
       implicitParameters->problem = surf->implicit_parameters_problem;
+      // (The deviations of the sides, which say where the confocal parameter is mixed in.)
+      if (implicitParameters->applied && settings.implicitS == Settings::ImplicitS::ConfocalBezier)
+        implicitParameters->sideDeviations = surf->implicit_parameter_options().side_deviation;
     } else {
       computed = surf->compute_local_parameters();
     }
