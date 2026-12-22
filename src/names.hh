@@ -203,6 +203,13 @@ inline constexpr std::array kImplicitSNames{
     Name{"Confocal (B\u00e9zier)", "confocalBezier"},
     Name{"Confocal (Shepard)", "confocalShepard"},
 };
+// What the implicit s of a side is re-parameterized to on the side itself.
+inline constexpr std::array kReparameterizationNames{
+    Name{"None", "none"},
+    Name{"Side's curve", "parabola"},
+    Name{"Arc length", "arcLength"},
+    Name{"Ribbon", "ribbon"},
+};
 // How the parabolas of the simplified domain are fitted.
 inline constexpr std::array kParabolaFitNames{
     Name{"By parameter", "parameter"},

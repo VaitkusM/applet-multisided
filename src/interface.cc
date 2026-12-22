@@ -699,6 +699,38 @@ void Multisided::patchTab() {
                                 "distance from the side. 1 by default. Larger: the side's parameter holds farther into\n"
                                 "the domain and gives way more abruptly near the neighbours.");
         }
+        static const std::vector<patch::Settings::ImplicitReparameterization> kReparameterizations{
+            patch::Settings::ImplicitReparameterization::None, patch::Settings::ImplicitReparameterization::Parabola,
+            patch::Settings::ImplicitReparameterization::ArcLength, patch::Settings::ImplicitReparameterization::Ribbon};
+        changed |= combo("s along side", settings_.implicitReparameterization, kReparameterizations, kReparameterizationNames);
+        ImGui::SetItemTooltip("Re-parameterizes the s of every side, whatever it is above: s becomes g(s), with g a\n"
+                              "cubic spline of one variable per side, fitted so that on the side itself s is\n"
+                              "Side's curve: the parameter of the side's own line or parabola;\n"
+                              "Arc length: the arc length along the side;\n"
+                              "Ribbon: the parameter of the boundary curve of the ribbon there (what the harmonic s has).\n"
+                              "On the two neighbours s stays 0 and 1; inside, the s-lines are the same lines with\n"
+                              "other values. A side whose s does not rise all along it keeps its s.");
+        if (settings_.implicitReparameterization != patch::Settings::ImplicitReparameterization::None && evaluation_ &&
+            evaluation_->implicitParameters && !evaluation_->implicitParameters->sideSplines.empty() &&
+            shown_.implicitReparameterization == settings_.implicitReparameterization) {
+          const auto& splines = evaluation_->implicitParameters->sideSplines;
+          std::string kept, all;
+          double worst = 0;
+          for (std::size_t side = 0; side < splines.size(); ++side) {
+            char text[48];
+            if (splines[side].applied) {
+              std::snprintf(text, sizeof text, "%s%zu: %.4f", side > 0 ? ", " : "", side, splines[side].residual);
+              worst = std::max(worst, splines[side].residual);
+            } else {
+              std::snprintf(text, sizeof text, "%s%zu: kept", side > 0 ? ", " : "", side);
+              kept += (kept.empty() ? "" : ", ") + std::to_string(side);
+            }
+            all += text;
+          }
+          if (kept.empty()) ImGui::TextWrapped("Every side, within %.4f.", worst);
+          else ImGui::TextWrapped("Not side %s (its s does not rise along it); the others within %.4f.", kept.c_str(), worst);
+          ImGui::SetItemTooltip("How far s is on each side, at worst, from the parameter wanted (the residual of the fit):\n%s", all.c_str());
+        }
       }
     }
     changed |= ImGui::Checkbox("Deform parameters", &settings_.deformParameters);

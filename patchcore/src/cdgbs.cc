@@ -718,6 +718,14 @@ private:
                                       : settings.implicitS == Settings::ImplicitS::ConfocalShepard
                                           ? libcdgbs::SimpleDomain::SideParameter::ConfocalShepard
                                           : libcdgbs::SimpleDomain::SideParameter::Blended;
+      surf->implicit_reparameterization =
+          settings.implicitReparameterization == Settings::ImplicitReparameterization::Parabola
+              ? libcdgbs::SimpleDomain::Reparameterization::Parabola
+          : settings.implicitReparameterization == Settings::ImplicitReparameterization::ArcLength
+              ? libcdgbs::SimpleDomain::Reparameterization::ArcLength
+          : settings.implicitReparameterization == Settings::ImplicitReparameterization::Ribbon
+              ? libcdgbs::SimpleDomain::Reparameterization::Ribbon
+              : libcdgbs::SimpleDomain::Reparameterization::None;
       surf->implicit_shepard_power =
           std::clamp(settings.implicitShepardPower, Settings::kMinShepardPower, Settings::kMaxShepardPower);
       surf->implicit_deviation_threshold = std::clamp(settings.implicitDeviationThreshold, 0.0, 1.0);
@@ -744,6 +752,10 @@ private:
       if (implicitParameters->applied && (settings.implicitS == Settings::ImplicitS::ConfocalBezier ||
                                           settings.implicitS == Settings::ImplicitS::ConfocalShepard))
         implicitParameters->sideDeviations = surf->implicit_parameter_options().side_deviation;
+      // (The functions that re-parameterize s: which sides have one, and how close the fits are.)
+      if (implicitParameters->applied && settings.implicitReparameterization != Settings::ImplicitReparameterization::None)
+        for (const auto& spline : surf->implicit_parameter_options().side_spline)
+          implicitParameters->sideSplines.push_back({spline.applied, spline.residual});
     } else {
       computed = surf->compute_local_parameters();
     }

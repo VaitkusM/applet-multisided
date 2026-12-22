@@ -1495,6 +1495,84 @@ TEST_CASE("the fade of the h-widths of the implicit parameters is that of libcdg
   }
 }
 
+TEST_CASE("the re-parameterization of the implicit s is that of libcdgbs") {
+  using R = Settings::ImplicitReparameterization;
+  using LibR = libcdgbs::SimpleDomain::Reparameterization;
+  CHECK(Settings().implicitReparameterization == R::None);
+  CHECK(SurfGBS::InputParams().implicit_reparameterization == LibR::None);
+  for (const char* file : {"DoubleVB.gbs", "Pocket.cgb"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Settings::LocalParameters::Implicit;
+    const auto plain = Evaluator().evaluate(model, settings);
+    REQUIRE(plain->implicitParameters.has_value());
+    REQUIRE(plain->implicitParameters->applied);
+    CHECK(plain->implicitParameters->sideSplines.empty());
+    const double size = sizeOf(*plain);
+    const std::pair<R, LibR> kinds[] = {{R::Parabola, LibR::Parabola}, {R::ArcLength, LibR::ArcLength}, {R::Ribbon, LibR::Ribbon}};
+    for (const auto& [kind, library] : kinds) {
+      CAPTURE(int(kind));
+      Settings changed = settings;
+      changed.implicitReparameterization = kind;
+      const auto e = Evaluator().evaluate(model, changed);
+      REQUIRE(e->implicitParameters.has_value());
+      CHECK(e->implicitParameters->applied);
+      // One entry per side; the sides that have a function are fitted closely.
+      REQUIRE(e->implicitParameters->sideSplines.size() == std::size_t(e->sides(0)));
+      std::size_t applied = 0;
+      for (const auto& spline : e->implicitParameters->sideSplines) {
+        if (!spline.applied) continue;
+        ++applied;
+        CHECK(spline.residual >= 0.0);
+        CHECK(spline.residual < 0.02);
+      }
+      CHECK(applied > 0);
+      // Another patch on the same domain, and the one libcdgbs makes with its parameter.
+      CHECK(e->domain == plain->domain);
+      CHECK(samples::distance(e->surface.points, plain->surface.points) > 1e-6 * size);
+      SurfGBS::InputParams params;
+      params.implicit_parameters = true;
+      params.implicit_reparameterization = library;
+      CHECK(samples::distance(e->surface.points, reference(samples::path(file), changed.resolution, params, {}).points) < 1e-9 * size);
+    }
+    // To the ribbon: on a side s is the parameter of its boundary curve, as the harmonic s is:
+    // the boundary of the patch is, within the fits, where the harmonic parameters have it.
+    {
+      Settings ribbon = settings, harmonic = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+      ribbon.implicitReparameterization = R::Ribbon;
+      harmonic.simpleDomain = true;
+      const auto e = Evaluator().evaluate(model, ribbon);
+      const auto h = Evaluator().evaluate(model, harmonic);
+      REQUIRE(e->domain == h->domain);
+      double moved = 0, movedPlain = 0;
+      std::size_t on_boundary = 0;
+      for (std::size_t v = 0; v < e->domain.size(); ++v) {
+        bool on = false;
+        for (const auto& side : e->outline)
+          for (const af::Vec2& q : side) on = on || q == e->domain[v];
+        if (!on) continue;
+        ++on_boundary;
+        moved = std::max(moved, double((e->surface.points[v] - h->surface.points[v]).norm()));
+        movedPlain = std::max(movedPlain, double((plain->surface.points[v] - h->surface.points[v]).norm()));
+      }
+      CAPTURE(moved / size);
+      CAPTURE(movedPlain / size);
+      CHECK(on_boundary > 20);
+      CHECK(moved < 0.02 * size);
+      CHECK(moved < 0.5 * movedPlain);
+    }
+  }
+  // The harmonic parameters know nothing of it.
+  {
+    const PatchModel model = samples::load("DoubleVB.gbs");
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    const auto plain = Evaluator().evaluate(model, settings);
+    settings.implicitReparameterization = R::Ribbon;
+    CHECK(samples::distance(Evaluator().evaluate(model, settings)->surface.points, plain->surface.points) == 0.0);
+  }
+}
+
 TEST_CASE("the corners of the implicit h counted by angle are those of libcdgbs") {
   CHECK(Settings().implicitCornerAngles == SurfGBS::InputParams().implicit_angle_weighted_corners);
   CHECK(!Settings().implicitCornerAngles);

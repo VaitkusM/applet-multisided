@@ -297,6 +297,20 @@ struct Settings {
   /// are not used.
   enum class ImplicitS { Blended, Foot, Confocal, ConfocalBezier, ConfocalShepard };
   ImplicitS implicitS = ImplicitS::Blended;
+  /// Implicit parameters: the s of every side of the perimeter, whatever
+  /// implicitS is, re-parameterized through a function of one variable
+  /// (libcdgbs::SimpleDomain::ParameterOptions::reparameterization): s
+  /// becomes g(s), g a cubic spline per side fitted so that ON the side
+  /// itself s is the parameter chosen -- that of the side's own curve
+  /// (Parabola), its arc length (ArcLength), or the parameter of the
+  /// boundary curve of the ribbon there (Ribbon, what the harmonic s has on
+  /// the side).  On the two neighbours s stays 0 and 1; inside, the lines of
+  /// constant s are the same lines with other values.  A side whose s does
+  /// not rise all along it has no such function and keeps its s:
+  /// Evaluation::ImplicitParameters::sideSplines says which, and how close
+  /// the fits are.  None by default.
+  enum class ImplicitReparameterization { None, Parabola, ArcLength, Ribbon };
+  ImplicitReparameterization implicitReparameterization = ImplicitReparameterization::None;
   /// ImplicitS::ConfocalBezier and ConfocalShepard: the sides whose delta is above this take the
   /// confocal form (libcdgbs::SimpleDomain::ParameterOptions::
   /// deviation_threshold); 0.2 in the note.  From 0 (every side whose
@@ -701,6 +715,16 @@ struct Evaluation {
     /// (delta, in [0, 1)).  Those above Settings::implicitDeviationThreshold
     /// have the confocal parameter mixed in.  Empty otherwise.
     std::vector<double> sideDeviations;
+    /// With Settings::implicitReparameterization, per side of the perimeter:
+    /// whether its s is re-parameterized (not if it does not rise all along
+    /// the side), and how far, at worst, the result is from the parameter
+    /// wanted at the samples of the side the function was fitted to.
+    /// Empty otherwise.
+    struct SideSpline {
+      bool applied = false;
+      double residual = 0.0;
+    };
+    std::vector<SideSpline> sideSplines;
   };
   std::optional<ImplicitParameters> implicitParameters;  ///< nothing unless asked for
 

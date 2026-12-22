@@ -99,6 +99,10 @@ const char* const kUsage =
     "                       side, the side and the next, by their distances to the power -p\n"
     "                       (on every side: the limit of the deviation is taken as 0)\n"
     "  --shepard-power <p>  with --confocal-shepard-s: 0.5 ... 8 (default 2)\n"
+    "  --reparameterize parabola|arc|ribbon\n"
+    "                       with --implicit: s of every side through a spline of one variable\n"
+    "                       fitted so that on the side it is the parameter of the side's own\n"
+    "                       curve, its arc length, or the parameter of the ribbon's curve\n"
     "  --foot-softness <x>  with --foot-s or --confocal-s: 0 ... 2 (default 0.5)\n"
     "  --arc-s              ... that parameter by arc length along the side\n"
     "  --blend-power <k>    ... the exponent of its weight against the blended s,\n"
@@ -249,7 +253,13 @@ int run(int argc, char** argv) {
     else if (arg == "--foot-s") footS = true;
     else if (arg == "--confocal-s") confocalS = true;
     else if (arg == "--confocal-shepard-s") shepardS = true;
-    else if (arg == "--shepard-power")
+    else if (arg == "--reparameterize") {
+      const std::string kind = value();
+      if (kind != "parabola" && kind != "arc" && kind != "ribbon") throw af::Error("--reparameterize takes parabola, arc or ribbon");
+      domain.implicitReparameterization = kind == "parabola" ? patch::Settings::ImplicitReparameterization::Parabola
+                                          : kind == "arc"    ? patch::Settings::ImplicitReparameterization::ArcLength
+                                                             : patch::Settings::ImplicitReparameterization::Ribbon;
+    } else if (arg == "--shepard-power")
       domain.implicitShepardPower = number(value(), arg, patch::Settings::kMinShepardPower, patch::Settings::kMaxShepardPower);
     else if (arg == "--arc-s") domain.implicitArcLength = true;
     else if (arg == "--blend-power")
@@ -352,6 +362,7 @@ int run(int argc, char** argv) {
     settings.implicitPullback = pullback;
     if (!(footSoftness >= 0 && footSoftness <= patch::Settings::kMaxFootSoftness)) throw af::Error("--foot-softness takes a number from 0 to 2");
     settings.implicitShepardPower = domain.implicitShepardPower;
+    settings.implicitReparameterization = domain.implicitReparameterization;
     // (The tool has no option for the limit of the deviation: every side takes the form.)
     if (shepardS) settings.implicitDeviationThreshold = 0.0;
     settings.implicitS = shepardS    ? patch::Settings::ImplicitS::ConfocalShepard

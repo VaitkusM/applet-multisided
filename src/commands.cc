@@ -179,8 +179,8 @@ Returns:
   hWidthMode: "off", "automatic", "knotSpans" or "manual" - how they are set: what patch.set takes as hWidths
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
-  simpleDomain, localParameters, implicitDistance, implicitSmoothLines, implicitPullback, implicitCutFade, implicitCornerAngles, implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, implicitShepardPower, implicitDeviationThreshold, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
-  implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones), problem (why, if they are the harmonic ones) and sideDeviations (with implicitS "confocalBezier" or "confocalShepard": per side of the perimeter, how far its blended s is from the side's own parameter on the side; the sides above implicitDeviationThreshold have the confocal parameter mixed in; empty otherwise)
+  simpleDomain, localParameters, implicitDistance, implicitSmoothLines, implicitPullback, implicitCutFade, implicitCornerAngles, implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, implicitShepardPower, implicitReparameterization, implicitDeviationThreshold, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
+  implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones), problem (why, if they are the harmonic ones) and sideDeviations (with implicitS "confocalBezier" or "confocalShepard": per side of the perimeter, how far its blended s is from the side's own parameter on the side; the sides above implicitDeviationThreshold have the confocal parameter mixed in; empty otherwise) and sideSplines (with implicitReparameterization: per side of the perimeter, applied - whether its s is re-parameterized - and residual - how far the result is, at worst, from the parameter wanted at the samples of the side; empty otherwise)
   simpleDomainMinBulge, arcLengthSampling, uniformHoleSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
   simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
@@ -261,13 +261,18 @@ Returns:
         r["implicitArcLength"] = settings_.implicitArcLength;
         r["implicitBlendPower"] = settings_.implicitBlendPower;
         r["implicitShepardPower"] = settings_.implicitShepardPower;
+        r["implicitReparameterization"] = kReparameterizationNames[std::size_t(settings_.implicitReparameterization)].key;
         r["implicitDeviationThreshold"] = settings_.implicitDeviationThreshold;
         r["simpleDomainFit"] = kParabolaFitNames[std::size_t(settings_.simpleDomainFit)].key;
         r["simpleDomainArcSamples"] = settings_.simpleDomainArcSamples;
-        if (const auto& implicit = evaluation_->implicitParameters)
+        if (const auto& implicit = evaluation_->implicitParameters) {
           r["implicitParameters"] = {{"applied", implicit->applied},
                                      {"problem", implicit->problem},
                                      {"sideDeviations", implicit->sideDeviations}};
+          af::Json splines = af::Json::array();
+          for (const auto& spline : implicit->sideSplines) splines.push_back({{"applied", spline.applied}, {"residual", spline.residual}});
+          r["implicitParameters"]["sideSplines"] = splines;
+        }
         if (const auto& simple = evaluation_->simpleDomain) {
           af::Json& s = r["simplifiedDomain"];
           s["applied"] = simple->applied;
@@ -371,6 +376,7 @@ Arguments (all optional):
   implicitArcLength: true or false - for implicitS "foot", "confocal" or "confocalShepard": the parameter along a parabolic side by arc length, so that s runs evenly along the side (default false: the parabola's own parameter, slow around its apex and fast along its legs)
   implicitBlendPower: number from 0.25 to 4 - for implicitS "foot" or "confocal": the exponent k of the weight P^k / (P^k + d^(2k)) of the parameter along the side against the blended s, P being the product of the distances from the two neighbours and d the distance from the side (default 1)
   implicitShepardPower: number from 0.5 to 8 - for implicitS "confocalShepard": the exponent p of the weights d^-p of the three sides (default 2); larger: the value of the nearest side holds farther and gives way more abruptly; above 1 the lines of constant s leave the side at right angles, with 1 the neighbours turn them
+  implicitReparameterization: "none", "parabola", "arcLength" or "ribbon" - for "implicit": the s of every side of the perimeter, whatever implicitS is, put through a function of one variable, s -> g(s), g a cubic spline per side fitted so that on the side itself s is the parameter of the side's own curve ("parabola"), its arc length ("arcLength") or the parameter of the boundary curve of the ribbon ("ribbon": what the harmonic s has there); 0 and 1 on the two neighbours stay; a side whose s does not rise all along it keeps its s (patch.info: implicitParameters.sideSplines) (default "none")
   simpleDomainFit: "parameter" or "distance" - simplified domain: the parabola of a side fitted to its samples at parameters given in advance (default), or to the shape of the side, which keeps it on a side that turns far (a U)
   simpleDomainArcSamples: true or false - simplified domain: the samples of a parabolic side at equal arc lengths along it (default false: at uniform parameters of the parabola)
   hWidths: "off", "automatic", "knotSpans" or "manual" - curved domain: how far a side's h reaches along its neighbours. "knotSpans": towards each neighbour, the neighbour's knot span at the shared corner - its first span of non-zero length from there: the ribbon at the corner of a side merged of several, the first or last span of another B-spline side, all of a Bezier side (libcdgbs's restrict_params)
@@ -465,6 +471,9 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           next.implicitArcLength = args.value("implicitArcLength", next.implicitArcLength);
           next.implicitBlendPower =
               std::clamp(args.value("implicitBlendPower", next.implicitBlendPower), kMinBlendPower, kMaxBlendPower);
+          if (args.contains("implicitReparameterization"))
+            next.implicitReparameterization = parse<patch::Settings::ImplicitReparameterization>(
+                args["implicitReparameterization"], kReparameterizationNames, "re-parameterization of s");
           next.implicitShepardPower =
               std::clamp(args.value("implicitShepardPower", next.implicitShepardPower), kMinShepardPower, kMaxShepardPower);
           next.implicitDeviationThreshold = std::clamp(args.value("implicitDeviationThreshold", next.implicitDeviationThreshold), 0.0, 1.0);

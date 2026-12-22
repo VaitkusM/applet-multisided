@@ -489,7 +489,19 @@ selected control point or control vector with its coordinates.
   by default) is p: larger, the value of the nearest side holds farther
   and gives way more abruptly; above 1 the s-lines leave the side at right
   angles. *s by arc length* takes `tau` by arc length (off by default);
-  softness and blend power are not used. The h-widths cut the neighbouring sides as for the
+  softness and blend power are not used.
+  *s along side* (`implicitReparameterization`, none by default)
+  re-parameterizes the `s` of every side, whatever kind it is: `s` becomes
+  `g(s)`, with `g` a cubic spline of one variable per side, fitted once for
+  the domain so that on the side itself `s` is the parameter of the
+  *Side's curve* (the line or parabola of the simplified domain), its *Arc
+  length*, or the parameter of the *Ribbon*'s boundary curve there (what
+  the harmonic `s` has on the side). The 0 and 1 on the two neighbours
+  stay, and inside the domain the s-lines are the same lines with other
+  values. A side whose `s` does not rise all along it (the blended `s` of a
+  side that turns far) has no such function and keeps its `s`; the panel
+  says which, and how close the fits are (`patch.info`:
+  `implicitParameters.sideSplines`). The h-widths cut the neighbouring sides as for the
   harmonic parameters. Implicit parameters need a perimeter of three sides
   or more and holes without corners (of the samples, `threeloops.mlp` has
   holes with corners); where they cannot be had the harmonic ones are used,
