@@ -95,9 +95,14 @@ const char* const kUsage =
     "                       point nearest to the point (default: the blended s alone)\n"
     "  --confocal-s         ... or with the confocal parameter of a parabolic side (one\n"
     "                       expression; next to the side the same)\n"
-    "  --confocal-shepard-s ... or 0, that confocal parameter (as it is) and 1 on the previous\n"
-    "                       side, the side and the next, by their distances to the power -p\n"
-    "                       (on every side: the limit of the deviation is taken as 0)\n"
+    "  --confocal-bezier-s  ... or, on the sides whose blended s runs badly, mixed with that\n"
+    "                       confocal parameter by the weight 2 s (1 - s)\n"
+    "  --confocal-shepard-s ... or, on those sides, 0, that confocal parameter (as it is) and 1\n"
+    "                       on the previous side, the side and the next, by their distances to\n"
+    "                       the power -p\n"
+    "  --deviation-threshold <x>  with the two before: the sides whose blended s is further\n"
+    "                       than this from the side's own parameter, 0 ... 1 (default 0.2;\n"
+    "                       0: every side)\n"
     "  --shepard-power <p>  with --confocal-shepard-s: 0.5 ... 8 (default 2)\n"
     "  --reparameterize parabola|arc|ribbon\n"
     "                       with --implicit: s of every side through a spline of one variable\n"
@@ -195,7 +200,7 @@ int run(int argc, char** argv) {
   };
   int mergeContinuity = 1;
   bool compatibleTwists = false, compatibleDerivatives = false;
-  bool footS = false, confocalS = false, shepardS = false;
+  bool footS = false, confocalS = false, bezierS = false, shepardS = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto value = [&]() -> std::string {
@@ -203,10 +208,10 @@ int run(int argc, char** argv) {
       return argv[++i];
     };
     if (arg == "--type") type = value();
-    else if (arg == "--res") resolution = std::atoi(value().c_str());
-    else if (arg == "--template") templateDepth = std::atoi(value().c_str());
-    else if (arg == "--depth") patchDepth = std::atoi(value().c_str());
-    else if (arg == "--smoothing") smoothing = std::atoi(value().c_str());
+    else if (arg == "--res") resolution = int(number(value(), arg, 1, 1000, true));
+    else if (arg == "--template") templateDepth = int(number(value(), arg, 0, 10, true));
+    else if (arg == "--depth") patchDepth = int(number(value(), arg, 4, 10, true));
+    else if (arg == "--smoothing") smoothing = int(number(value(), arg, 1, 3, true));
     else if (arg == "--weights") weights = value();
     else if (arg == "--operator") smoothingOperator = value();
     else if (arg == "--interior") interiorKind = value();
@@ -218,7 +223,7 @@ int run(int argc, char** argv) {
     else if (arg == "--c2-merge") mergeContinuity = 2;
     else if (arg == "--compatible-twists") compatibleTwists = true;
     else if (arg == "--compatible-derivatives") compatibleDerivatives = true;
-    else if (arg == "--merge-angle") mergeAngle = std::atof(value().c_str());
+    else if (arg == "--merge-angle") mergeAngle = number(value(), arg, 0.0, patch::kMaxMergeAngle);
     else if (arg == "--implicit") implicit = value();
     else if (arg == "--min-bulge") domain.simpleDomainMinBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
     else if (arg == "--no-arclength") domain.arcLengthSampling = false;
@@ -243,16 +248,18 @@ int run(int argc, char** argv) {
     else if (arg == "--mesh-angle") domain.meshMinAngle = number(value(), arg, 0.0, patch::Settings::kMaxMeshAngle);
     else if (arg == "--mesh-area")
       domain.meshAreaFactor = number(value(), arg, patch::Settings::kMinMeshArea, patch::Settings::kMaxMeshArea);
-    else if (arg == "--pullback") pullback = std::atof(value().c_str());
+    else if (arg == "--pullback") pullback = number(value(), arg, 0.0, 10.0);
     else if (arg == "--cut-fade") domain.implicitCutFade = number(value(), arg, 0.0, 1.0);
-    else if (arg == "--line-order") domain.implicitLineOrder = int(std::lround(number(value(), arg, 1.0, 6.0)));
-    else if (arg == "--parabola-order") domain.implicitParabolaOrder = int(std::lround(number(value(), arg, 1.0, 6.0)));
-    else if (arg == "--cut-fade-order") domain.implicitCutFadeOrder = int(std::lround(number(value(), arg, 1.0, 6.0)));
+    else if (arg == "--line-order") domain.implicitLineOrder = int(number(value(), arg, 1, patch::Settings::kMaxBlendOrder, true));
+    else if (arg == "--parabola-order") domain.implicitParabolaOrder = int(number(value(), arg, 1, patch::Settings::kMaxBlendOrder, true));
+    else if (arg == "--cut-fade-order") domain.implicitCutFadeOrder = int(number(value(), arg, 1, patch::Settings::kMaxBlendOrder, true));
     else if (arg == "--segment-distance") domain.implicitSmoothLines = false;
     else if (arg == "--angle-corners") domain.implicitCornerAngles = true;
     else if (arg == "--foot-s") footS = true;
     else if (arg == "--confocal-s") confocalS = true;
+    else if (arg == "--confocal-bezier-s") bezierS = true;
     else if (arg == "--confocal-shepard-s") shepardS = true;
+    else if (arg == "--deviation-threshold") domain.implicitDeviationThreshold = number(value(), arg, 0.0, 1.0);
     else if (arg == "--reparameterize") {
       const std::string kind = value();
       if (kind != "parabola" && kind != "arc" && kind != "ribbon") throw af::Error("--reparameterize takes parabola, arc or ribbon");
@@ -266,18 +273,18 @@ int run(int argc, char** argv) {
       domain.implicitBlendPower = number(value(), arg, patch::Settings::kMinBlendPower, patch::Settings::kMaxBlendPower);
     else if (arg == "--fit-by-distance") domain.simpleDomainFit = patch::Settings::ParabolaFit::Distance;
     else if (arg == "--arc-samples") domain.simpleDomainArcSamples = true;
-    else if (arg == "--foot-softness") footSoftness = std::atof(value().c_str());
+    else if (arg == "--foot-softness") footSoftness = number(value(), arg, 0.0, patch::Settings::kMaxFootSoftness);
     else if (arg == "--deform") deform = value();
     else if (arg == "--alpha" || arg == "--beta") {
-      (arg == "--alpha" ? alpha : beta) = std::atof(value().c_str());
+      (arg == "--alpha" ? alpha : beta) = number(value(), arg, -1e6, 1e6);
       constant = true;
     } else if (arg == "--place") place = value();
-    else if (arg == "--pins") pins = std::atoi(value().c_str());
+    else if (arg == "--pins") pins = int(number(value(), arg, 0, 2, true));
     else if (arg == "--form") form = value();
     else if (arg == "--out") out = value();
     else if (arg == "--domain-out") domainOut = value();
     else if (arg == "--field") field = value();
-    else if (arg == "--repeat") repeat = std::atoi(value().c_str());
+    else if (arg == "--repeat") repeat = int(number(value(), arg, 1, 1000000, true));
     else if (arg[0] != '-' && file.empty()) file = arg;
     else throw af::Error("unexpected argument '" + arg + "'\n" + kUsage);
   }
@@ -288,7 +295,6 @@ int run(int argc, char** argv) {
   const std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   patch::PatchModel model = patch::load(data, af::formatOf(file));
   std::string mergeNote;
-  if (!(mergeAngle >= 0 && mergeAngle <= patch::kMaxMergeAngle)) throw af::Error("--merge-angle takes a number from 0 to 45");
   const int mergedCorners = merge ? patch::mergeSmoothCorners(model, &mergeNote, mergeAngle, mergeContinuity) : 0;
   const patch::CornerReport corners = patch::compatibleCorners(model, compatibleTwists, compatibleDerivatives);
 
@@ -358,14 +364,12 @@ int run(int argc, char** argv) {
     settings.implicitDistance = implicit == "euc"   ? patch::Settings::ImplicitDistance::Euclidean
                                 : implicit == "alg" ? patch::Settings::ImplicitDistance::Algebraic
                                                     : patch::Settings::ImplicitDistance::Radial;
-    if (!(pullback >= 0 && pullback <= 10)) throw af::Error("--pullback takes a number from 0 to 10");
     settings.implicitPullback = pullback;
-    if (!(footSoftness >= 0 && footSoftness <= patch::Settings::kMaxFootSoftness)) throw af::Error("--foot-softness takes a number from 0 to 2");
     settings.implicitShepardPower = domain.implicitShepardPower;
     settings.implicitReparameterization = domain.implicitReparameterization;
-    // (The tool has no option for the limit of the deviation: every side takes the form.)
-    if (shepardS) settings.implicitDeviationThreshold = 0.0;
+    settings.implicitDeviationThreshold = domain.implicitDeviationThreshold;
     settings.implicitS = shepardS    ? patch::Settings::ImplicitS::ConfocalShepard
+                         : bezierS   ? patch::Settings::ImplicitS::ConfocalBezier
                          : confocalS ? patch::Settings::ImplicitS::Confocal
                          : footS   ? patch::Settings::ImplicitS::Foot
                                    : patch::Settings::ImplicitS::Blended;
