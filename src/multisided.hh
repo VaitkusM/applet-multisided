@@ -74,6 +74,9 @@ private:
 
   // A drag showed a quick approximation; evaluate properly when it ends.
   bool refineAfterDrag_ = false;
+  // The model as it was last evaluated outside a drag: a drag that ends where the patch
+  // cannot be evaluated goes back to it.
+  std::optional<patch::PatchModel> goodModel_;
   // The inner rows of the sides were generated from the boundary curves
   // (see setSettings); they are generated anew whenever the curved-domain
   // type is chosen again, so that they follow edits of the curves.
@@ -396,6 +399,9 @@ private:
     }
     shown_ = settings_;
     rememberConstraints();
+    // (Where a drag goes back to if it ends where the patch cannot be evaluated, see
+    // update(): the model as it was evaluated before the drag began.)
+    if (!refineAfterDrag_) goodModel_ = model_;
     showEvaluation();
     messages_.notes(evaluation_->warning);
     return true;
@@ -495,8 +501,8 @@ private:
       return;
     }
     if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      refineAfterDrag_ = true;  // (first: the steps of a drag are not what it goes back to)
       evaluate(change, change != patch::Change::Interior);
-      refineAfterDrag_ = true;
     } else {
       evaluate(patch::Change::Everything);
     }

@@ -666,7 +666,7 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         setTemplateSettings(settings_);
         showModelNets_ = modelNets;
         const bool netsChanged = nets != std::get<0>(before) || modelNets != modelNetsBefore;
-        if (netsChanged || settings_ != shown_) {
+        if (settings_ != shown_) {
           if (!modelChanged(patch::Change::Everything)) {
             all() = before;
             showModelNets_ = modelNetsBefore;
@@ -677,6 +677,16 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
             throw af::Error(error_);
           }
         } else {
+          // Which nets are drawn is not a matter of the patch: nothing is evaluated for it
+          // (as the "Control nets" choice of the View tab, setControlNetLevel()).
+          if (netsChanged) {
+            controls_->innerRows = showRibbonNets_;
+            controls_->modelNets = showModelNets_;
+            controls_->refresh(settings_.type);
+            showConstrainedNets();
+            editor.clear();  // the handles are different ones now
+            showFields();    // ... so no control point is selected any more
+          }
           showRibbons();
         }
         if (tabWanted) wantedTab_ = tabWanted;

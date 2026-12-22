@@ -26,6 +26,7 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   auto evaluation = evaluator_.evaluate(model, settings);
 
   model_ = std::move(model);
+  goodModel_ = model_;
   settings_ = shown_ = settings;
   evaluation_ = std::move(evaluation);
   fileName_ = name;
@@ -458,7 +459,14 @@ void Multisided::update() {
   // A drag has ended: replace the quick approximation by the real thing.
   if (refineAfterDrag_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
     refineAfterDrag_ = false;
-    evaluate(patch::Change::Everything);
+    if (!evaluate(patch::Change::Everything) && goodModel_) {
+      // The patch cannot be evaluated where the drag ended.  What is on screen is the
+      // approximation of some step of the drag, for a model that is none of it: the edit
+      // is undone, and the patch shown as it was before.
+      const std::string why = error_;
+      model_ = *goodModel_;
+      if (modelChanged(patch::Change::Everything)) say("The edit was undone: " + why);
+    }
   }
   // The blend of the selected control point follows the selection: its
   // iso-lines if they are shown (which also brings the examined values up
