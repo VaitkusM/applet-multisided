@@ -285,21 +285,24 @@ struct Settings {
   /// parameter in the middle.  The other sides keep the blended s.
   /// implicitArcLength, implicitBlendPower and implicitFootSoftness are not
   /// used by it.  ConfocalShepard (the first form of the confocal s, section
-  /// 4.2 of that note): the parameter along the side that Confocal has, 0 on
-  /// the previous side and 1 on the next, interpolated by the distances from
-  /// the three sides to the power -p (implicitShepardPower),
-  ///     s = (f d^-p + d next^-p) / (d previous^-p + d^-p + d next^-p):
-  /// on the side itself s is that parameter exactly, on every side.
-  /// implicitFootSoftness and implicitArcLength apply to f;
-  /// implicitBlendPower is not used.
+  /// 4.2 of that note): that confocal parameter tau, as it is, 0 on the
+  /// previous side and 1 on the next, interpolated by the distances from the
+  /// three sides to the power -p (implicitShepardPower),
+  ///     s = (tau d^-p + d next^-p) / (d previous^-p + d^-p + d next^-p):
+  /// on the side itself s is the side's parameter exactly.  Which sides take
+  /// the form is decided as for ConfocalBezier (those whose delta is above
+  /// implicitDeviationThreshold; the others keep the blended s).  Where tau
+  /// is beyond [0, 1] s is clamped to it.  With implicitArcLength
+  /// tau is taken by arc length; implicitFootSoftness and implicitBlendPower
+  /// are not used.
   enum class ImplicitS { Blended, Foot, Confocal, ConfocalBezier, ConfocalShepard };
   ImplicitS implicitS = ImplicitS::Blended;
-  /// ImplicitS::ConfocalBezier: the sides whose delta is above this take the
+  /// ImplicitS::ConfocalBezier and ConfocalShepard: the sides whose delta is above this take the
   /// confocal form (libcdgbs::SimpleDomain::ParameterOptions::
   /// deviation_threshold); 0.2 in the note.  From 0 (every side whose
   /// blended s deviates at all) to 1 (none: the blended s).
   double implicitDeviationThreshold = 0.2;
-  /// Foot, Confocal and ConfocalShepard: the parameter along a parabolic side by arc length
+  /// Foot, Confocal and ConfocalShepard (its tau): the parameter along a parabolic side by arc length
   /// (libcdgbs::SimpleDomain::ParameterOptions::arc_length) — s then runs
   /// evenly along the side, where the parabola's own parameter is slow
   /// around its apex and fast along its legs.
@@ -693,7 +696,7 @@ struct Evaluation {
   struct ImplicitParameters {
     bool applied = false;
     std::string problem;
-    /// With Settings::ImplicitS::ConfocalBezier, per side of the perimeter:
+    /// With Settings::ImplicitS::ConfocalBezier or ConfocalShepard, per side of the perimeter:
     /// how far its blended s is from the parameter of the side, on the side
     /// (delta, in [0, 1)).  Those above Settings::implicitDeviationThreshold
     /// have the confocal parameter mixed in.  Empty otherwise.

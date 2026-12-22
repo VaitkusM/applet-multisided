@@ -1170,20 +1170,27 @@ TEST_CASE("the fit of the parabolas and the parameter along a side are those of 
          p.implicit_side_parameter = LibS::ConfocalBezier;
          p.implicit_deviation_threshold = 0.05;
        }},
-      {"confocal (Shepard)", [](Settings& s) { s.implicitS = S::ConfocalShepard; },
-       [](SurfGBS::InputParams& p) { p.implicit_side_parameter = LibS::ConfocalShepard; }},
-      {"confocal (Shepard) by arc length, exponent 1, softness 1",
+      {"confocal (Shepard), on every side",
+       [](Settings& s) {
+         s.implicitS = S::ConfocalShepard;
+         s.implicitDeviationThreshold = 0.0;
+       },
+       [](SurfGBS::InputParams& p) {
+         p.implicit_side_parameter = LibS::ConfocalShepard;
+         p.implicit_deviation_threshold = 0.0;
+       }},
+      {"confocal (Shepard) by arc length, exponent 1, above a deviation of 0.05",
        [](Settings& s) {
          s.implicitS = S::ConfocalShepard;
          s.implicitArcLength = true;
          s.implicitShepardPower = 1.0;
-         s.implicitFootSoftness = 1.0;
+         s.implicitDeviationThreshold = 0.05;
        },
        [](SurfGBS::InputParams& p) {
          p.implicit_side_parameter = LibS::ConfocalShepard;
          p.implicit_arc_length = true;
          p.implicit_shepard_power = 1.0;
-         p.implicit_foot_softness = 1.0;
+         p.implicit_deviation_threshold = 0.05;
        }},
       {"confocal by arc length",
        [](Settings& s) {
@@ -1314,6 +1321,24 @@ TEST_CASE("the fit of the parabolas and the parameter along a side are those of 
       Settings shepard = settings, confocal = settings;
       shepard.implicitS = S::ConfocalShepard;
       confocal.implicitS = S::Confocal;
+      // The sides are chosen as for Confocal (Bezier): the deviations are told; with the limit 1
+      // no side is above it and the patch is the one of the blended s.
+      {
+        Settings bezier = settings;
+        bezier.implicitS = S::ConfocalBezier;
+        const auto chosen = Evaluator().evaluate(model, shepard);
+        REQUIRE(chosen->implicitParameters.has_value());
+        CHECK(chosen->implicitParameters->sideDeviations == Evaluator().evaluate(model, bezier)->implicitParameters->sideDeviations);
+        double largest = 0.0;
+        for (const double delta : chosen->implicitParameters->sideDeviations) largest = std::max(largest, delta);
+        const bool above = largest > shepard.implicitDeviationThreshold;
+        CHECK((samples::distance(chosen->surface.points, base->surface.points) > 1e-9 * size) == above);
+        Settings none = shepard;
+        none.implicitDeviationThreshold = 1.0;
+        CHECK(samples::distance(Evaluator().evaluate(model, none)->surface.points, base->surface.points) == 0.0);
+      }
+      // On every side (the limit 0):
+      shepard.implicitDeviationThreshold = 0.0;
       const auto byDefault = Evaluator().evaluate(model, shepard);
       const auto other = Evaluator().evaluate(model, confocal);
       REQUIRE(byDefault->implicitParameters.has_value());
@@ -1344,9 +1369,14 @@ TEST_CASE("the fit of the parabolas and the parameter along a side are those of 
       CHECK(samples::distance(Evaluator().evaluate(model, a)->surface.points, Evaluator().evaluate(model, b)->surface.points) == 0.0);
       a.implicitShepardPower = std::numeric_limits<double>::quiet_NaN();
       CHECK_THROWS_AS(Evaluator().evaluate(model, a), af::Error);
+      // (The blend power and the softness are not for it: the confocal parameter is taken as it is.)
       Settings powered = shepard;
       powered.implicitBlendPower = 3.0;
+      powered.implicitFootSoftness = 1.5;
       CHECK(samples::distance(Evaluator().evaluate(model, powered)->surface.points, byDefault->surface.points) == 0.0);
+      Settings byArc = shepard;
+      byArc.implicitArcLength = true;
+      CHECK(Evaluator().evaluate(model, byArc)->implicitParameters->applied);
       // (The exponent is not looked at with another s.)
       Settings blendedS = settings;
       blendedS.implicitShepardPower = 5.0;

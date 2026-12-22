@@ -478,15 +478,18 @@ selected control point or control vector with its coordinates.
   power are not used by it.
   *Confocal (Shepard)* (`implicitS: "confocalShepard"`; the first form of
   the confocal `s`, section 4.2 of the same note) takes 0 on the previous
-  side, the parameter along the side that *Confocal* has, and 1 on the next
-  side, and interpolates them by the distances from the three sides to the
-  power −p: `s = (f d^-p + d_next^-p) / (d_prev^-p + d^-p + d_next^-p)`.
+  side, the confocal parameter `tau` of the Bézier form — as it is, not
+  brought into [0, 1] — on the side, and 1 on the next side, and
+  interpolates them by the distances from the three sides to the power −p:
+  `s = (tau d^-p + d_next^-p) / (d_prev^-p + d^-p + d_next^-p)`.
   On the side itself `s` is the side's parameter exactly — which the
-  Bézier form only approaches — and every side takes the form. *Exponent*
-  (`implicitShepardPower`, 2 by default) is p: larger, the value of the
-  nearest side holds farther and gives way more abruptly; above 1 the
-  s-lines leave the side at right angles. *Softness* and *s by arc length*
-  apply to the parameter along the side as with *Confocal*. The h-widths cut the neighbouring sides as for the
+  Bézier form only approaches. Which sides take the form is decided as for
+  *Confocal (Bézier)*, by the same *Dev. limit*; the others keep the
+  blended `s`. Where `tau` is beyond [0, 1], `s` is clamped. *Exponent* (`implicitShepardPower`, 2
+  by default) is p: larger, the value of the nearest side holds farther
+  and gives way more abruptly; above 1 the s-lines leave the side at right
+  angles. *s by arc length* takes `tau` by arc length (off by default);
+  softness and blend power are not used. The h-widths cut the neighbouring sides as for the
   harmonic parameters. Implicit parameters need a perimeter of three sides
   or more and holes without corners (of the samples, `threeloops.mlp` has
   holes with corners); where they cannot be had the harmonic ones are used,

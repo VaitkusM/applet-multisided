@@ -95,10 +95,11 @@ const char* const kUsage =
     "                       point nearest to the point (default: the blended s alone)\n"
     "  --confocal-s         ... or with the confocal parameter of a parabolic side (one\n"
     "                       expression; next to the side the same)\n"
-    "  --confocal-shepard-s ... or 0, that confocal parameter and 1 on the previous side, the\n"
-    "                       side and the next, interpolated by their distances to the power -p\n"
+    "  --confocal-shepard-s ... or 0, that confocal parameter (as it is) and 1 on the previous\n"
+    "                       side, the side and the next, by their distances to the power -p\n"
+    "                       (on every side: the limit of the deviation is taken as 0)\n"
     "  --shepard-power <p>  with --confocal-shepard-s: 0.5 ... 8 (default 2)\n"
-    "  --foot-softness <x>  with --foot-s, --confocal-s or --confocal-shepard-s: 0 ... 2 (default 0.5)\n"
+    "  --foot-softness <x>  with --foot-s or --confocal-s: 0 ... 2 (default 0.5)\n"
     "  --arc-s              ... that parameter by arc length along the side\n"
     "  --blend-power <k>    ... the exponent of its weight against the blended s,\n"
     "                       0.25 ... 4 (default 1)\n"
@@ -351,6 +352,8 @@ int run(int argc, char** argv) {
     settings.implicitPullback = pullback;
     if (!(footSoftness >= 0 && footSoftness <= patch::Settings::kMaxFootSoftness)) throw af::Error("--foot-softness takes a number from 0 to 2");
     settings.implicitShepardPower = domain.implicitShepardPower;
+    // (The tool has no option for the limit of the deviation: every side takes the form.)
+    if (shepardS) settings.implicitDeviationThreshold = 0.0;
     settings.implicitS = shepardS    ? patch::Settings::ImplicitS::ConfocalShepard
                          : confocalS ? patch::Settings::ImplicitS::Confocal
                          : footS   ? patch::Settings::ImplicitS::Foot

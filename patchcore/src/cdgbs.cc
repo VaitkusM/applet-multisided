@@ -741,7 +741,8 @@ private:
       implicitParameters->applied = surf->implicit_parameters_applied;
       implicitParameters->problem = surf->implicit_parameters_problem;
       // (The deviations of the sides, which say where the confocal parameter is mixed in.)
-      if (implicitParameters->applied && settings.implicitS == Settings::ImplicitS::ConfocalBezier)
+      if (implicitParameters->applied && (settings.implicitS == Settings::ImplicitS::ConfocalBezier ||
+                                          settings.implicitS == Settings::ImplicitS::ConfocalShepard))
         implicitParameters->sideDeviations = surf->implicit_parameter_options().side_deviation;
     } else {
       computed = surf->compute_local_parameters();
