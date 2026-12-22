@@ -1403,6 +1403,55 @@ TEST_CASE("the fade of the h-widths of the implicit parameters is that of libcdg
   }
 }
 
+TEST_CASE("the corners of the implicit h counted by angle are those of libcdgbs") {
+  CHECK(Settings().implicitCornerAngles == SurfGBS::InputParams().implicit_angle_weighted_corners);
+  CHECK(!Settings().implicitCornerAngles);
+  for (const char* file : {"DoubleVB.gbs", "VShape_hole.mgbs"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Settings::LocalParameters::Implicit;
+    const auto plain = Evaluator().evaluate(model, settings);
+    REQUIRE(plain->implicitParameters.has_value());
+    REQUIRE(plain->implicitParameters->applied);
+    const double size = sizeOf(*plain);
+    settings.implicitCornerAngles = true;
+    const auto angled = Evaluator().evaluate(model, settings);
+    REQUIRE(angled->implicitParameters.has_value());
+    CHECK(angled->implicitParameters->applied);
+    // Another patch on the same domain mesh, and the one libcdgbs makes with its parameter.
+    REQUIRE(angled->surface.points.size() == plain->surface.points.size());
+    CHECK(angled->domain == plain->domain);
+    CHECK(samples::distance(angled->surface.points, plain->surface.points) > 1e-5 * size);
+    SurfGBS::InputParams params;
+    params.implicit_parameters = true;
+    params.implicit_angle_weighted_corners = true;
+    CHECK(samples::distance(angled->surface.points, reference(samples::path(file), settings.resolution, params, {}).points) < 1e-9 * size);
+    // The boundary of the patch is where it was: h on the boundary does not change.
+    double moved = 0;
+    std::size_t on_boundary = 0;
+    for (std::size_t v = 0; v < angled->domain.size(); ++v) {
+      bool on = false;
+      for (const auto& side : angled->outline)
+        for (const af::Vec2& q : side) on = on || q == angled->domain[v];
+      if (!on) continue;
+      ++on_boundary;
+      moved = std::max(moved, double((angled->surface.points[v] - plain->surface.points[v]).norm()));
+    }
+    CAPTURE(moved / size);
+    CHECK(on_boundary > 20);
+    CHECK(moved < 1e-12 * size);
+  }
+  // The harmonic parameters know nothing of it.
+  {
+    const PatchModel model = samples::load("DoubleVB.gbs");
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    const auto plain = Evaluator().evaluate(model, settings);
+    settings.implicitCornerAngles = true;
+    CHECK(samples::distance(Evaluator().evaluate(model, settings)->surface.points, plain->surface.points) == 0.0);
+  }
+}
+
 TEST_CASE("constraints: sides merged at smooth corners") {
   // Smooth corners are merged when the file is read: the model has the
   // merged sides, and the constraints are theirs.
@@ -2307,6 +2356,8 @@ TEST_CASE("implicit parameters: the smoothness orders of the blends") {
          p.implicit_cut_fade = 0.9;
          p.implicit_cut_fade_order = 3;
        }},
+      {"corners by angle", [](Settings& s) { s.implicitCornerAngles = true; },
+       [](SurfGBS::InputParams& p) { p.implicit_angle_weighted_corners = true; }},
       // (Beyond the range: the nearest end of it.)
       {"line order 9, taken as 6", [](Settings& s) { s.implicitLineOrder = 9; },
        [](SurfGBS::InputParams& p) { p.implicit_line_blend_order = 6; }},

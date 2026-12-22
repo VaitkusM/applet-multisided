@@ -85,6 +85,8 @@ const char* const kUsage =
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
     "  --cut-fade <x>       with --implicit: the h-widths taken up gradually between 1 and\n"
     "                       1 - x, 0 ... 1 (default 0: off)\n"
+    "  --angle-corners      with --implicit: in h, a corner of the perimeter counts by the angle\n"
+    "                       under which the point sees its two sides (default: off)\n"
     "  --line-order <k>, --parabola-order <k>, --cut-fade-order <k>\n"
     "                       with --implicit: the smoothness order, 1 ... 6, of the blend at the\n"
     "                       end of a straight side, at the end of a parabola (alg, rad) and of\n"
@@ -239,6 +241,7 @@ int run(int argc, char** argv) {
     else if (arg == "--parabola-order") domain.implicitParabolaOrder = int(std::lround(number(value(), arg, 1.0, 6.0)));
     else if (arg == "--cut-fade-order") domain.implicitCutFadeOrder = int(std::lround(number(value(), arg, 1.0, 6.0)));
     else if (arg == "--segment-distance") domain.implicitSmoothLines = false;
+    else if (arg == "--angle-corners") domain.implicitCornerAngles = true;
     else if (arg == "--foot-s") footS = true;
     else if (arg == "--confocal-s") confocalS = true;
     else if (arg == "--arc-s") domain.implicitArcLength = true;
@@ -345,6 +348,7 @@ int run(int argc, char** argv) {
                          : footS   ? patch::Settings::ImplicitS::Foot
                                    : patch::Settings::ImplicitS::Blended;
     settings.implicitCutFade = domain.implicitCutFade;
+    settings.implicitCornerAngles = domain.implicitCornerAngles;
     settings.implicitLineOrder = domain.implicitLineOrder;
     settings.implicitParabolaOrder = domain.implicitParabolaOrder;
     settings.implicitCutFadeOrder = domain.implicitCutFadeOrder;

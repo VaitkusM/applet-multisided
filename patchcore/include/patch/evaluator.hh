@@ -238,6 +238,16 @@ struct Settings {
   /// from 1 down to 1 - implicitCutFade; widths below that are as without.
   /// From 0 (off, the default) to 1.
   double implicitCutFade = 0.0;
+  /// Implicit parameters: in h, a corner of the perimeter counts by the angle
+  /// under which the point sees the corner's two sides -- the angle between
+  /// the gradients of their distances at the point
+  /// (libcdgbs::SimpleDomain::ParameterOptions::angle_weighted_corners).  A
+  /// side seen from beyond its end, or from across the domain, then has less
+  /// of a share than one that faces the point.  h on the boundary, and s, are
+  /// as without.  h has in effect one continuous derivative less (raise
+  /// implicitLineOrder and implicitParabolaOrder by one to make up for it).
+  /// Off by default.
+  bool implicitCornerAngles = false;
   /// Implicit parameters: the smoothness orders of the three blends, 1 to
   /// kMaxBlendOrder (libcdgbs: `implicit_line_blend_order`,
   /// `implicit_parabola_blend_order`, `implicit_cut_fade_order`).  A blend of

@@ -599,6 +599,12 @@ void Multisided::patchTab() {
                               "piece cut off counts as a side of its own however short it is, and the pullback sets\n"
                               "in in full: h jumps. With a fade above 0 both come in smoothly over the widths from\n"
                               "1 down to 1 - fade; widths below that are as without. 0: off.");
+        changed |= ImGui::Checkbox("Corners by angle", &settings_.implicitCornerAngles);
+        ImGui::SetItemTooltip("In h, a corner of the perimeter counts by the angle under which the point sees the\n"
+                              "corner's two sides (the sine that Wachspress's weights have, taken at the point). A\n"
+                              "side seen from beyond its end, or from across the domain, then has less of a share\n"
+                              "than one that faces the point. h on the boundary, and s, stay as they are. h loses one\n"
+                              "order of smoothness: raise the two orders below by one to make up for it. Off by default.");
         ImGui::SeparatorText("Smoothness orders");
         const char* const kOrderTip =
             "A blend of order k uses the step polynomial of degree 2k + 1 and is k times continuously\n"

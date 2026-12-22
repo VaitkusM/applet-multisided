@@ -415,7 +415,16 @@ selected control point or control vector with its coordinates.
   takes the h-widths up gradually: just below a width of 1 a neighbour is
   cut, the piece cut off counts as a side of its own however short it is,
   and the pullback sets in in full, so that `h` jumps; with a fade both
-  come in smoothly over the widths from 1 down to 1 − fade. Under
+  come in smoothly over the widths from 1 down to 1 − fade. *Corners by
+  angle* (`implicitCornerAngles`, off by default) counts a corner of the
+  perimeter, in `h`, by the angle under which the point sees the corner's
+  two sides: the sine that the weights of Wachspress's coordinates have and
+  the formula of `h` leaves out, taken at the point. A side seen from beyond
+  its end, or from across the domain, then has less of a share than one that
+  faces the point. `h` on the boundary, and `s`, stay as they are; `h` loses
+  one order of smoothness, which the two orders below, raised by one, make
+  up for. It is an option to try: it was found on a panel with a deep notch,
+  and with the blended `s` it can raise the distortion on other shapes. Under
   *Smoothness orders*, three sliders set the order, 1 to 6, of the blends
   in these formulas: *Line ends* (`implicitLineOrder`, 2 by default) for the
   end of a straight side with the smooth line distance, *Parabola ends*
