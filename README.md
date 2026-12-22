@@ -79,7 +79,9 @@ selected control point or control vector with its coordinates.
   only the twists differ. The section tells how far the file is from
   agreeing and what was moved. The switch, the angle, the joints and the corners are about how the
   file is read: changing them reads the file again, so what was edited
-  since the file was opened is lost (the settings stay). The patch is the one libcdgbs
+  since the file was opened is lost (the settings stay; with the switch, the
+  angle or the joints the sides are other sides, so h-widths set by hand and
+  deformation values per side start afresh). The patch is the one libcdgbs
   makes when it merges the ribbons itself.
 - **Shows the same data as different patches.** *Type* switches between
   side-based, generalized Coons, midpoint, composite ribbon, C0 Coons,
@@ -116,9 +118,9 @@ selected control point or control vector with its coordinates.
   (over the regular domain), and places the remaining control points by
   biharmonic masks; the first two rows are its control points, and the
   S-patch net that follows from them is drawn fainter (*S-patch net*).
-- **Edits ribbons.** Control points of boundary curves (magenta) and of inner
-  ribbon rows or the control net (yellow) are dragged in 3D; the patch follows
-  while dragging. Transfinite ribbons have a length slider per side, and the
+- **Edits ribbons.** Control points of boundary curves and of inner
+  ribbon rows or the control net (coloured by side or by role, see below) are
+  dragged in 3D; the patch follows while dragging. Transfinite ribbons have a length slider per side, and the
   midpoint patch a draggable central point.
 - **The biharmonic patch.** *Biharmonic* is libcdgbs's
   biharmonic surface: the discrete solution of the biharmonic equation on
@@ -280,8 +282,9 @@ selected control point or control vector with its coordinates.
   simplified domain — its straight line or parabola, a hole's circle —, for
   the selected side, its neighbours or all sides (`s` is the distance from
   the previous side over the sum of those from the previous and the next
-  one — with the *s parameter* *Foot point*, mixed with the parameter of
-  the side's nearest point); *d for h* (brown), the distances as the `h` of the selected side
+  one — with the *s parameter* *Foot point* or one of the *Confocal* ones,
+  mixed with a parameter along the side itself, and with *s along side*
+  taken through a function of one variable; see below); *d for h* (brown), the distances as the `h` of the selected side
   takes them: from the pieces its neighbours are cut into at its h-widths,
   and for the far sides shortened by the pullback; *w for h* (green), the
   weights of those curves as shares of their sum — of a piece of the
@@ -310,7 +313,7 @@ selected control point or control vector with its coordinates.
   values of its corners are interpolated linearly, as for the iso-lines, and
   *Snap to mesh vertex* shows the computed values of the nearest vertex
   instead. The point stays picked while the patch is edited.
-- **Shows what you ask for** (*View* tab, *Show*): control points and nets, the inner
+- **Shows what you ask for** (*View* tab): control points and nets, the inner
   rows of the ribbons' nets, the ribbons themselves as translucent surfaces
   in their side's colour, the boundary curves, and — for curved-domain
   patches — the medial-axis template on the surface (3D) and in the domain
@@ -330,10 +333,19 @@ selected control point or control vector with its coordinates.
   were left out, a side that could not be placed —, errors, and what was
   loaded. The sidebar only says that the patch on screen has notes; a click
   there opens the list.
+- **Weights of the GBS blends** (*Mu weights* and *Displacement eval.* in
+  the Patch tab; `baseRefinedMu`, `displacement`). The blend of a control
+  point carries a weight that keeps a ribbon from contributing on its two
+  neighbouring sides: *Base-refined* (the default) takes these weights from
+  the base patch of the side, *Corner* puts them on the ribbon's own columns.
+  *Displacement eval.* (off by default) evaluates the Displacement GBS
+  patch: the base patch plus the displacements of the ribbons' control points
+  from their bases. See `doc/blending.md` of libcdgbs.
 - **h-widths** of curved-domain patches (how far a side's `h` reaches along
   its neighbours) can be switched off, computed automatically from a turning
-  angle and a length ratio, or set by hand per side, towards the previous and
-  the next side.
+  angle and a length ratio (`hWidthAngle`, 15 to 90 degrees, 30 by default;
+  `hWidthRatio`, 0.25 to 3, 2 by default), or set by hand per side, towards
+  the previous and the next side.
   *First knot span* (`"knotSpans"`; libcdgbs's `restrict_params`) is the
   fourth choice: the width of a side towards a neighbour is the neighbour's
   knot span at the shared corner, its first span of non-zero length from
@@ -358,7 +370,8 @@ selected control point or control vector with its coordinates.
   where they differ from his. `patch.info` reports the lines, parabolas and
   circles (`simplifiedDomain`).
 - **Generation of the domain** (*Domain generation* at the end of the Patch
-  tab, folded; the same names in `patch.set` and as options of `patchcli`).
+  tab, folded; the names in parentheses are the keys of `patch.set`, and
+  `patchcli --help` lists its options for them).
   The parameters of libcdgbs for the three steps that make the curved
   domain, each at the library's default but for the holes, which are fitted
   here (libcdgbs by itself has them as projected):
@@ -388,7 +401,10 @@ selected control point or control vector with its coordinates.
     boundary, below finer. The samples of the boundary are kept, so
     triangles at the boundary may still be worse.
   - *Parabola from* (`simpleDomainMinBulge`), for the simplified domain:
-    how far a side must curve into the domain to become a parabola.
+    how far a side must curve into the domain to become a parabola;
+    *Fit parabolas by distance* (`simpleDomainFit: "distance"`) and
+    *Parabola samples by arc* (`simpleDomainArcSamples`), both off by
+    default, are described with the implicit parameters below.
 
   *Defaults* sets them all back.
 - **Implicit local parameters** (*Parameters* in the Patch tab: *Harmonic*,
@@ -461,7 +477,8 @@ selected control point or control vector with its coordinates.
   runs evenly along the side. *Blend power* (`implicitBlendPower`, 1 by
   default) is the exponent of the weight above, and *Parabola samples by
   arc* (`simpleDomainArcSamples`) places the samples of a parabolic side at
-  equal arc lengths. All of them are off by default.
+  equal arc lengths. The switches among these are off by default, and the
+  *s parameter* is *Blended*.
   *Confocal (Bézier)* (`implicitS: "confocalBezier"`; after the note
   *Konfokális s koordináta*, v2.8) is another answer to the same trouble,
   which leaves the sides alone that do not have it. For every side the
@@ -504,8 +521,8 @@ selected control point or control vector with its coordinates.
   says which, and how close the fits are (`patch.info`:
   `implicitParameters.sideSplines`). The h-widths cut the neighbouring sides as for the
   harmonic parameters. Implicit parameters need a perimeter of three sides
-  or more and holes without corners (of the samples, `threeloops.mlp` has
-  holes with corners); where they cannot be had the harmonic ones are used,
+  or more and holes without corners (the holes of `threeloops.mlp` have
+  corners when it is read with *Merge smooth corners* off); where they cannot be had the harmonic ones are used,
   with a note. On the perimeter the implicit `s` (the blended one) is not the curve parameter
   of the boundary samples, so the surface mesh has its boundary vertices on
   the boundary curves but not at the same places as with the harmonic
@@ -640,7 +657,9 @@ scaled or sheared takes the control points it has to itself out of them (unless
   rows of ribbon files are used by the curved-domain patch only.
 - Patches with holes are shown and edited as curved-domain patches only.
 - While a boundary point is dragged, the patch is shown at a coarse
-  resolution; it is refined when the mouse is released.
+  resolution; it is refined when the mouse is released. If the patch cannot
+  be evaluated where the drag ended (the domain intersects itself, say), or
+  with a position typed in, the edit is undone and the Messages say why.
 - Ribbons generated for a curve loop are generated anew each time the
   curved-domain type is chosen, so edits of their inner rows last only until
   the type is switched away and back.

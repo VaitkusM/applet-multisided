@@ -4,7 +4,8 @@ This document describes how the applet computes the interior control points
 of the *Template GBS* and *Hybrid GBS* patch types: the methods available,
 their options, what each one guarantees, and where each one fails.
 
-It covers the state of `applet-multisided` with libcdgbs at `8663d2e`. The
+It was written for `applet-multisided` with libcdgbs at `8663d2e`; the
+measurements of section 8 are of that state. The
 library provides the template, the blending functions, the exterior fit, the
 mean-value smoothing with two of the layouts, depth elevation, and the guide
 fit of Section 4.1. Everything else described here is implemented in
@@ -106,7 +107,9 @@ $v$, with all other control points given. The **Smoothing order** $k$ is
   positions, the interior control points are the same affine image of theirs.
 - *Requirement.* Every vertex must lie inside the kernel of its ring in the
   layout. Otherwise weights become negative and the solution can diverge;
-  the Messages window reports the number of such vertices. If the mean value
+  for the layouts *Fit to domain with template basis* and *Basis nodes* the
+  Messages window reports
+  the number of such vertices. If the mean value
   coordinates are undefined, the vertex falls back to equal weights of its
   edge neighbours, which gives up linear precision locally.
 - *Boundary treatment.* Rows of $L$ exist for layers ≥ 1 only. For $k \ge 2$
@@ -127,7 +130,8 @@ units of the layout's extent.
   uses distances only and no polygons.
 - It is of second order (it minimises bending energy); the Smoothing order is
   not used.
-- It fails only if two given control points share a layout position.
+- It fails only if two given control points share a layout position, or
+  fewer than three are given.
 
 ### 3.2 Layouts ("Weights at")
 
