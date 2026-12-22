@@ -811,6 +811,19 @@ private:
     // The Displacement GBS correction is computed along with the blends:
     // constrain() computes them anew.
     if (surf_->displacement) surf_->blend_functions.clear();
+    // So it does for a patch with base-refined weights that has a ribbon of low degree (below
+    // twice its rows less one, with more columns than twice its rows): the base of such a
+    // side is found by removing knots, and which ones depends on the control points -- the
+    // weights can change with an inner row.  (With constraints the library looks itself.)
+    if (!constrained && surf_->base_refined_mu && !surf_->blend_functions.empty()) {
+      bool byKnotRemoval = false;
+      for (const auto& loop : surf_->ribbons)
+        for (const auto& ribbon : loop) {
+          const std::size_t rows = ribbon.numControlPoints()[1];
+          byKnotRemoval = byKnotRemoval || (rows > 0 && ribbon.basisU().degree() < 2 * rows - 1 && ribbon.numControlPoints()[0] > 2 * rows);
+        }
+      if (byKnotRemoval) surf_->blend_functions.clear();
+    }
     return true;
   }
 
