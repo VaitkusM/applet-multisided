@@ -287,21 +287,23 @@ inline constexpr double kMaxMergeAngle = 45.0;
 /// Merges the sides of every loop that join smoothly (libcdgbs's
 /// merge_smooth_corners), in place: such sides become ONE side, a B-spline
 /// ribbon, and a hole on which no corner is left ONE closed side
-/// (Side::closed).  How they are joined (`c1`):
+/// (Side::closed).  What follows the reading of a file works with the merged
+/// model and knows nothing of the sides it was made from.  How they are
+/// joined (`continuity`, see also below):
 ///
-///  - true, the default: C1 along the side.  The control column at the joint
+///  - 1, the default: C1 along the side.  The control column at the joint
 ///    is dropped and the joint is a knot of multiplicity degree - 1 (the seam
 ///    of a closed side likewise).  The side then passes midway between the
 ///    columns next to the joint: it is the sides as given only if they were
 ///    C1 there with equal parameter speeds, and otherwise near them — a kink
 ///    is smoothed away, and a joint of sides whose end tangents differ in
 ///    length moves by half the difference of the two control handles.
-///  - false: C0.  Every column is kept and the joint is a knot of full
+///  - 0: C0.  Every column is kept and the joint is a knot of full
 ///    multiplicity: the side is exactly the sides as given, kink and all,
 ///    and what is blended along it has a crease across the joint.
-///  What follows the
-/// reading of a file works with the merged model and knows nothing of the
-/// sides it was made from.
+///  - 2: C2, from the C1 form.
+///
+/// Which sides, and what becomes of what they carry:
 ///
 ///  - Two sides join smoothly if their boundary curves turn by less than
 ///    `angleTolerance` degrees at the corner (0: nothing is merged).

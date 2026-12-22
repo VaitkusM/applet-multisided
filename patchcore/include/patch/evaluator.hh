@@ -63,7 +63,8 @@ struct Settings {
   ParamType parameterization = ParamType::Barycentric;  ///< transfinite types and GB
   /// Mesh density.  Transfinite types and GB: subdivisions per side.
   /// The types overCurvedDomain(): the domain mesh has the target edge length
-  /// (mean arc length of the sides) / resolution, whatever the scale of the model.
+  /// (mean arc length of the ribbons of the file) / resolution, whatever the scale of the
+  /// model (so merging sides does not change it).
   int resolution = 30;
 
   // The types overCurvedDomain().
@@ -100,7 +101,7 @@ struct Settings {
   /// of such a side is halved at its middle — which the blends of a GBS
   /// patch absorb, and which shapes a biharmonic surface directly; at the
   /// lowest value, -1/4, it is a quarter.  Off:
-  /// the parameters are the harmonic ones (the library is given 1/2).
+  /// the local parameters, harmonic or implicit, stay as they are (the library is given 1/2).
   /// deformValue is clamped to [kMinDeformValue, kMaxDeformValue] = [-1/4, 1]
   /// (h still increases across the side there); not-a-number is an error.
   static constexpr double kMinDeformValue = -0.25, kMaxDeformValue = 1.0;
@@ -336,7 +337,7 @@ struct Settings {
   /// parabolas do; with 1 the neighbours turn them.
   double implicitShepardPower = 2.0;
   static constexpr double kMinShepardPower = 0.5, kMaxShepardPower = 8.0;
-  /// For ImplicitS::Foot: how softly the foot parameter is kept within the
+  /// For ImplicitS::Foot and ImplicitS::Confocal: how softly the parameter along the side is kept within the
   /// side beyond the normals at its ends
   /// (libcdgbs::SimpleDomain::ParameterOptions::foot_softness); 0: clamped,
   /// which leaves a bend in s along those normals.  From 0 to

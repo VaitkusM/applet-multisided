@@ -748,14 +748,18 @@ private:
       implicitParameters.emplace();
       implicitParameters->applied = surf->implicit_parameters_applied;
       implicitParameters->problem = surf->implicit_parameters_problem;
-      // (The deviations of the sides, which say where the confocal parameter is mixed in.)
-      if (implicitParameters->applied && (settings.implicitS == Settings::ImplicitS::ConfocalBezier ||
-                                          settings.implicitS == Settings::ImplicitS::ConfocalShepard))
-        implicitParameters->sideDeviations = surf->implicit_parameter_options().side_deviation;
-      // (The functions that re-parameterize s: which sides have one, and how close the fits are.)
-      if (implicitParameters->applied && settings.implicitReparameterization != Settings::ImplicitReparameterization::None)
-        for (const auto& spline : surf->implicit_parameter_options().side_spline)
-          implicitParameters->sideSplines.push_back({spline.applied, spline.residual});
+      // (The deviations of the sides, which say where the confocal parameter is mixed in; and the
+      // functions that re-parameterize s: which sides have one, and how close the fits are.
+      // The library works both out anew when asked: once here.)
+      const bool confocalForm = settings.implicitS == Settings::ImplicitS::ConfocalBezier ||
+                                settings.implicitS == Settings::ImplicitS::ConfocalShepard;
+      const bool splines = settings.implicitReparameterization != Settings::ImplicitReparameterization::None;
+      if (implicitParameters->applied && (confocalForm || splines)) {
+        const auto options = surf->implicit_parameter_options();
+        if (confocalForm) implicitParameters->sideDeviations = options.side_deviation;
+        if (splines)
+          for (const auto& spline : options.side_spline) implicitParameters->sideSplines.push_back({spline.applied, spline.residual});
+      }
     } else {
       computed = surf->compute_local_parameters();
     }

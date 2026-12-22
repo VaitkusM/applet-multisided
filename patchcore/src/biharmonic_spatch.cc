@@ -196,7 +196,7 @@ SPatchNet biharmonicSPatch(const PatchModel& model) {
   const double count = binomial(n + depth - 1, depth);
   if (count > kMaxPoints)
     throw af::Error("the S-patch of this net (" + std::to_string(n) + " sides, depth " + std::to_string(depth) +
-                    ") would have " + std::to_string(std::llround(count)) + " control points: more than this viewer takes");
+                    ") would have more than " + std::to_string(int(kMaxPoints)) + " control points: more than this viewer takes");
   const std::shared_ptr<const Structure> structure = structureFor(n, depth);
 
   SPatchNet net;

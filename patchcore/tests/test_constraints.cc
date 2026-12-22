@@ -1652,7 +1652,7 @@ TEST_CASE("constraints: sides merged at smooth corners") {
   // libcdgbs makes that way, and another one.
   {
     PatchModel kept = raw;
-    CHECK(mergeSmoothCorners(kept, nullptr, kMergeAngleDefault, false) == 2);
+    CHECK(mergeSmoothCorners(kept, nullptr, kMergeAngleDefault, 0) == 2);
     const auto c0 = Evaluator().evaluate(kept, settings);
     REQUIRE(c0->constraints.size() == 6);
     CHECK(c0->constraints[1].vectors.size() == 10);  // the scalars may have a kink where the side has one
