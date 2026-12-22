@@ -54,9 +54,9 @@ private:
   // The angle, in degrees, below which a corner is smooth, and its slider's
   // value while that is being dragged (the file is read again on release).
   double mergeAngle_ = patch::kMergeAngleDefault;
-  // Merged C1 (the column at a joint dropped) or C0 (every column kept).
-  int mergeContinuity_ = 1;  // 0, 1 or 2: C0, C1 or C2 joints
   std::optional<double> mergeAngleEdit_;
+  // How smooth the joints of merged sides are made: 0, 1 or 2 for C0, C1 or C2.
+  int mergeContinuity_ = 1;
   std::optional<af::File> lastFile_;
   bool lastSample_ = false;
   int mergedCorners_ = 0;
@@ -77,6 +77,10 @@ private:
   // The model as it was last evaluated outside a drag: a drag that ends where the patch
   // cannot be evaluated goes back to it.
   std::optional<patch::PatchModel> goodModel_;
+  // An edit outside a drag could not be evaluated: update() undoes it (see edited()).
+  bool undoPending_ = false;
+  // An interior evaluation failed and the model has not been evaluated since (see afterFailedInterior()).
+  bool staleBackend_ = false;
   // The inner rows of the sides were generated from the boundary curves
   // (see setSettings); they are generated anew whenever the curved-domain
   // type is chosen again, so that they follow edits of the curves.
@@ -184,6 +188,7 @@ private:
   bool placeAlphaOnly_ = false;   // the initial placement sets alpha only
   double constantAlpha_ = 1.0, constantBeta_ = 0.0;  // of the two sliders that set all sides
   std::string placementNote_;     // what the last initial placement did
+  bool placementNoteDone_ = false;  // that note is out of date: see ribbonsTab()
   // The constraints of the last successful evaluation, to go back to if an
   // edit of them cannot be evaluated.
   std::vector<patch::Scalars> goodConstraints_;
@@ -306,7 +311,8 @@ private:
     }
     // (The type may not be there for the sides as read now: then the patch
     // stays as a fresh file is shown.)
-    const auto offered = patch::availableTypes(model_);
+    // (A curve loop shown with generated ribbons is among them: its ribbons are generated again.)
+    const auto offered = offeredTypes();
     if (std::find(offered.begin(), offered.end(), wanted.type) != offered.end()) setSettings(wanted);
     return true;
   }
@@ -332,7 +338,8 @@ private:
       if (tell) say(error_);
       return false;
     }
-    const auto offered = patch::availableTypes(model_);
+    // (A curve loop shown with generated ribbons is among them: its ribbons are generated again.)
+    const auto offered = offeredTypes();
     if (std::find(offered.begin(), offered.end(), wanted.type) != offered.end()) setSettings(wanted);
     return true;
   }
@@ -395,8 +402,12 @@ private:
       error_ = e.what();
       say(error_);
       settings_ = shown_;
+      // (An interior evaluation changes the patch of the backend in place, and the evaluation
+      // on screen reads its fields from that patch: see afterFailedInterior().)
+      if (change == patch::Change::Interior) staleBackend_ = true;
       return false;
     }
+    staleBackend_ = false;
     shown_ = settings_;
     rememberConstraints();
     // (Where a drag goes back to if it ends where the patch cannot be evaluated, see
@@ -405,6 +416,16 @@ private:
     showEvaluation();
     messages_.notes(evaluation_->warning);
     return true;
+  }
+
+  // To be called once the model is back as the patch on screen has it, after an evaluation
+  // that failed: if it was an interior one, the backend's patch may be left half-changed,
+  // and what the evaluation on screen is asked for later (fields, values at a point, ribbon
+  // surfaces) would be read from that.  The model is evaluated again in full.
+  void afterFailedInterior() {
+    if (!staleBackend_) return;
+    staleBackend_ = false;
+    evaluate(patch::Change::Everything);
   }
 
   void rememberConstraints() {
@@ -420,6 +441,7 @@ private:
     if (evaluate(patch::Change::Interior)) return true;
     model_.constraints = goodConstraints_;
     model_.constraintStructure = goodStructure_;
+    afterFailedInterior();
     // (A tip that was dragged goes back to where its vector still ends.)
     showControlVectors(selectedControlVector());
     return false;
@@ -458,6 +480,7 @@ private:
       notes += line;
     }
     // In short beside the button, in full among the messages.
+    placementNoteDone_ = false;
     placementNote_ = "Placed " + std::to_string(placed) + " of " + std::to_string(report.size()) + " sides.";
     messages_.add("Initial placement: " + placementNote_ + notes);
     return report;
@@ -503,8 +526,10 @@ private:
     if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
       refineAfterDrag_ = true;  // (first: the steps of a drag are not what it goes back to)
       evaluate(change, change != patch::Change::Interior);
-    } else {
-      evaluate(patch::Change::Everything);
+    } else if (!evaluate(patch::Change::Everything)) {
+      // (A value typed in, say: there is no drag whose end would undo it.  Not here, where
+      // the caller may be in the middle of the model: update() does it.)
+      undoPending_ = true;
     }
   }
 

@@ -737,7 +737,7 @@ void Multisided::patchTab() {
     changed |= ImGui::Checkbox("Deform parameters", &settings_.deformParameters);
     ImGui::SetItemTooltip("libcdgbs's deformation of the distance parameter h: on the sides whose ribbons have more\n"
                           "control points than their degree plus one, h leaves the boundary slower or faster in the\n"
-                          "middle of the side, and as before at its ends. Off: the harmonic parameters as they are.");
+                          "middle of the side, and as before at its ends. Off: the local parameters as they are.");
     if (settings_.deformParameters) {
       const bool wasPerSide = settings_.deformPerSide;
       ImGui::BeginDisabled(settings_.deformPerSide);
@@ -912,6 +912,12 @@ void Multisided::ribbonsTab() {
   ImGui::SetItemTooltip("What the initial placement leaves as it is at the ends of a side: nothing;\n"
                         "the vectors at the corners; or those and the twists at the corners.\n"
                         "A side that has no freedom left with that is not placed (use +d or +k).");
+  // (The note goes when alpha or beta is set otherwise -- but not while a slider is held: the
+  // rows below, the slider among them, would jump up under the mouse.)
+  if (placementNoteDone_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    placementNote_.clear();
+    placementNoteDone_ = false;
+  }
   if (!placementNote_.empty()) ImGui::TextWrapped("%s", placementNote_.c_str());
 
   // Constant functions on all sides; a click without a change does nothing.
@@ -922,7 +928,7 @@ void Multisided::ribbonsTab() {
   ImGui::SetItemTooltip("Shear the cross-derivatives of all sides: this multiple of the derivative\n"
                         "along the boundary is added (replaces what the sides have)");
   if (constant && (constantAlpha_ != alphaBefore || constantBeta_ != betaBefore)) {
-    placementNote_.clear();
+    placementNoteDone_ = true;
     if (!constrain([&] { patch::setConstantScalars(model_, *evaluation_, constantAlpha_, constantBeta_); })) {
       constantAlpha_ = alphaBefore;
       constantBeta_ = betaBefore;
@@ -1041,7 +1047,7 @@ void Multisided::multiplierControls() {
       if (constrain([&] { patch::setMultipliers(model_, *evaluation_, wanted); })) {
         constantAlpha_ = all;
         constantBeta_ = 0.0;
-        placementNote_.clear();
+        placementNoteDone_ = true;
       }
       edited = true;
     }
@@ -1075,7 +1081,7 @@ void Multisided::multiplierControls() {
                             c.alphaRange[0], c.alphaRange[1]);
     if (moved && value != before) {
       wanted[i] = value;
-      if (constrain([&] { patch::setMultipliers(model_, *evaluation_, wanted); })) placementNote_.clear();
+      if (constrain([&] { patch::setMultipliers(model_, *evaluation_, wanted); })) placementNoteDone_ = true;
       edited = true;
     }
     any = any || (m && *m != 1.0);
@@ -1085,7 +1091,7 @@ void Multisided::multiplierControls() {
     if (ImGui::Button("Reset the multipliers")) {
       for (std::size_t i = 0; i < sides.size(); ++i)
         if (const std::optional<double> m = patch::multiplier(sides[i]); m && *m != 1.0) wanted[i] = 1.0;
-      if (constrain([&] { patch::setMultipliers(model_, *evaluation_, wanted); })) placementNote_.clear();
+      if (constrain([&] { patch::setMultipliers(model_, *evaluation_, wanted); })) placementNoteDone_ = true;
     }
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Every multiplier back to 1 (sides whose alpha varies, or that are sheared,\n"
@@ -1148,9 +1154,6 @@ void Multisided::hWidthControls() {
   if (changed) evaluate(patch::Change::Everything);
 }
 
-// How the domain is generated: the samples of the boundary, the place of the
-// holes, the mesh.  Folded by default: the values are the library's own and
-// seldom need a change.
 // How the ribbons of the file are made to agree at the corners: at the end of
 // the Patch tab, folded.
 void Multisided::cornerControls() {
@@ -1185,6 +1188,9 @@ void Multisided::cornerControls() {
   ImGui::PopID();
 }
 
+// How the domain is generated: the samples of the boundary, the place of the
+// holes, the mesh.  Folded by default: the values are the library's own and
+// seldom need a change.
 void Multisided::domainControls() {
   if (!ImGui::CollapsingHeader("Domain generation")) return;
   ImGui::PushID("domain generation");

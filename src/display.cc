@@ -27,6 +27,8 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
 
   model_ = std::move(model);
   goodModel_ = model_;
+  undoPending_ = false;
+  staleBackend_ = false;
   settings_ = shown_ = settings;
   evaluation_ = std::move(evaluation);
   fileName_ = name;
@@ -145,8 +147,6 @@ void Multisided::setControlNetLevel(int level) {
 
 void Multisided::showEvaluation() {
   const patch::Evaluation& e = *evaluation_;
-  // Moving the vertices of an unchanged triangulation is much cheaper than
-  // replacing the mesh, and is what happens on every step of a drag.
   // The control net of a patch with a template; all of it where it is
   // what controls the patch.
   const auto selectedVector = selectedControlVector();  // (its handle comes after those of the net)
@@ -155,6 +155,8 @@ void Multisided::showEvaluation() {
   controls_->setDerivedNet(evaluation_.get(), showDerivedNet_);
   showControlVectors(selectedVector);
   showConstrainedNets();
+  // Moving the vertices of an unchanged triangulation is much cheaper than
+  // replacing the mesh, and is what happens on every step of a drag.
   const bool sameMesh = e.surface.triangles == surface_->mesh().triangles;
   if (sameMesh) surface_->setPoints(e.surface.points);
   else surface_->setMesh(e.surface);
@@ -459,10 +461,14 @@ void Multisided::update() {
   // A drag has ended: replace the quick approximation by the real thing.
   if (refineAfterDrag_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
     refineAfterDrag_ = false;
-    if (!evaluate(patch::Change::Everything) && goodModel_) {
-      // The patch cannot be evaluated where the drag ended.  What is on screen is the
-      // approximation of some step of the drag, for a model that is none of it: the edit
-      // is undone, and the patch shown as it was before.
+    // The patch may not be evaluated where the drag ended.  What is on screen is then the
+    // approximation of some step of the drag, for a model that is none of it: the edit
+    // is undone, and the patch shown as it was before.
+    if (!evaluate(patch::Change::Everything)) undoPending_ = true;
+  }
+  if (undoPending_) {
+    undoPending_ = false;
+    if (goodModel_) {
       const std::string why = error_;
       model_ = *goodModel_;
       if (modelChanged(patch::Change::Everything)) say("The edit was undone: " + why);

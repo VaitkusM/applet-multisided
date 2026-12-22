@@ -129,7 +129,7 @@ inline constexpr std::array<const char*, kTypeNames.size()> kTypeNotes{
     "not blended from control points: local parameters (s, h) but no blend functions. The\n"
     "cross-derivatives are met the better the finer the mesh (Resolution).",
 };
-// Indexed by patch::Settings::TemplateType and TemplateInterior.
+// Indexed by patch::Settings::TemplateType.
 inline constexpr std::array kTemplateTypeNames{
     Name{"Auto", "auto"},
     Name{"Bezier", "bezier"},
@@ -282,13 +282,13 @@ inline constexpr int kDragResolution = 12;
 inline constexpr int kCurveSamples = 96;
 inline constexpr int kRibbonAlong = 48, kRibbonAcross = 6;
 
-// Limits of the h-width controls.
 // How much of the control nets is shown (patch.show {controlNets}).
 inline constexpr std::array kControlNetNames{
     Name{"Hidden", "none"},
     Name{"Boundary control polygons", "boundary"},
     Name{"Full", "full"},
 };
+// Limits of the h-width controls.
 inline constexpr double kMinHWidth = 0.05, kMaxHWidth = 1.0;
 inline constexpr double kMinHWidthAngle = 15.0, kMaxHWidthAngle = 90.0;
 inline constexpr double kMinHWidthRatio = 0.25, kMaxHWidthRatio = 3.0;

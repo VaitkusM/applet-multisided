@@ -177,6 +177,7 @@ Returns:
   mergedCorners: integer - how many sides fewer the patch has because smooth corners were merged when its file was read
   hWidths: list of [previous, next] - the h-widths in effect, per side (curved domain)
   hWidthMode: "off", "automatic", "knotSpans" or "manual" - how they are set: what patch.set takes as hWidths
+  hWidthAngle, hWidthRatio, baseRefinedMu, displacement: as patch.set takes them
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
   simpleDomain, localParameters, implicitDistance, implicitSmoothLines, implicitPullback, implicitCutFade, implicitCornerAngles, implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, implicitShepardPower, implicitReparameterization, implicitDeviationThreshold, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
@@ -190,6 +191,7 @@ Returns:
   netPoints: integer - control points of the template net
   interiorPoints: integer - those of them that can be placed
   placedPoints: integer - those placed by hand
+  constraintForm, ng1Tolerance, ng1Refinements, ng1KeepEndDerivatives: as patch.set takes them
   constrainedSides: integer - sides whose ribbon is scaled or sheared (patch.constraints)
   deficiency: [min, max] - of the weight deficiency while its iso-lines are shown, else nothing
   isolines: object - the number of iso-line segments drawn at the moment, for h, s, sideBlend, controlBlend, deficiency, distance, viewDistance and viewWeight
@@ -228,6 +230,10 @@ Returns:
         r["transparent"] = style.surfaceOpacity < 1.0;
         r["hWidths"] = evaluation_->hWidths;
         r["hWidthMode"] = kHWidthNames[std::size_t(settings_.hWidths)].key;
+        r["hWidthAngle"] = settings_.hWidthAngle;
+        r["hWidthRatio"] = settings_.hWidthRatio;
+        r["baseRefinedMu"] = settings_.baseRefinedMu;
+        r["displacement"] = settings_.displacement;
         r["deformParameters"] = settings_.deformParameters;
         r["deformValue"] = settings_.deformValue;
         r["deformPerSide"] = settings_.deformPerSide;
@@ -290,7 +296,6 @@ Returns:
                                   {"radius", hole.radius},
                                   {"clockwise", hole.clockwise}});
         }
-        // A patch evaluated from a net made of the model's: the size of that net.
         // The template and what it is compared with: what exists, and where it is drawn.
         const auto views = [](bool in3d, bool in2d) {
           af::Json list = af::Json::array();
@@ -314,6 +319,7 @@ Returns:
         if (with.atDomainFit)
           r["templateOverlays"]["domainFit"] = views(overlays3d_.atDomainFit, overlays2d_.atDomainFit);
         if (with.atNodes) r["templateOverlays"]["nodes"] = views(overlays3d_.atNodes, overlays2d_.atNodes);
+        // A patch evaluated from a net made of the model's: the size of that net.
         if (const auto& net = evaluation_->derivedNet) r["spatchNet"] = {{"depth", net->depth}, {"points", net->points.size()}};
         // A patch with a template: its settings and the size of its control net.
         if (const auto& net = evaluation_->templateNet) {
@@ -330,6 +336,10 @@ Returns:
           r["placedPoints"] = std::count(net->placed.begin(), net->placed.end(), char(1));
         }
         // Sides whose ribbon is scaled or sheared (see patch.constraints).
+        r["constraintForm"] = kFormNames[std::size_t(settings_.constraintForm)].key;
+        r["ng1Tolerance"] = settings_.ng1Tolerance;
+        r["ng1Refinements"] = settings_.ng1Refinements;
+        r["ng1KeepEndDerivatives"] = settings_.ng1KeepEndDerivatives;
         r["constrainedSides"] = std::count_if(evaluation_->constraints.begin(), evaluation_->constraints.end(),
                                               [](const auto& c) { return c.constrained; });
         // [min, max] of the weight deficiency while it is shown, else null.
@@ -343,7 +353,7 @@ Returns:
 
   af::commands().add(
       "patch.set",
-      R"(Change the type of the patch and how it is computed. Only what is given changes; if the patch cannot be evaluated with it, it is an error and nothing changes.
+      R"(Change the type of the patch and how it is computed. Only what is given changes; if the patch cannot be evaluated with it, it is an error and nothing changes (but a file that an argument had read again stays as read: see mergeSmoothCorners).
 Arguments (all optional):
   type: string - one of patch.info's types: "sideBased", "generalizedCoons", "midpoint", "compositeRibbon", "c0Coons", "elastic", "harmonic", "generalizedBezier", "hybridGB", "sPatch", "biharmonicSPatch", "curvedDomainGBS", "templateGBS", "hybridGBS", "biharmonic"
   resolution: integer, 1 to 1000 - how finely the surface is meshed
@@ -380,15 +390,15 @@ Arguments (all optional):
   simpleDomainFit: "parameter" or "distance" - simplified domain: the parabola of a side fitted to its samples at parameters given in advance (default), or to the shape of the side, which keeps it on a side that turns far (a U)
   simpleDomainArcSamples: true or false - simplified domain: the samples of a parabolic side at equal arc lengths along it (default false: at uniform parameters of the parabola)
   hWidths: "off", "automatic", "knotSpans" or "manual" - curved domain: how far a side's h reaches along its neighbours. "knotSpans": towards each neighbour, the neighbour's knot span at the shared corner - its first span of non-zero length from there: the ribbon at the corner of a side merged of several, the first or last span of another B-spline side, all of a Bezier side (libcdgbs's restrict_params)
-  hWidthAngle: number, 15 to 90 - for "automatic": the turning angle in degrees
-  hWidthRatio: number, 0.25 to 3 - for "automatic": the length ratio
+  hWidthAngle: number, 15 to 90 - for "automatic": the turning angle in degrees (default 30)
+  hWidthRatio: number, 0.25 to 3 - for "automatic": the length ratio (default 2)
   hWidthValues: list of [previous, next] - for "manual": two numbers from 0.05 to 1 per side. Without it, a change to "manual" starts from the widths in effect (patch.info's hWidths): the automatic ones, or those of the knot spans
   deformParameters: true or false - curved domain: deform the local parameters (default false)
   deformValue: number from -0.25 to 1 - how: 0.5 changes nothing, 0 is the library's own value; below 0.5 h leaves the middle of a side slower (at -0.25 at a quarter of its speed), above faster
   deformPerSide: true or false - use deformValues instead of the one value
   deformValues: list of numbers from -0.25 to 1 - one per side; 0.5 leaves a side as it is (a closed side, a hole without corners, is deformed in h alone, the same all around it)
-  baseRefinedMu: true or false - GBS blends: base-refined weights instead of the corner-based ones
-  displacement: true or false - GBS blends: displacement evaluation
+  baseRefinedMu: true or false - GBS blends: base-refined weights instead of the corner-based ones (default true)
+  displacement: true or false - GBS blends: displacement evaluation (default false)
   depth: integer, 4 to 10 - the types with a template: the depth of the template
   templateType: "auto", "bezier" or "bspline" - the kind of template
   interior: "smoothing", "elevation", "gbsGuide" or "biharmonicGuide" - how its interior control points are computed
@@ -399,7 +409,7 @@ Arguments (all optional):
   guideSmoothness: number, above 0 - the weight of that smoothness (about 1: a net as regular as the smoothing's)
   resetInterior: true - forget the interior control points placed by hand
   constraintForm: "exact" or "approximate" - how constrained ribbons are represented
-  ng1Tolerance: number, above 0 up to 90 - "approximate": the angle allowed, in degrees
+  ng1Tolerance: number, above 0 up to 90 - "approximate": the angle allowed, in degrees (default 0.1)
   ng1Refinements: integer, 0 to 6 - "approximate": how often the knots may be refined
   ng1KeepEndDerivatives: true or false - "approximate": keep the derivatives at the ends of the second row
 Example: {"type": "biharmonic", "resolution": 40}
@@ -413,11 +423,24 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
         // the patch as it then is.
         const auto read = [&]() {
           patch::Settings next = settings_;
-          if (args.contains("type")) next = withType(parse<patch::PatchType>(args["type"], kTypeNames, "patch type"));
+          if (args.contains("type")) {
+            // (Another type starts with its own domain and parameterization; the type there is keeps them.)
+            const patch::PatchType type = parse<patch::PatchType>(args["type"], kTypeNames, "patch type");
+            if (type != next.type) next = withType(type);
+          }
           if (args.contains("domain")) next.domain = parse<patch::DomainType>(args["domain"], kDomainNames, "domain");
           if (args.contains("parameterization"))
             next.parameterization = parse<patch::ParamType>(args["parameterization"], kParamNames, "parameterization");
+          // What the evaluation would refuse by the settings alone is refused here, before anything is done.
+          {
+            const auto has = [](const auto& list, auto value) { return std::find(list.begin(), list.end(), value) != list.end(); };
+            if (!has(offeredTypes(), next.type)) throw af::Error("the model cannot be shown as this patch type");
+            if (!patch::overCurvedDomain(next.type) && !(has(patch::domains(next.type), next.domain) &&
+                                                         has(patch::parameterizations(next.type), next.parameterization)))
+              throw af::Error("this domain or parameterization is not valid for the patch type");
+          }
           next.resolution = args.value("resolution", next.resolution);
+          if (next.resolution < 1 || next.resolution > 1000) throw af::Error("the resolution must be between 1 and 1000");
           next.baseRefinedMu = args.value("baseRefinedMu", next.baseRefinedMu);
           next.displacement = args.value("displacement", next.displacement);
           next.simpleDomain = args.value("simpleDomain", next.simpleDomain);
@@ -498,8 +521,6 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           } else if (next.hWidths == patch::HWidths::Manual && settings_.hWidths != patch::HWidths::Manual && evaluation_) {
             // Manual widths start from the ones in effect, as in the panel.
             next.hWidthValues = evaluation_->hWidths;
-            for (auto& widths : next.hWidthValues)
-              for (double& w : widths) w = std::clamp(w, kMinHWidth, kMaxHWidth);
           }
           next.patchDepth = args.value("depth", next.patchDepth);
           if (next.patchDepth < kMinPatchDepth || next.patchDepth > kMaxScriptedDepth)
@@ -526,6 +547,12 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
                 parse<patch::Settings::ConstraintForm>(args["constraintForm"], kFormNames, "form of constrained ribbons");
           next.ng1Tolerance = args.value("ng1Tolerance", next.ng1Tolerance);
           next.ng1Refinements = args.value("ng1Refinements", next.ng1Refinements);
+          if (patch::overCurvedDomain(next.type)) {
+            if (!(next.ng1Tolerance > 0 && next.ng1Tolerance <= 90))
+              throw af::Error("the tolerance of the approximate constrained ribbons must be in (0, 90] degrees");
+            if (next.ng1Refinements < 0 || next.ng1Refinements > 6)
+              throw af::Error("the knots of an approximate constrained ribbon can be refined 0 to 6 times");
+          }
           next.ng1KeepEndDerivatives = args.value("ng1KeepEndDerivatives", next.ng1KeepEndDerivatives);
           return next;
         };
@@ -539,23 +566,19 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           const bool merge = args.value("mergeSmoothCorners", mergeSmoothCorners_);
           const double angle = args.value("mergeAngle", mergeAngle_);
           if (!(angle >= 0.0 && angle <= patch::kMaxMergeAngle)) throw af::Error("mergeAngle is a number from 0 to 45");
-          int c1 = mergeContinuity_;
+          int continuity = mergeContinuity_;  // 0, 1 or 2
           if (args.contains("mergeContinuity")) {
             if (!args["mergeContinuity"].is_string()) throw af::Error("mergeContinuity is \"c0\", \"c1\" or \"c2\"");
-            const std::string continuity = args["mergeContinuity"].get<std::string>();
-            if (continuity != "c0" && continuity != "c1" && continuity != "c2")
-              throw af::Error("mergeContinuity is \"c0\", \"c1\" or \"c2\"");
-            c1 = continuity[1] - '0';
+            const std::string word = args["mergeContinuity"].get<std::string>();
+            if (word != "c0" && word != "c1" && word != "c2") throw af::Error("mergeContinuity is \"c0\", \"c1\" or \"c2\"");
+            continuity = word[1] - '0';
           }
-          if (merge != mergeSmoothCorners_ || angle != mergeAngle_ || c1 != mergeContinuity_) {
+          if (merge != mergeSmoothCorners_ || angle != mergeAngle_ || continuity != mergeContinuity_) {
             if (!lastFile_) throw af::Error("there is no file to read again");
-            if (!setMergeSmoothCorners(merge, angle, c1, false)) throw af::Error(error_);
+            if (!setMergeSmoothCorners(merge, angle, continuity, false)) throw af::Error(error_);
           }
         }
         if (args.contains("compatibleTwists") || args.contains("compatibleDerivatives")) {
-          if ((args.contains("compatibleTwists") && !args["compatibleTwists"].is_boolean()) ||
-              (args.contains("compatibleDerivatives") && !args["compatibleDerivatives"].is_boolean()))
-            throw af::Error("compatibleTwists and compatibleDerivatives are true or false");
           const bool twists = args.value("compatibleTwists", compatibleTwists_);
           const bool derivatives = args.value("compatibleDerivatives", compatibleDerivatives_);
           if (twists != compatibleTwists_ || derivatives != compatibleDerivatives_) {
@@ -834,6 +857,7 @@ Example: {"handle": 0, "position": [0, 0, 10]})",
           const std::string why = moved ? error_ : "the handle cannot be moved there";
           model_ = before;
           controls_->refresh(settings_.type);
+          afterFailedInterior();
           showEvaluation();  // the handles of the patch on screen, where they were
           throw af::Error(why);
         }
