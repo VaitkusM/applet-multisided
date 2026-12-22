@@ -557,9 +557,8 @@ scaled or sheared takes the control points it has to itself out of them (unless
   every change, also while a control point is dragged; on large meshes that
   takes noticeably longer than the blended patches.
 
-- Template GBS and Hybrid GBS use libcdgbs's defaults for the smoothing
-  order, the weight of the guide fit and the template's own `mu` rule; the
-  subdivision surface of the template is not offered. An interior control
+- Template GBS and Hybrid GBS use libcdgbs's default for the template's own
+  `mu` rule; the subdivision surface of the template is not offered. An interior control
   point placed by hand is remembered by its place in the net (side, row,
   column): it is left out, with a note, while a template of another depth or
   structure is shown. On a domain with holes these patches can look poor

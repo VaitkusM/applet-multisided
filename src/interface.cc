@@ -963,7 +963,13 @@ void Multisided::multiplierControls() {
                           "the same as \"alpha (all)\" with \"beta (all)\" at 0");
   }
   bool any = false;
-  for (std::size_t i = 0; i < sides.size() && !edited; ++i) {
+  for (std::size_t i = 0; i < sides.size(); ++i) {
+    // (After an edit the rest is not drawn in this frame, but keeps its room: a panel that
+    // is scrolled would jump if its content were shorter for a frame.)
+    if (edited) {
+      ImGui::Dummy(ImVec2(0, ImGui::GetFrameHeight()));
+      continue;
+    }
     const patch::Evaluation::Constraint& c = sides[i];
     const std::optional<double> m = patch::multiplier(c);
     const bool available = c.unavailable.empty();
@@ -998,6 +1004,8 @@ void Multisided::multiplierControls() {
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Every multiplier back to 1 (sides whose alpha varies, or that are sheared,\n"
                           "are left as they are: \"Reset\" above clears those)");
+  } else {
+    ImGui::Dummy(ImVec2(0, ImGui::GetFrameHeight()));
   }
   ImGui::PopID();
 }

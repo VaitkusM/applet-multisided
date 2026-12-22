@@ -108,7 +108,7 @@ struct Settings {
   double deformValue = 0.0;
   /// A deformation value of its own for every side (with deformParameters):
   /// one per side of the EVALUATED patch, in the running order of
-  /// Evaluation::outline, each clamped to [0, 1]; not-a-number is an error.
+  /// Evaluation::outline, each clamped to [-1/4, 1], as deformValue is; not-a-number is an error.
   /// Here any side can be deformed, whatever its ribbon; 1/2
   /// leaves a side as it is.  Sides without an entry (the vector is shorter)
   /// are deformed as without this setting — by deformValue, if their ribbon

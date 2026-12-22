@@ -123,7 +123,12 @@ SideScope Multisided::parseScope(const af::Json& value) {
 Levels Multisided::parseLevelSpec(const af::Json& value) {
   Levels levels;
   if (value.is_array()) {
-    for (const af::Json& v : value) levels.list += std::to_string(v.get<double>()) + " ";
+    // (With the digits a level has: std::to_string would print six decimals, 1e-7 as 0.000000.)
+    for (const af::Json& v : value) {
+      char text[32];
+      std::snprintf(text, sizeof text, "%.9g ", v.get<double>());
+      levels.list += text;
+    }
   } else {
     levels.count = std::clamp(value.get<int>(), 0, kMaxIsolines);
   }
@@ -336,7 +341,7 @@ Arguments (all optional):
   parameterization: "bilinear", "barycentric", "meanValue", "interconnected", "parallel" or "constrainedBarycentric" - as far as the type has it
   mergeSmoothCorners: true or false - how files of ribbons are read: sides that join smoothly as ONE side and a hole without a corner as one closed side (default true). Changing it reads the file of the patch again FIRST - what was edited since it was opened is lost - and the other arguments apply to the patch as read
   mergeAngle: number from 0 to 45 - for mergeSmoothCorners: two sides join smoothly if the boundary turns by less than this angle at their corner, in degrees (default 5; 0: nothing is merged). Changing it reads the file again likewise
-  mergeContinuity: "c0", "c1" or "c2" - for mergeSmoothCorners: how the sides are joined at a merged corner. "c1" (default): the control points at the joint are dropped and the side is C1 along its length; it is the sides of the file only if they were C1 there, otherwise near them (a kink is smoothed away, a joint of unequal tangents moves). "c0": every control point is kept and the side is exactly the sides of the file, with a crease in the patch across the joint. Changing it reads the file again likewise "c2": as "c1", and then the two columns of control points next to the joint become one (the joint knot removed once more; the new column is the mean of what the removal gives from either side), so that the side is C2 along its length: the sides of the file where they were C2, otherwise near them, and further from them than with "c1"; sides of degree 2 along their length are joined as with "c1"
+  mergeContinuity: "c0", "c1" or "c2" - for mergeSmoothCorners: how the sides are joined at a merged corner. "c1" (default): the control points at the joint are dropped and the side is C1 along its length; it is the sides of the file only if they were C1 there, otherwise near them (a kink is smoothed away, a joint of unequal tangents moves). "c0": every control point is kept and the side is exactly the sides of the file, with a crease in the patch across the joint. "c2": as "c1", and then the two columns of control points next to the joint become one (the joint knot removed once more; the new column is the mean of what the removal gives from either side), so that the side is C2 along its length: the sides of the file where they were C2, otherwise near them, and further from them than with "c1"; sides of degree 2 along their length are joined as with "c1". Changing it reads the file again likewise
   compatibleTwists: true or false - how files of ribbons are read: the ribbons that meet at a corner are changed so that their twists there (the mixed derivative along the one side and across the other) are the same vector, the mean of the two; the twist point of each ribbon - the second control point of its second row - moves, each giving way by half, and with compatibleDerivatives the twist points of cubic ribbons become one point (default false). Where the derivatives are left as they are, each twist is taken at the rate of its ribbon. Without it the curvature of the patch at a corner depends on the direction of approach. Changing it reads the file again, as mergeSmoothCorners does
   compatibleDerivatives: true or false - likewise: the end of the second row of each of the two sides at a corner is put on the control point next to the corner of the other's boundary curve, as in one control net (for equal degrees; in proportion otherwise; over the end knot span of a side of several spans), so that the cross-derivative of each is the derivative of the other's curve (default false). This changes how far the ribbons reach at the corner. Equal twists only describe one surface where the derivatives agree
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
@@ -387,7 +392,128 @@ Example: {"type": "biharmonic", "resolution": 40}
 Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5, 0.2]})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
-        // How the file is read comes first: it replaces the patch.
+        // Read everything first: a bad request must change nothing.  The settings as the
+        // arguments make them of the settings there are -- read twice: before the file is read
+        // again (which replaces the patch, and loses what was edited), so that an argument that
+        // is wrong by itself is refused while nothing has happened yet; and afterwards, for
+        // the patch as it then is.
+        const auto read = [&]() {
+          patch::Settings next = settings_;
+          if (args.contains("type")) next = withType(parse<patch::PatchType>(args["type"], kTypeNames, "patch type"));
+          if (args.contains("domain")) next.domain = parse<patch::DomainType>(args["domain"], kDomainNames, "domain");
+          if (args.contains("parameterization"))
+            next.parameterization = parse<patch::ParamType>(args["parameterization"], kParamNames, "parameterization");
+          next.resolution = args.value("resolution", next.resolution);
+          next.baseRefinedMu = args.value("baseRefinedMu", next.baseRefinedMu);
+          next.displacement = args.value("displacement", next.displacement);
+          next.simpleDomain = args.value("simpleDomain", next.simpleDomain);
+          next.simpleDomainMinBulge = std::clamp(args.value("simpleDomainMinBulge", next.simpleDomainMinBulge), 0.0, kMaxMinBulge);
+          next.arcLengthSampling = args.value("arcLengthSampling", next.arcLengthSampling);
+          next.uniformHoleSampling = args.value("uniformHoleSampling", next.uniformHoleSampling);
+          if (args.contains("holePlacement"))
+            next.holePlacement =
+                parse<patch::Settings::HolePlacement>(args["holePlacement"], kHolePlacementNames, "placement of the holes");
+          next.holeScale = std::clamp(args.value("holeScale", next.holeScale), kMinHoleScale, 1.0);
+          if (args.contains("holeFit")) {
+            const af::Json& fit = args["holeFit"];
+            if (!fit.is_object()) throw af::Error("holeFit is an object");
+            static const char* const kKeys[] = {"iterations",    "damping",  "stepTolerance", "costTolerance",
+                                                "relative",      "rotate",   "diameterStride"};
+            for (const auto& item : fit.items())
+              if (std::find_if(std::begin(kKeys), std::end(kKeys), [&](const char* key) { return item.key() == key; }) ==
+                  std::end(kKeys))
+                throw af::Error("holeFit has no '" + item.key() + "'");
+            patch::Settings::HoleFit& f = next.holeFit;
+            f.iterations = std::clamp(fit.value("iterations", f.iterations), 0, kMaxFitIterations);
+            f.damping = std::clamp(fit.value("damping", f.damping), kMinFitDamping, kMaxFitDamping);
+            f.stepTolerance = std::clamp(fit.value("stepTolerance", f.stepTolerance), kMinFitTolerance, kMaxFitTolerance);
+            f.costTolerance = std::clamp(fit.value("costTolerance", f.costTolerance), kMinFitTolerance, kMaxFitTolerance);
+            f.relative = fit.value("relative", f.relative);
+            f.rotate = fit.value("rotate", f.rotate);
+            f.diameterStride = std::clamp(fit.value("diameterStride", f.diameterStride), 0, kMaxFitStride);
+          }
+          next.meshMinAngle = std::clamp(args.value("meshMinAngle", next.meshMinAngle), 0.0, kMaxMeshAngle);
+          next.meshAreaFactor = std::clamp(args.value("meshAreaFactor", next.meshAreaFactor), kMinMeshArea, kMaxMeshArea);
+          if (args.contains("localParameters"))
+            next.localParameters = parse<patch::Settings::LocalParameters>(args["localParameters"], kLocalParameterNames,
+                                                                           "kind of local parameters");
+          if (args.contains("implicitDistance"))
+            next.implicitDistance = parse<patch::Settings::ImplicitDistance>(args["implicitDistance"], kImplicitDistanceNames,
+                                                                             "distance");
+          next.implicitSmoothLines = args.value("implicitSmoothLines", next.implicitSmoothLines);
+          next.implicitPullback =
+              std::clamp(args.value("implicitPullback", next.implicitPullback), kMinImplicitPullback, kMaxImplicitPullback);
+          if (args.contains("implicitS"))
+            next.implicitS = parse<patch::Settings::ImplicitS>(args["implicitS"], kImplicitSNames, "s parameter");
+          next.implicitCutFade = std::clamp(args.value("implicitCutFade", next.implicitCutFade), 0.0, 1.0);
+          next.implicitLineOrder = std::clamp(args.value("implicitLineOrder", next.implicitLineOrder), 1, patch::Settings::kMaxBlendOrder);
+          next.implicitParabolaOrder =
+              std::clamp(args.value("implicitParabolaOrder", next.implicitParabolaOrder), 1, patch::Settings::kMaxBlendOrder);
+          next.implicitCutFadeOrder =
+              std::clamp(args.value("implicitCutFadeOrder", next.implicitCutFadeOrder), 1, patch::Settings::kMaxBlendOrder);
+          next.implicitFootSoftness =
+              std::clamp(args.value("implicitFootSoftness", next.implicitFootSoftness), kMinFootSoftness, kMaxFootSoftness);
+          next.implicitArcLength = args.value("implicitArcLength", next.implicitArcLength);
+          next.implicitBlendPower =
+              std::clamp(args.value("implicitBlendPower", next.implicitBlendPower), kMinBlendPower, kMaxBlendPower);
+          if (args.contains("simpleDomainFit"))
+            next.simpleDomainFit =
+                parse<patch::Settings::ParabolaFit>(args["simpleDomainFit"], kParabolaFitNames, "fit of the parabolas");
+          next.simpleDomainArcSamples = args.value("simpleDomainArcSamples", next.simpleDomainArcSamples);
+          next.deformParameters = args.value("deformParameters", next.deformParameters);
+          next.deformValue = std::clamp(args.value("deformValue", next.deformValue), kMinDeformValue, kMaxDeformValue);
+          next.deformPerSide = args.value("deformPerSide", next.deformPerSide);
+          if (args.contains("deformValues")) {
+            next.deformValues = args["deformValues"].get<std::vector<double>>();
+            for (double& value : next.deformValues) value = std::clamp(value, kMinDeformValue, kMaxDeformValue);
+          }
+          if (args.contains("hWidths")) next.hWidths = parse<patch::HWidths>(args["hWidths"], kHWidthNames, "h-width mode");
+          next.hWidthAngle = std::clamp(args.value("hWidthAngle", next.hWidthAngle), kMinHWidthAngle, kMaxHWidthAngle);
+          next.hWidthRatio = std::clamp(args.value("hWidthRatio", next.hWidthRatio), kMinHWidthRatio, kMaxHWidthRatio);
+          if (args.contains("hWidthValues")) {
+            next.hWidthValues = args["hWidthValues"].get<std::vector<std::array<double, 2>>>();
+            for (auto& widths : next.hWidthValues)
+              for (double& w : widths) w = std::clamp(w, kMinHWidth, kMaxHWidth);
+          } else if (next.hWidths == patch::HWidths::Manual && settings_.hWidths != patch::HWidths::Manual && evaluation_) {
+            // Manual widths start from the ones in effect, as in the panel.
+            next.hWidthValues = evaluation_->hWidths;
+            for (auto& widths : next.hWidthValues)
+              for (double& w : widths) w = std::clamp(w, kMinHWidth, kMaxHWidth);
+          }
+          next.patchDepth = args.value("depth", next.patchDepth);
+          if (next.patchDepth < kMinPatchDepth || next.patchDepth > kMaxScriptedDepth)
+            throw af::Error("depth must be 4 ... 10");
+          if (args.contains("templateType"))
+            next.templateType = parse<patch::Settings::TemplateType>(args["templateType"], kTemplateTypeNames, "template type");
+          if (args.contains("interior"))
+            next.templateInterior = parse<patch::Settings::TemplateInterior>(args["interior"], kInteriorNames, "interior");
+          next.templateSmoothingOrder = args.value("smoothingOrder", next.templateSmoothingOrder);
+          if (next.templateSmoothingOrder < 1 || next.templateSmoothingOrder > 3)
+            throw af::Error("smoothingOrder must be 1, 2 or 3");
+          if (args.contains("smoothingOperator"))
+            next.templateOperator = parse<patch::Settings::TemplateOperator>(args["smoothingOperator"], kSmoothingOperatorNames,
+                                                                             "smoothing operator");
+          next.templateGuideSmoothNet = args.value("guideSmoothNet", next.templateGuideSmoothNet);
+          next.templateGuideSmoothness = args.value("guideSmoothness", next.templateGuideSmoothness);
+          if (!(next.templateGuideSmoothness > 0 && next.templateGuideSmoothness <= 1e6))
+            throw af::Error("guideSmoothness must be above 0 (and at most 1e6)");
+          if (args.contains("smoothingAt"))
+            next.templateWeights = patch::Settings::TemplateWeights(
+                parse<int>(args["smoothingAt"], kSmoothingAtNames, "layout of the smoothing weights"));
+          if (args.contains("constraintForm"))
+            next.constraintForm =
+                parse<patch::Settings::ConstraintForm>(args["constraintForm"], kFormNames, "form of constrained ribbons");
+          next.ng1Tolerance = args.value("ng1Tolerance", next.ng1Tolerance);
+          next.ng1Refinements = args.value("ng1Refinements", next.ng1Refinements);
+          next.ng1KeepEndDerivatives = args.value("ng1KeepEndDerivatives", next.ng1KeepEndDerivatives);
+          return next;
+        };
+        if ((args.contains("compatibleTwists") && !args["compatibleTwists"].is_boolean()) ||
+            (args.contains("compatibleDerivatives") && !args["compatibleDerivatives"].is_boolean()))
+          throw af::Error("compatibleTwists and compatibleDerivatives are true or false");
+        if (args.contains("resetInterior") && !args["resetInterior"].is_boolean()) throw af::Error("resetInterior is true or false");
+        (void)read();
+        // How the file is read comes first of what is done: it replaces the patch.
         if (args.contains("mergeSmoothCorners") || args.contains("mergeAngle") || args.contains("mergeContinuity")) {
           const bool merge = args.value("mergeSmoothCorners", mergeSmoothCorners_);
           const double angle = args.value("mergeAngle", mergeAngle_);
@@ -416,115 +542,7 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
             if (!setCompatibleCorners(twists, derivatives, false)) throw af::Error(error_);
           }
         }
-        // Read everything first: a bad request must change nothing.
-        patch::Settings next = settings_;
-        if (args.contains("type")) next = withType(parse<patch::PatchType>(args["type"], kTypeNames, "patch type"));
-        if (args.contains("domain")) next.domain = parse<patch::DomainType>(args["domain"], kDomainNames, "domain");
-        if (args.contains("parameterization"))
-          next.parameterization = parse<patch::ParamType>(args["parameterization"], kParamNames, "parameterization");
-        next.resolution = args.value("resolution", next.resolution);
-        next.baseRefinedMu = args.value("baseRefinedMu", next.baseRefinedMu);
-        next.displacement = args.value("displacement", next.displacement);
-        next.simpleDomain = args.value("simpleDomain", next.simpleDomain);
-        next.simpleDomainMinBulge = std::clamp(args.value("simpleDomainMinBulge", next.simpleDomainMinBulge), 0.0, kMaxMinBulge);
-        next.arcLengthSampling = args.value("arcLengthSampling", next.arcLengthSampling);
-        next.uniformHoleSampling = args.value("uniformHoleSampling", next.uniformHoleSampling);
-        if (args.contains("holePlacement"))
-          next.holePlacement =
-              parse<patch::Settings::HolePlacement>(args["holePlacement"], kHolePlacementNames, "placement of the holes");
-        next.holeScale = std::clamp(args.value("holeScale", next.holeScale), kMinHoleScale, 1.0);
-        if (args.contains("holeFit")) {
-          const af::Json& fit = args["holeFit"];
-          if (!fit.is_object()) throw af::Error("holeFit is an object");
-          static const char* const kKeys[] = {"iterations",    "damping",  "stepTolerance", "costTolerance",
-                                              "relative",      "rotate",   "diameterStride"};
-          for (const auto& item : fit.items())
-            if (std::find_if(std::begin(kKeys), std::end(kKeys), [&](const char* key) { return item.key() == key; }) ==
-                std::end(kKeys))
-              throw af::Error("holeFit has no '" + item.key() + "'");
-          patch::Settings::HoleFit& f = next.holeFit;
-          f.iterations = std::clamp(fit.value("iterations", f.iterations), 0, kMaxFitIterations);
-          f.damping = std::clamp(fit.value("damping", f.damping), kMinFitDamping, kMaxFitDamping);
-          f.stepTolerance = std::clamp(fit.value("stepTolerance", f.stepTolerance), kMinFitTolerance, kMaxFitTolerance);
-          f.costTolerance = std::clamp(fit.value("costTolerance", f.costTolerance), kMinFitTolerance, kMaxFitTolerance);
-          f.relative = fit.value("relative", f.relative);
-          f.rotate = fit.value("rotate", f.rotate);
-          f.diameterStride = std::clamp(fit.value("diameterStride", f.diameterStride), 0, kMaxFitStride);
-        }
-        next.meshMinAngle = std::clamp(args.value("meshMinAngle", next.meshMinAngle), 0.0, kMaxMeshAngle);
-        next.meshAreaFactor = std::clamp(args.value("meshAreaFactor", next.meshAreaFactor), kMinMeshArea, kMaxMeshArea);
-        if (args.contains("localParameters"))
-          next.localParameters = parse<patch::Settings::LocalParameters>(args["localParameters"], kLocalParameterNames,
-                                                                         "kind of local parameters");
-        if (args.contains("implicitDistance"))
-          next.implicitDistance = parse<patch::Settings::ImplicitDistance>(args["implicitDistance"], kImplicitDistanceNames,
-                                                                           "distance");
-        next.implicitSmoothLines = args.value("implicitSmoothLines", next.implicitSmoothLines);
-        next.implicitPullback =
-            std::clamp(args.value("implicitPullback", next.implicitPullback), kMinImplicitPullback, kMaxImplicitPullback);
-        if (args.contains("implicitS"))
-          next.implicitS = parse<patch::Settings::ImplicitS>(args["implicitS"], kImplicitSNames, "s parameter");
-        next.implicitCutFade = std::clamp(args.value("implicitCutFade", next.implicitCutFade), 0.0, 1.0);
-        next.implicitLineOrder = std::clamp(args.value("implicitLineOrder", next.implicitLineOrder), 1, patch::Settings::kMaxBlendOrder);
-        next.implicitParabolaOrder =
-            std::clamp(args.value("implicitParabolaOrder", next.implicitParabolaOrder), 1, patch::Settings::kMaxBlendOrder);
-        next.implicitCutFadeOrder =
-            std::clamp(args.value("implicitCutFadeOrder", next.implicitCutFadeOrder), 1, patch::Settings::kMaxBlendOrder);
-        next.implicitFootSoftness =
-            std::clamp(args.value("implicitFootSoftness", next.implicitFootSoftness), kMinFootSoftness, kMaxFootSoftness);
-        next.implicitArcLength = args.value("implicitArcLength", next.implicitArcLength);
-        next.implicitBlendPower =
-            std::clamp(args.value("implicitBlendPower", next.implicitBlendPower), kMinBlendPower, kMaxBlendPower);
-        if (args.contains("simpleDomainFit"))
-          next.simpleDomainFit =
-              parse<patch::Settings::ParabolaFit>(args["simpleDomainFit"], kParabolaFitNames, "fit of the parabolas");
-        next.simpleDomainArcSamples = args.value("simpleDomainArcSamples", next.simpleDomainArcSamples);
-        next.deformParameters = args.value("deformParameters", next.deformParameters);
-        next.deformValue = std::clamp(args.value("deformValue", next.deformValue), kMinDeformValue, kMaxDeformValue);
-        next.deformPerSide = args.value("deformPerSide", next.deformPerSide);
-        if (args.contains("deformValues")) {
-          next.deformValues = args["deformValues"].get<std::vector<double>>();
-          for (double& value : next.deformValues) value = std::clamp(value, kMinDeformValue, kMaxDeformValue);
-        }
-        if (args.contains("hWidths")) next.hWidths = parse<patch::HWidths>(args["hWidths"], kHWidthNames, "h-width mode");
-        next.hWidthAngle = std::clamp(args.value("hWidthAngle", next.hWidthAngle), kMinHWidthAngle, kMaxHWidthAngle);
-        next.hWidthRatio = std::clamp(args.value("hWidthRatio", next.hWidthRatio), kMinHWidthRatio, kMaxHWidthRatio);
-        if (args.contains("hWidthValues")) {
-          next.hWidthValues = args["hWidthValues"].get<std::vector<std::array<double, 2>>>();
-          for (auto& widths : next.hWidthValues)
-            for (double& w : widths) w = std::clamp(w, kMinHWidth, kMaxHWidth);
-        } else if (next.hWidths == patch::HWidths::Manual && settings_.hWidths != patch::HWidths::Manual && evaluation_) {
-          // Manual widths start from the ones in effect, as in the panel.
-          next.hWidthValues = evaluation_->hWidths;
-          for (auto& widths : next.hWidthValues)
-            for (double& w : widths) w = std::clamp(w, kMinHWidth, kMaxHWidth);
-        }
-        next.patchDepth = args.value("depth", next.patchDepth);
-        if (next.patchDepth < kMinPatchDepth || next.patchDepth > kMaxScriptedDepth)
-          throw af::Error("depth must be 4 ... 10");
-        if (args.contains("templateType"))
-          next.templateType = parse<patch::Settings::TemplateType>(args["templateType"], kTemplateTypeNames, "template type");
-        if (args.contains("interior"))
-          next.templateInterior = parse<patch::Settings::TemplateInterior>(args["interior"], kInteriorNames, "interior");
-        next.templateSmoothingOrder = args.value("smoothingOrder", next.templateSmoothingOrder);
-        if (next.templateSmoothingOrder < 1 || next.templateSmoothingOrder > 3)
-          throw af::Error("smoothingOrder must be 1, 2 or 3");
-        if (args.contains("smoothingOperator"))
-          next.templateOperator = parse<patch::Settings::TemplateOperator>(args["smoothingOperator"], kSmoothingOperatorNames,
-                                                                           "smoothing operator");
-        next.templateGuideSmoothNet = args.value("guideSmoothNet", next.templateGuideSmoothNet);
-        next.templateGuideSmoothness = args.value("guideSmoothness", next.templateGuideSmoothness);
-        if (!(next.templateGuideSmoothness > 0 && next.templateGuideSmoothness <= 1e6))
-          throw af::Error("guideSmoothness must be above 0 (and at most 1e6)");
-        if (args.contains("smoothingAt"))
-          next.templateWeights = patch::Settings::TemplateWeights(
-              parse<int>(args["smoothingAt"], kSmoothingAtNames, "layout of the smoothing weights"));
-        if (args.contains("constraintForm"))
-          next.constraintForm =
-              parse<patch::Settings::ConstraintForm>(args["constraintForm"], kFormNames, "form of constrained ribbons");
-        next.ng1Tolerance = args.value("ng1Tolerance", next.ng1Tolerance);
-        next.ng1Refinements = args.value("ng1Refinements", next.ng1Refinements);
-        next.ng1KeepEndDerivatives = args.value("ng1KeepEndDerivatives", next.ng1KeepEndDerivatives);
+        patch::Settings next = read();
         // (All or nothing: the placed points come back if the rest fails.)
         const auto placed = model_.templatePoints;
         if (args.value("resetInterior", false)) model_.templatePoints.clear();
