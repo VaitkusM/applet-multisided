@@ -180,6 +180,11 @@ struct Evaluator::State {
   std::unique_ptr<Backend> backend;
   Settings settings;   // of the last successful evaluation, if `valid`
   bool valid = false;
+  // The model of that evaluation, and whether it was one in full: its domain is then the
+  // domain of this model (after an interior change the domain is still that of the model
+  // before the change).
+  PatchModel model;
+  bool full = false;
 };
 
 Evaluator::Evaluator() : state_(std::make_unique<State>()) {}
@@ -232,16 +237,30 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
 
   State& state = *state_;
   const bool sameBackend = state.valid && cdgbs == overCurvedDomain(state.settings.type);
+  // The deformation of the local parameters is the last step before the blend functions:
+  // if nothing else has changed since an evaluation in full, the domain and the parameters
+  // before the deformation are those of that evaluation, and the backend keeps them.
+  bool deformationOnly = false;
+  if (state.valid && sameBackend && cdgbs && state.full && state.settings != settings && state.model == model) {
+    Settings rest = state.settings;
+    rest.deformParameters = settings.deformParameters;
+    rest.deformValue = settings.deformValue;
+    rest.deformPerSide = settings.deformPerSide;
+    rest.deformValues = settings.deformValues;
+    deformationOnly = rest == settings;
+  }
   if (!state.valid || state.settings != settings) change = Change::Everything;
   // If this evaluation fails, the backend may be left half-updated: the next
   // one must start from scratch.
   state.valid = false;
   if (!sameBackend) state.backend = cdgbs ? makeCdgbsBackend() : makeTransfiniteBackend();
   try {
-    auto evaluation = std::make_shared<Evaluation>(state.backend->evaluate(model, settings, change));
+    auto evaluation = std::make_shared<Evaluation>(state.backend->evaluate(model, settings, change, deformationOnly));
     for (const af::Vec3& p : evaluation->surface.points)
       if (!p.allFinite()) throw af::Error("the patch is not defined everywhere (non-finite points)");
     state.settings = settings;
+    state.model = model;
+    state.full = change == Change::Everything;
     state.valid = true;
     evaluation->seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     return evaluation;

@@ -52,8 +52,10 @@ public:
   Quiet& operator=(const Quiet&) = delete;
 
   /// What the library wrote to std::cerr, without the final line break.
-  std::string messages() const {
-    std::string text = messages_.str();
+  std::string messages() const { return trimmed(messages_.str()); }
+  /// The same as it was written, and a text without its final line breaks.
+  std::string written() const { return messages_.str(); }
+  static std::string trimmed(std::string text) {
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
     return text;
   }
@@ -463,10 +465,19 @@ std::uint64_t structureOf(const TemplateStage& stage) {
 
 class CdgbsBackend final : public Backend {
 public:
-  Evaluation evaluate(const PatchModel& model, const Settings& settings, Change change) override {
+  Evaluation evaluate(const PatchModel& model, const Settings& settings, Change change, bool deformationOnly) override {
     Quiet quiet;
     Input input(model, settings);
-    if (change != Change::Interior || !surf_ || !updateRibbons(input)) rebuild(input, model, settings);
+    // What the library said while the domain was built: said again by an evaluation that
+    // keeps the domain for another deformation, which is to give what one in full gives.
+    std::string saidBefore;
+    if (deformationOnly && surf_ && frame_) {
+      redeform(input, model, settings);
+      saidBefore = saidOfDomain_;
+    } else if (change != Change::Interior || !surf_ || !updateRibbons(input)) {
+      rebuild(input, model, settings);
+      saidOfDomain_ = quiet.written();
+    }
     std::ostringstream notes;
     constrain(model, notes);
 
@@ -569,7 +580,7 @@ public:
     if (result.implicitParameters && !result.implicitParameters->applied)
       notes << "No implicit parameters (" << result.implicitParameters->problem << "): the harmonic ones are used.\n";
     ConstrainedSides constrained = describeConstraints(model, settings, result, notes);
-    result.warning = notes.str() + quiet.messages();
+    result.warning = notes.str() + Quiet::trimmed(saidBefore + quiet.written());
     while (!result.warning.empty() && result.warning.back() == '\n') result.warning.pop_back();
     CdgbsSource gbs(surf_, frame_, std::move(input.ribbons), std::move(constrained));
     if (withTemplate)
@@ -732,6 +743,33 @@ private:
     frame_ = std::make_shared<Frame>(std::move(frame));
     surf_ = std::move(surf);
     ofDomain_ = {};  // all that was built for the previous domain
+  }
+
+  // Another deformation of the local parameters on the domain as it is: the last step of
+  // compute_local_parameters() again, and what follows it.  On a copy of the library's
+  // state, as rebuild() makes a new one: an evaluation made before keeps what it refers to,
+  // also if this one fails later.
+  void redeform(const Input& input, const PatchModel& model, const Settings& settings) {
+    auto surf = std::make_shared<SurfGBS>(*surf_);
+    surf->deform_value = input.params.deform_value;
+    surf->deform_centers.clear();
+    setDeformation(*surf, settings);
+    // (The centres as load_ribbons() leaves them, the identity: compute_deformed_parameters()
+    // sets those of the sides it deforms.)
+    for (std::size_t loop = 0; loop < surf->deform_splines.size(); ++loop)
+      for (std::size_t side = 0; side < surf->deform_splines[loop].size(); ++side) {
+        surf->deform_splines[loop][side].controlPoint(1, 1) = {0.5, 0.5, 0.0};
+        surf->side_deformed[loop][side] = false;
+      }
+    if (!surf->compute_deformed_parameters()) throw af::Error("the local parameters of the patch could not be computed");
+    // (The blend functions follow in constrain(), as after rebuild().)
+    surf->blend_functions.clear();
+    Frame frame = makeFrame(*surf, model);
+    frame.simpleDomain = frame_->simpleDomain;
+    frame.implicitParameters = frame_->implicitParameters;
+    frame_ = std::make_shared<Frame>(std::move(frame));
+    surf_ = std::move(surf);
+    ofDomain_ = {};  // all that was built with the parameters as they were
   }
 
   // The deformation of the parameters side by side, which
@@ -1413,6 +1451,7 @@ private:
   }
 
   std::shared_ptr<SurfGBS> surf_;       // shared with the Evaluations made from it
+  std::string saidOfDomain_;            // what the library said in rebuild(), as it was written
   std::shared_ptr<const Frame> frame_;  // of surf_
   // What has been built for the domain of frame_ so far; it goes with the domain.
   struct OfDomain {

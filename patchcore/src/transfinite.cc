@@ -473,7 +473,7 @@ private:
 
 class TransfiniteBackend final : public Backend {
 public:
-  Evaluation evaluate(const PatchModel& model, const Settings& settings, Change change) override {
+  Evaluation evaluate(const PatchModel& model, const Settings& settings, Change change, bool /*deformationOnly*/) override {
     const std::vector<Side>& sides = model.loops[0];
     // The surface object is kept as long as its domain and parameterization
     // stay what they are — the local parameters of the mesh vertices, which

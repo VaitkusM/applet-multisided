@@ -916,6 +916,14 @@ public:
   ///    templatePoints and of the constraints do not touch the domain: for
   ///    them an Interior evaluation is the full one.)
   ///
+  /// One change of the settings is not computed from the beginning, though
+  /// the result is the one of an evaluation that is, to the last bit: for the
+  /// types overCurvedDomain(), if the previous successful call was a full one
+  /// for this very model and the settings differ from its settings only in
+  /// the deformation of the local parameters (deformParameters, deformValue,
+  /// deformPerSide, deformValues), the domain and the parameters before the
+  /// deformation -- most of the work -- are kept.
+  ///
   /// Throws af::Error if the type is not available for the model, the
   /// settings are not valid for the type, or a library fails (invalid domain,
   /// meshing failure, ...).  The evaluator stays usable after a failure.

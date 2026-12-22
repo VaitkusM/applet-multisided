@@ -357,6 +357,92 @@ TEST_CASE("the deformation of the parameters is a setting, off by default") {
   CHECK(ratio / double(count) < 0.65);
 }
 
+TEST_CASE("another deformation of the parameters alone keeps the domain, and gives what an evaluation in full gives") {
+  // The deformation is the last step before the blend functions: an evaluator that has
+  // evaluated this model in full takes the domain and the parameters as they are for the
+  // next value.  Nothing may tell the result from that of an evaluator that starts afresh.
+  const auto same = [](const Evaluation& a, const Evaluation& b) {
+    CHECK(a.surface.points == b.surface.points);
+    CHECK(a.surface.triangles == b.surface.triangles);
+    CHECK(a.domain == b.domain);
+    CHECK(a.hWidths == b.hWidths);
+    CHECK(a.deformValues == b.deformValues);
+    CHECK(a.warning == b.warning);
+    CHECK(bool(a.templateNet) == bool(b.templateNet));
+    if (a.templateNet && b.templateNet) CHECK(a.templateNet->points == b.templateNet->points);
+    for (int loop = 0; loop < a.loops() && loop < b.loops(); ++loop)
+      for (int side = 0; side < a.sides(loop) && side < b.sides(loop); ++side)
+        for (const FieldId::Kind kind : {FieldId::S, FieldId::H, FieldId::SideBlend}) {
+          CHECK(a.has(kind) == b.has(kind));
+          if (!a.has(kind) || !b.has(kind)) continue;
+          FieldId id;
+          id.kind = kind;
+          id.loop = loop;
+          id.side = side;
+          CHECK(a.field(id) == b.field(id));
+        }
+  };
+  for (const PatchType type : {PatchType::CurvedDomainGBS, PatchType::HybridGBS, kBiharmonic})
+    for (const char* file : {"pd-pocket.mgbs", "VShape_hole.mgbs"})
+      for (const bool implicit : {false, true}) {
+        CAPTURE(int(type));
+        CAPTURE(implicit);
+        INFO(std::string(file));
+        PatchModel model = samples::load(file);
+        Settings settings = samples::settingsFor(type, 6);
+        if (implicit) settings.localParameters = Settings::LocalParameters::Implicit;
+        Evaluator evaluator;
+        std::shared_ptr<const Evaluation> last = evaluator.evaluate(model, settings);
+        const auto step = [&](const char* what) {
+          INFO(std::string(what));
+          const std::shared_ptr<const Evaluation> before = last;
+          FieldId h;
+          h.kind = FieldId::H;
+          const std::vector<double> hBefore = before->field(h);
+          const std::vector<af::Vec3> pointsBefore = before->surface.points;
+          last = evaluator.evaluate(model, settings);
+          same(*last, *Evaluator().evaluate(model, settings));
+          // (And the evaluation before is still what it was: its fields are read when asked for.)
+          CHECK(before->field(h) == hBefore);
+          CHECK(before->surface.points == pointsBefore);
+        };
+        settings.deformParameters = true;
+        settings.deformValue = 0.2;
+        step("on, 0.2");
+        const std::vector<af::Vec3> deformed = last->surface.points;
+        settings.deformValue = 0.9;
+        step("0.9");
+        CHECK(last->surface.points != deformed);  // (the case: it is another patch)
+        settings.deformPerSide = true;
+        settings.deformValues = {0.3, 0.8, -0.1, 1.0, 0.5, 0.2};
+        step("per side");
+        settings.deformValues = {0.6};
+        step("per side, one value given");
+        settings.deformPerSide = false;
+        settings.deformValue = 0.5;
+        step("the identity");
+        settings.deformParameters = false;
+        step("off");
+        // After an interior change the domain is that of the model before it: the next
+        // deformation is evaluated in full, like any change of the settings.
+        for (const Handle& handle : handles(model, settings.type))
+          if (handle.row == 1 && handle.column >= 1) {
+            CHECK(move(model, handle, position(model, handle) + af::Vec3(0.02, 0.01, -0.03) * last->surface.bounds().diagonal()) == Change::Interior);
+            break;
+          }
+        last = evaluator.evaluate(model, settings, Change::Interior);
+        settings.deformParameters = true;
+        settings.deformValue = 0.3;
+        step("0.3 after an interior change");
+        settings.deformValue = 0.7;
+        step("0.7");
+        // With something else changed along with it: in full as well.
+        settings.deformValue = 0.4;
+        settings.resolution = 7;
+        step("0.4 and another resolution");
+      }
+}
+
 TEST_CASE("the deformation of the parameters, side by side") {
   const PatchModel model = samples::load("DoubleVB.gbs");  // 8 sides, all with more than degree + 1 control points
   const PatchModel bezier = samples::load("patch-1.mgbs");  // 4 Bezier sides

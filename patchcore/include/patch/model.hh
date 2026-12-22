@@ -138,6 +138,7 @@ struct Side {
 
   /// Number of control points per row.
   int columns() const { return rows.empty() ? 0 : int(rows.front().size()); }
+  bool operator==(const Side&) const = default;
 };
 
 /// What a Generalized Bezier patch has beyond its sides.  The control net
@@ -149,6 +150,7 @@ struct Side {
 struct BezierNet {
   int degree = 0;
   af::Vec3 center = af::Vec3::Zero();  ///< central control point
+  bool operator==(const BezierNet&) const = default;
 };
 
 /// The control net of an S-patch with n sides and depth (degree) d: one
@@ -166,6 +168,7 @@ struct SPatchNet {
   int depth = 0;
   std::vector<std::vector<int>> indices;  ///< of the points, in any order; each once
   std::vector<af::Vec3> points;
+  bool operator==(const SPatchNet&) const = default;
 };
 
 /// The scalar functions alpha and beta of a side with a constrained ribbon
@@ -237,6 +240,9 @@ struct PatchModel {
   /// Evaluation::constraints for what the sides are blended with.
   std::vector<Scalars> constraints;
   std::uint64_t constraintStructure = 0;
+
+  /// The same model, number for number.
+  bool operator==(const PatchModel&) const = default;
 };
 
 /// A number that stands for the sides of `model` as they are, each by itself

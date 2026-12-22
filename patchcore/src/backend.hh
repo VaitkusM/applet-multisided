@@ -42,8 +42,14 @@ public:
   virtual ~Backend() = default;
   /// `settings.type` is available for `model` and belongs to this backend.
   /// With Change::Interior the previous call succeeded with the same settings.
+  /// `deformationOnly`: the previous call succeeded, in full (not as an
+  /// interior change), for this very model, with settings that differ from
+  /// these in nothing but the deformation of the local parameters
+  /// (Settings::deformParameters, deformValue, deformPerSide, deformValues):
+  /// a backend may then keep its domain and what it computed on it before
+  /// the deformation.  What it returns is what it returns without.
   /// Fills everything but Evaluation::seconds; may throw any std::exception.
-  virtual Evaluation evaluate(const PatchModel& model, const Settings& settings, Change change) = 0;
+  virtual Evaluation evaluate(const PatchModel& model, const Settings& settings, Change change, bool deformationOnly = false) = 0;
   /// See Evaluator::placeRibbons(); the previous call of evaluate() succeeded
   /// for `model`.  The state of the backend stays that of this evaluation.
   virtual std::vector<Placement> place(PatchModel& model, bool alphaOnly, int pinnedEnds);
