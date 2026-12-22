@@ -622,7 +622,8 @@ void Multisided::patchTab() {
         static const std::vector<patch::Settings::ImplicitS> kSParameters{patch::Settings::ImplicitS::Blended,
                                                                           patch::Settings::ImplicitS::Foot,
                                                                           patch::Settings::ImplicitS::Confocal,
-                                                                          patch::Settings::ImplicitS::ConfocalBezier};
+                                                                          patch::Settings::ImplicitS::ConfocalBezier,
+                                                                          patch::Settings::ImplicitS::ConfocalShepard};
         changed |= combo("s parameter", settings_.implicitS, kSParameters, kImplicitSNames);
         ImGui::SetItemTooltip("What s of a side of the perimeter is:\n"
                               "Blended: d of the previous side / (that + d of the next side). 0 and 1 on the two\n"
@@ -639,7 +640,10 @@ void Multisided::patchTab() {
                               "Confocal (B\u00e9zier): the blended s, corrected only on the sides where it runs badly -\n"
                               "where on the side itself it is far from the side's own parameter (see the limit\n"
                               "below). There s = (1 - w) blended + w confocal, w = 2 blended (1 - blended): the\n"
-                              "blended s near the two neighbours, half way to the confocal parameter in the middle.");
+                              "blended s near the two neighbours, half way to the confocal parameter in the middle.\n"
+                              "Confocal (Shepard): 0 on the previous side, the confocal parameter on the side and 1 on\n"
+                              "the next, interpolated by the distances from the three sides to the power -p (the\n"
+                              "exponent below). On the side itself s is its parameter exactly, on every side.");
         if (settings_.implicitS == patch::Settings::ImplicitS::ConfocalBezier) {
           changed |= slider("Dev. limit", settings_.implicitDeviationThreshold, 0.0, 1.0);
           ImGui::SetItemTooltip("For every side the blended s is measured on the side itself against the side's own\n"
@@ -669,13 +673,24 @@ void Multisided::patchTab() {
           ImGui::SetItemTooltip("The parameter along a parabolic side by arc length: s runs evenly along the side.\n"
                                 "Off: the parabola's own parameter, slow around its apex and fast along its legs -\n"
                                 "which stretches the patch along a side that turns far (a U).");
-          const double minPower = kMinBlendPower, maxPower = kMaxBlendPower;
-          changed |= ImGui::SliderScalar("Blend power", ImGuiDataType_Double, &settings_.implicitBlendPower, &minPower,
-                                         &maxPower, "%.2f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-          ImGui::SetItemTooltip("The exponent k of the weight of the parameter along the side against the blended s,\n"
-                                "P^k / (P^k + d^2k): P = the product of the distances from the two neighbours, d = the\n"
-                                "distance from the side. 1 by default. Larger: the side's parameter holds farther into\n"
-                                "the domain and gives way more abruptly near the neighbours.");
+          if (settings_.implicitS == patch::Settings::ImplicitS::ConfocalShepard) {
+            const double minPower = kMinShepardPower, maxPower = kMaxShepardPower;
+            changed |= ImGui::SliderScalar("Exponent", ImGuiDataType_Double, &settings_.implicitShepardPower, &minPower, &maxPower,
+                                           "%.2f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetItemTooltip("The exponent p of the weights d^-p by which 0, the parameter along the side and 1 are\n"
+                                  "interpolated, d being the distances from the previous side, the side and the next.\n"
+                                  "2 by default. Larger: the value of the nearest side holds farther and gives way more\n"
+                                  "abruptly. Above 1 the s-lines leave the side at right angles; with 1 the neighbours\n"
+                                  "turn them.");
+          } else {
+            const double minPower = kMinBlendPower, maxPower = kMaxBlendPower;
+            changed |= ImGui::SliderScalar("Blend power", ImGuiDataType_Double, &settings_.implicitBlendPower, &minPower,
+                                           &maxPower, "%.2f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetItemTooltip("The exponent k of the weight of the parameter along the side against the blended s,\n"
+                                  "P^k / (P^k + d^2k): P = the product of the distances from the two neighbours, d = the\n"
+                                  "distance from the side. 1 by default. Larger: the side's parameter holds farther into\n"
+                                  "the domain and gives way more abruptly near the neighbours.");
+          }
         }
       }
     }

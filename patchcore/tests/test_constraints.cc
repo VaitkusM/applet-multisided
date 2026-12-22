@@ -1136,6 +1136,8 @@ TEST_CASE("the fit of the parabolas and the parameter along a side are those of 
     CHECK(p.implicit_side_parameter == LibS::Blended);
     CHECK(s.implicitArcLength == p.implicit_arc_length);
     CHECK(s.implicitBlendPower == p.implicit_blend_power);
+    CHECK(s.implicitShepardPower == p.implicit_shepard_power);
+    CHECK(s.implicitShepardPower == 2.0);
     CHECK(s.implicitDeviationThreshold == p.implicit_deviation_threshold);
     CHECK(s.implicitDeviationThreshold == 0.2);
     CHECK(s.simpleDomainFit == Fit::Parameter);
@@ -1167,6 +1169,21 @@ TEST_CASE("the fit of the parabolas and the parameter along a side are those of 
        [](SurfGBS::InputParams& p) {
          p.implicit_side_parameter = LibS::ConfocalBezier;
          p.implicit_deviation_threshold = 0.05;
+       }},
+      {"confocal (Shepard)", [](Settings& s) { s.implicitS = S::ConfocalShepard; },
+       [](SurfGBS::InputParams& p) { p.implicit_side_parameter = LibS::ConfocalShepard; }},
+      {"confocal (Shepard) by arc length, exponent 1, softness 1",
+       [](Settings& s) {
+         s.implicitS = S::ConfocalShepard;
+         s.implicitArcLength = true;
+         s.implicitShepardPower = 1.0;
+         s.implicitFootSoftness = 1.0;
+       },
+       [](SurfGBS::InputParams& p) {
+         p.implicit_side_parameter = LibS::ConfocalShepard;
+         p.implicit_arc_length = true;
+         p.implicit_shepard_power = 1.0;
+         p.implicit_foot_softness = 1.0;
        }},
       {"confocal by arc length",
        [](Settings& s) {
@@ -1289,6 +1306,51 @@ TEST_CASE("the fit of the parabolas and the parameter along a side are those of 
       other.implicitBlendPower = 3.0;
       other.implicitFootSoftness = 1.5;
       CHECK(samples::distance(Evaluator().evaluate(model, other)->surface.points, Evaluator().evaluate(model, b)->surface.points) == 0.0);
+    }
+    // Confocal (Shepard): another patch than the blended s and the confocal one give, with the
+    // same boundary as the confocal one; its exponent changes it, beyond its range is the nearest
+    // end of it, and one that is no number is an error; the blend power is not for it.
+    {
+      Settings shepard = settings, confocal = settings;
+      shepard.implicitS = S::ConfocalShepard;
+      confocal.implicitS = S::Confocal;
+      const auto byDefault = Evaluator().evaluate(model, shepard);
+      const auto other = Evaluator().evaluate(model, confocal);
+      REQUIRE(byDefault->implicitParameters.has_value());
+      CHECK(byDefault->implicitParameters->applied);
+      CHECK(samples::distance(byDefault->surface.points, base->surface.points) > 1e-6 * size);
+      CHECK(samples::distance(byDefault->surface.points, other->surface.points) > 1e-6 * size);
+      REQUIRE(byDefault->domain == other->domain);
+      double moved = 0;
+      std::size_t on_boundary = 0;
+      for (std::size_t v = 0; v < byDefault->domain.size(); ++v) {
+        bool on = false;
+        for (const auto& side : byDefault->outline)
+          for (const af::Vec2& q : side) on = on || q == byDefault->domain[v];
+        if (!on) continue;
+        ++on_boundary;
+        moved = std::max(moved, double((byDefault->surface.points[v] - other->surface.points[v]).norm()));
+      }
+      CHECK(on_boundary > 20);
+      CHECK(moved < 1e-9 * size);
+      Settings a = shepard, b = shepard;
+      a.implicitShepardPower = 1.0;
+      CHECK(samples::distance(Evaluator().evaluate(model, a)->surface.points, byDefault->surface.points) > 1e-6 * size);
+      a.implicitShepardPower = 100.0;
+      b.implicitShepardPower = Settings::kMaxShepardPower;
+      CHECK(samples::distance(Evaluator().evaluate(model, a)->surface.points, Evaluator().evaluate(model, b)->surface.points) == 0.0);
+      a.implicitShepardPower = 0.0;
+      b.implicitShepardPower = Settings::kMinShepardPower;
+      CHECK(samples::distance(Evaluator().evaluate(model, a)->surface.points, Evaluator().evaluate(model, b)->surface.points) == 0.0);
+      a.implicitShepardPower = std::numeric_limits<double>::quiet_NaN();
+      CHECK_THROWS_AS(Evaluator().evaluate(model, a), af::Error);
+      Settings powered = shepard;
+      powered.implicitBlendPower = 3.0;
+      CHECK(samples::distance(Evaluator().evaluate(model, powered)->surface.points, byDefault->surface.points) == 0.0);
+      // (The exponent is not looked at with another s.)
+      Settings blendedS = settings;
+      blendedS.implicitShepardPower = 5.0;
+      CHECK(samples::distance(Evaluator().evaluate(model, blendedS)->surface.points, base->surface.points) == 0.0);
     }
     // A blend power beyond its range is the nearest end of it; one that is no number is an error.
     {

@@ -224,7 +224,8 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
                             [](double value) { return std::isnan(value); })))
     throw af::Error("the deformation of the parameters is not a number");
   if (cdgbs && (std::isnan(settings.simpleDomainMinBulge) || std::isnan(settings.holeScale) ||
-                std::isnan(settings.implicitBlendPower) || std::isnan(settings.implicitCutFade) ||
+                std::isnan(settings.implicitBlendPower) || std::isnan(settings.implicitShepardPower) ||
+                std::isnan(settings.implicitCutFade) ||
                 std::isnan(settings.implicitDeviationThreshold) ||
                 std::isnan(settings.implicitPullback) || std::isnan(settings.implicitFootSoftness) ||
                 std::isnan(settings.holeFit.damping) || std::isnan(settings.holeFit.stepTolerance) ||

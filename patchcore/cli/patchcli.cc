@@ -95,7 +95,10 @@ const char* const kUsage =
     "                       point nearest to the point (default: the blended s alone)\n"
     "  --confocal-s         ... or with the confocal parameter of a parabolic side (one\n"
     "                       expression; next to the side the same)\n"
-    "  --foot-softness <x>  with --foot-s or --confocal-s: 0 ... 2 (default 0.5)\n"
+    "  --confocal-shepard-s ... or 0, that confocal parameter and 1 on the previous side, the\n"
+    "                       side and the next, interpolated by their distances to the power -p\n"
+    "  --shepard-power <p>  with --confocal-shepard-s: 0.5 ... 8 (default 2)\n"
+    "  --foot-softness <x>  with --foot-s, --confocal-s or --confocal-shepard-s: 0 ... 2 (default 0.5)\n"
     "  --arc-s              ... that parameter by arc length along the side\n"
     "  --blend-power <k>    ... the exponent of its weight against the blended s,\n"
     "                       0.25 ... 4 (default 1)\n"
@@ -187,7 +190,7 @@ int run(int argc, char** argv) {
   };
   int mergeContinuity = 1;
   bool compatibleTwists = false, compatibleDerivatives = false;
-  bool footS = false, confocalS = false;
+  bool footS = false, confocalS = false, shepardS = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto value = [&]() -> std::string {
@@ -244,6 +247,9 @@ int run(int argc, char** argv) {
     else if (arg == "--angle-corners") domain.implicitCornerAngles = true;
     else if (arg == "--foot-s") footS = true;
     else if (arg == "--confocal-s") confocalS = true;
+    else if (arg == "--confocal-shepard-s") shepardS = true;
+    else if (arg == "--shepard-power")
+      domain.implicitShepardPower = number(value(), arg, patch::Settings::kMinShepardPower, patch::Settings::kMaxShepardPower);
     else if (arg == "--arc-s") domain.implicitArcLength = true;
     else if (arg == "--blend-power")
       domain.implicitBlendPower = number(value(), arg, patch::Settings::kMinBlendPower, patch::Settings::kMaxBlendPower);
@@ -344,7 +350,9 @@ int run(int argc, char** argv) {
     if (!(pullback >= 0 && pullback <= 10)) throw af::Error("--pullback takes a number from 0 to 10");
     settings.implicitPullback = pullback;
     if (!(footSoftness >= 0 && footSoftness <= patch::Settings::kMaxFootSoftness)) throw af::Error("--foot-softness takes a number from 0 to 2");
-    settings.implicitS = confocalS ? patch::Settings::ImplicitS::Confocal
+    settings.implicitShepardPower = domain.implicitShepardPower;
+    settings.implicitS = shepardS    ? patch::Settings::ImplicitS::ConfocalShepard
+                         : confocalS ? patch::Settings::ImplicitS::Confocal
                          : footS   ? patch::Settings::ImplicitS::Foot
                                    : patch::Settings::ImplicitS::Blended;
     settings.implicitCutFade = domain.implicitCutFade;

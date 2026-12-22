@@ -284,15 +284,22 @@ struct Settings {
   /// neighbours exactly, the blended s near them, half way to the confocal
   /// parameter in the middle.  The other sides keep the blended s.
   /// implicitArcLength, implicitBlendPower and implicitFootSoftness are not
-  /// used by it.
-  enum class ImplicitS { Blended, Foot, Confocal, ConfocalBezier };
+  /// used by it.  ConfocalShepard (the first form of the confocal s, section
+  /// 4.2 of that note): the parameter along the side that Confocal has, 0 on
+  /// the previous side and 1 on the next, interpolated by the distances from
+  /// the three sides to the power -p (implicitShepardPower),
+  ///     s = (f d^-p + d next^-p) / (d previous^-p + d^-p + d next^-p):
+  /// on the side itself s is that parameter exactly, on every side.
+  /// implicitFootSoftness and implicitArcLength apply to f;
+  /// implicitBlendPower is not used.
+  enum class ImplicitS { Blended, Foot, Confocal, ConfocalBezier, ConfocalShepard };
   ImplicitS implicitS = ImplicitS::Blended;
   /// ImplicitS::ConfocalBezier: the sides whose delta is above this take the
   /// confocal form (libcdgbs::SimpleDomain::ParameterOptions::
   /// deviation_threshold); 0.2 in the note.  From 0 (every side whose
   /// blended s deviates at all) to 1 (none: the blended s).
   double implicitDeviationThreshold = 0.2;
-  /// Foot and Confocal: the parameter along a parabolic side by arc length
+  /// Foot, Confocal and ConfocalShepard: the parameter along a parabolic side by arc length
   /// (libcdgbs::SimpleDomain::ParameterOptions::arc_length) — s then runs
   /// evenly along the side, where the parabola's own parameter is slow
   /// around its apex and fast along its legs.
@@ -303,6 +310,14 @@ struct Settings {
   /// side (`blend_power`); 1 by default, kMinBlendPower to kMaxBlendPower.
   double implicitBlendPower = 1.0;
   static constexpr double kMinBlendPower = 0.25, kMaxBlendPower = 4.0;
+  /// ImplicitS::ConfocalShepard: the exponent p of the distances in the
+  /// weights d^-p (libcdgbs::SimpleDomain::ParameterOptions::shepard_power);
+  /// 2 by default, kMinShepardPower to kMaxShepardPower.  Larger: the value
+  /// of the nearest of the three sides holds farther and gives way more
+  /// abruptly.  Above 1 the s-lines leave the side as the confocal
+  /// parabolas do; with 1 the neighbours turn them.
+  double implicitShepardPower = 2.0;
+  static constexpr double kMinShepardPower = 0.5, kMaxShepardPower = 8.0;
   /// For ImplicitS::Foot: how softly the foot parameter is kept within the
   /// side beyond the normals at its ends
   /// (libcdgbs::SimpleDomain::ParameterOptions::foot_softness); 0: clamped,

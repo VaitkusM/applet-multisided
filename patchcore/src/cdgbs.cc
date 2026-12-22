@@ -715,7 +715,11 @@ private:
                                           ? libcdgbs::SimpleDomain::SideParameter::Confocal
                                       : settings.implicitS == Settings::ImplicitS::ConfocalBezier
                                           ? libcdgbs::SimpleDomain::SideParameter::ConfocalBezier
+                                      : settings.implicitS == Settings::ImplicitS::ConfocalShepard
+                                          ? libcdgbs::SimpleDomain::SideParameter::ConfocalShepard
                                           : libcdgbs::SimpleDomain::SideParameter::Blended;
+      surf->implicit_shepard_power =
+          std::clamp(settings.implicitShepardPower, Settings::kMinShepardPower, Settings::kMaxShepardPower);
       surf->implicit_deviation_threshold = std::clamp(settings.implicitDeviationThreshold, 0.0, 1.0);
       surf->implicit_arc_length = settings.implicitArcLength;
       surf->implicit_blend_power =

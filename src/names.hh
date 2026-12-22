@@ -201,6 +201,7 @@ inline constexpr std::array kImplicitSNames{
     Name{"Foot point", "foot"},
     Name{"Confocal", "confocal"},
     Name{"Confocal (B\u00e9zier)", "confocalBezier"},
+    Name{"Confocal (Shepard)", "confocalShepard"},
 };
 // How the parabolas of the simplified domain are fitted.
 inline constexpr std::array kParabolaFitNames{
@@ -208,6 +209,7 @@ inline constexpr std::array kParabolaFitNames{
     Name{"By distance", "distance"},
 };
 inline constexpr double kMinBlendPower = patch::Settings::kMinBlendPower, kMaxBlendPower = patch::Settings::kMaxBlendPower;
+inline constexpr double kMinShepardPower = patch::Settings::kMinShepardPower, kMaxShepardPower = patch::Settings::kMaxShepardPower;
 // Where the holes are put in the domain.
 inline constexpr std::array kHolePlacementNames{
     Name{"As projected", "projected"},
