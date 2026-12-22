@@ -709,7 +709,8 @@ void Multisided::patchTab() {
                               "Arc length: the arc length along the side;\n"
                               "Ribbon: the parameter of the boundary curve of the ribbon there (what the harmonic s has).\n"
                               "On the two neighbours s stays 0 and 1; inside, the s-lines are the same lines with\n"
-                              "other values. A side whose s does not rise all along it keeps its s.");
+                              "other values. A side whose s does not rise all along it, or stalls so that no such\n"
+                              "function comes within 0.02 of the parameter wanted, keeps its s.");
         if (settings_.implicitReparameterization != patch::Settings::ImplicitReparameterization::None && evaluation_ &&
             evaluation_->implicitParameters && !evaluation_->implicitParameters->sideSplines.empty() &&
             shown_.implicitReparameterization == settings_.implicitReparameterization) {
@@ -728,7 +729,7 @@ void Multisided::patchTab() {
             all += text;
           }
           if (kept.empty()) ImGui::TextWrapped("Every side, within %.4f.", worst);
-          else ImGui::TextWrapped("Not side %s (its s does not rise along it); the others within %.4f.", kept.c_str(), worst);
+          else ImGui::TextWrapped("Not side %s (its s stalls or falls along it); the others within %.4f.", kept.c_str(), worst);
           ImGui::SetItemTooltip("How far s is on each side, at worst, from the parameter wanted (the residual of the fit):\n%s", all.c_str());
         }
       }

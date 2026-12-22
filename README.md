@@ -499,7 +499,8 @@ selected control point or control vector with its coordinates.
   the harmonic `s` has on the side). The 0 and 1 on the two neighbours
   stay, and inside the domain the s-lines are the same lines with other
   values. A side whose `s` does not rise all along it (the blended `s` of a
-  side that turns far) has no such function and keeps its `s`; the panel
+  side that turns far), or stalls so that no such function comes within
+  0.02 of the parameter wanted, keeps its `s`; the panel
   says which, and how close the fits are (`patch.info`:
   `implicitParameters.sideSplines`). The h-widths cut the neighbouring sides as for the
   harmonic parameters. Implicit parameters need a perimeter of three sides

@@ -306,7 +306,8 @@ struct Settings {
   /// boundary curve of the ribbon there (Ribbon, what the harmonic s has on
   /// the side).  On the two neighbours s stays 0 and 1; inside, the lines of
   /// constant s are the same lines with other values.  A side whose s does
-  /// not rise all along it has no such function and keeps its s:
+  /// not rise all along it, or whose fit is not close (within 0.02), has no
+  /// such function and keeps its s:
   /// Evaluation::ImplicitParameters::sideSplines says which, and how close
   /// the fits are.  None by default.
   enum class ImplicitReparameterization { None, Parabola, ArcLength, Ribbon };
@@ -717,8 +718,8 @@ struct Evaluation {
     std::vector<double> sideDeviations;
     /// With Settings::implicitReparameterization, per side of the perimeter:
     /// whether its s is re-parameterized (not if it does not rise all along
-    /// the side), and how far, at worst, the result is from the parameter
-    /// wanted at the samples of the side the function was fitted to.
+    /// the side, or if the fit is not close), and how far, at worst, the
+    /// fit is from the parameter wanted at the samples of the side.
     /// Empty otherwise.
     struct SideSpline {
       bool applied = false;
