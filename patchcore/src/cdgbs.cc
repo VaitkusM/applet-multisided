@@ -1072,6 +1072,9 @@ private:
   // the vertices of `patch` as its lift to 3D.
   libcdgbs::TemplateDomain templateInput(const Evaluation& patch) const {
     libcdgbs::TemplateDomain input = frame_->domain;
+    // (In place of what the domain was given when it was made: one point per vertex.)
+    input.world.clear();
+    input.world.reserve(patch.surface.points.size());
     for (const af::Vec3& p : patch.surface.points) input.world.push_back(toGeom(p));
     return input;
   }
