@@ -1556,6 +1556,11 @@ TEST_CASE("the re-parameterization of the implicit s is that of libcdgbs") {
     {
       Settings ribbon = settings, harmonic = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
       ribbon.implicitReparameterization = R::Ribbon;
+      // (With the power 2 for the reversed parabolas: with 4, the default, the s of the U-shaped
+      // side of DoubleVB between two of them stalls a little more -- its deviation is 0.149
+      // against 0.142 --, no function of s comes within the tolerance any more, and that side
+      // keeps its s.)
+      ribbon.implicitDeltaPower = 2;
       harmonic.simpleDomain = true;
       const auto e = Evaluator().evaluate(model, ribbon);
       const auto h = Evaluator().evaluate(model, harmonic);
@@ -2503,6 +2508,76 @@ TEST_CASE("implicit parameters: the caps of a reversed parabola, blended or the 
     Settings harmonic = samples::settingsFor(PatchType::CurvedDomainGBS, 8), harmonicSinus = harmonic;
     harmonicSinus.implicitReversedCap = Settings::ImplicitReversedCap::Sinus;
     CHECK(samples::distance(Evaluator().evaluate(model, harmonic)->surface.points, Evaluator().evaluate(model, harmonicSinus)->surface.points) == 0);
+  }
+}
+
+TEST_CASE("implicit parameters: the overlap of the caps of a reversed parabola, and the power of its distance") {
+  using Overlap = Settings::ImplicitReversedOverlap;
+  // The defaults are the library's: by the normals, 4.
+  CHECK(Settings().implicitReversedOverlap == Overlap::Normals);
+  CHECK(SurfGBS::InputParams().implicit_reversed_overlap == libcdgbs::SimpleDomain::ReversedOverlap::Normals);
+  CHECK(Settings().implicitDeltaPower == 4);
+  CHECK(SurfGBS::InputParams().implicit_reversed_delta_power == 4);
+  for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Settings::LocalParameters::Implicit;
+    const auto base = Evaluator().evaluate(model, settings);
+    REQUIRE(base->implicitParameters.has_value());
+    REQUIRE(base->implicitParameters->applied);
+    const double size = sizeOf(*base);
+    // Each setting gives the patch the library makes with its parameter.
+    struct Case {
+      const char* name;
+      void (*set)(Settings&);
+      void (*library)(SurfGBS::InputParams&);
+    };
+    const Case cases[] = {
+        {"overlap by quarters", [](Settings& s) { s.implicitReversedOverlap = Overlap::Quarters; },
+         [](SurfGBS::InputParams& p) { p.implicit_reversed_overlap = libcdgbs::SimpleDomain::ReversedOverlap::Quarters; }},
+        {"power 2", [](Settings& s) { s.implicitDeltaPower = 2; }, [](SurfGBS::InputParams& p) { p.implicit_reversed_delta_power = 2; }},
+        {"power 8", [](Settings& s) { s.implicitDeltaPower = 8; }, [](SurfGBS::InputParams& p) { p.implicit_reversed_delta_power = 8; }},
+        // (Beyond the range, and odd: the nearest of 2, 4, 6, 8, the even one above.)
+        {"power 11, taken as 8", [](Settings& s) { s.implicitDeltaPower = 11; }, [](SurfGBS::InputParams& p) { p.implicit_reversed_delta_power = 8; }},
+        {"power 5, taken as 6", [](Settings& s) { s.implicitDeltaPower = 5; }, [](SurfGBS::InputParams& p) { p.implicit_reversed_delta_power = 6; }},
+        {"the note's: sinus caps, by quarters, power 2",
+         [](Settings& s) {
+           s.implicitReversedCap = Settings::ImplicitReversedCap::Sinus;
+           s.implicitReversedOverlap = Overlap::Quarters;
+           s.implicitDeltaPower = 2;
+         },
+         [](SurfGBS::InputParams& p) {
+           p.implicit_reversed_cap = libcdgbs::SimpleDomain::ReversedCap::Sinus;
+           p.implicit_reversed_overlap = libcdgbs::SimpleDomain::ReversedOverlap::Quarters;
+           p.implicit_reversed_delta_power = 2;
+         }},
+    };
+    for (const Case& c : cases) {
+      INFO(std::string(c.name));
+      Settings changed = settings;
+      c.set(changed);
+      CHECK(changed != settings);
+      const auto e = Evaluator().evaluate(model, changed);
+      REQUIRE(e->implicitParameters.has_value());
+      CHECK(e->implicitParameters->applied);
+      SurfGBS::InputParams params;
+      params.implicit_parameters = true;
+      c.library(params);
+      const Reference expected = reference(samples::path(file), settings.resolution, params, {});
+      REQUIRE(e->surface.points.size() == expected.points.size());
+      CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+    }
+    // The power makes another patch (the caps of these sides reach into the domain).
+    Settings two = settings;
+    two.implicitDeltaPower = 2;
+    CHECK(samples::distance(Evaluator().evaluate(model, two)->surface.points, base->surface.points) > 1e-7 * size);
+    // Without reversed parabolas neither has anything to say.
+    Settings straight = settings, other = settings;
+    straight.simpleDomainMinReverseBulge = other.simpleDomainMinReverseBulge = Settings::kMaxMinBulge;
+    other.implicitReversedOverlap = Overlap::Quarters;
+    other.implicitDeltaPower = 2;
+    CHECK(samples::distance(Evaluator().evaluate(model, straight)->surface.points, Evaluator().evaluate(model, other)->surface.points) == 0);
   }
 }
 

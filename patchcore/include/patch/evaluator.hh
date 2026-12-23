@@ -270,6 +270,25 @@ struct Settings {
   /// distance on the tangent beyond the end.
   enum class ImplicitReversedCap { Blend, Sinus };
   ImplicitReversedCap implicitReversedCap = ImplicitReversedCap::Blend;
+  /// ... and where the caps of its two ends overlap, beyond the point where
+  /// the normals at the two ends meet (libcdgbs::SimpleDomain::
+  /// ReversedOverlap).  Normals: one blend of the two caps by the distances
+  /// past the two normals.  Quarters: the rule of the note, by the quarters
+  /// of the caps, which jumps along a normal beyond its crossing with the
+  /// tangent of the other end -- a zone node; with it a reversed parabola
+  /// that has a zone node in the domain is pulled towards its chord
+  /// (Evaluation::SimpleDomain::repairs), whatever the local parameters are.
+  enum class ImplicitReversedOverlap { Normals, Quarters };
+  ImplicitReversedOverlap implicitReversedOverlap = ImplicitReversedOverlap::Normals;
+  /// ... and the power p of that distance, (q^p + delta^p)^(1 / p), with q
+  /// the implicit equation over the length of its gradient and delta how far
+  /// the point is beyond the strip of the arc
+  /// (libcdgbs::SimpleDomain::ParameterOptions::reversed_delta_power).  2, 4,
+  /// 6 or 8 (other values: the nearest of these, an odd one the even one
+  /// above).  2 is the note's, with which the second derivative of the
+  /// distance jumps where delta sets in.
+  int implicitDeltaPower = 4;
+  static constexpr int kMinDeltaPower = 2, kMaxDeltaPower = 8;
   /// Implicit parameters: the distance from a straight side
   /// (libcdgbs::SimpleDomain::LineDistance).  true: Smooth, the distance
   /// from its line blended into the distance from its end beyond the end,
@@ -757,6 +776,11 @@ struct Evaluation {
     struct Repair {
       std::size_t side = 0;
       double lambda = 1.0;
+      /// Why: the arc passed behind the normal at one of its own ends
+      /// (always repaired); a zone node of it was in the domain (repaired
+      /// with ImplicitReversedOverlap::Quarters).
+      bool behindNormal = false;
+      bool zoneNode = false;
     };
     std::vector<Repair> repairs;
     /// A hole, in the order of the loops; `clockwise`: the way its side(s)

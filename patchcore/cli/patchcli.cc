@@ -87,6 +87,10 @@ const char* const kUsage =
     "  --sinus-caps         with --implicit alg or rad: beyond the ends of a parabola that bulges\n"
     "                       out of the domain, the caps of the note on such parabolas (default:\n"
     "                       blended into the distance from the end, as for the other sides)\n"
+    "  --quarter-overlap    ... where the caps of its two ends overlap, the rule of the note, by\n"
+    "                       quarters; a parabola with a zone node in the domain is then pulled\n"
+    "                       towards its chord (default: one blend by the two normals)\n"
+    "  --delta-power <p>    ... the power of its distance, 2 (the note's), 4, 6 or 8 (default 4)\n"
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
     "  --cut-fade <x>       with --implicit: the h-widths taken up gradually between 1 and\n"
     "                       1 - x, 0 ... 1 (default 0: off)\n"
@@ -261,6 +265,11 @@ int run(int argc, char** argv) {
     else if (arg == "--cut-fade-order") domain.implicitCutFadeOrder = int(number(value(), arg, 1, patch::Settings::kMaxBlendOrder, true));
     else if (arg == "--segment-distance") domain.implicitSmoothLines = false;
     else if (arg == "--sinus-caps") domain.implicitReversedCap = patch::Settings::ImplicitReversedCap::Sinus;
+    else if (arg == "--quarter-overlap") domain.implicitReversedOverlap = patch::Settings::ImplicitReversedOverlap::Quarters;
+    else if (arg == "--delta-power") {
+      const int power = int(number(value(), arg, patch::Settings::kMinDeltaPower, patch::Settings::kMaxDeltaPower));
+      domain.implicitDeltaPower = power + power % 2;
+    }
     else if (arg == "--angle-corners") domain.implicitCornerAngles = true;
     else if (arg == "--foot-s") footS = true;
     else if (arg == "--confocal-s") confocalS = true;
@@ -357,6 +366,8 @@ int run(int argc, char** argv) {
   settings.simpleDomain = simpleDomain;
   settings.simpleDomainMinBulge = domain.simpleDomainMinBulge;
   settings.simpleDomainMinReverseBulge = domain.simpleDomainMinReverseBulge;
+  // (With the simplified domain alone as well: it says whether zone nodes are repaired.)
+  settings.implicitReversedOverlap = domain.implicitReversedOverlap;
   settings.simpleDomainFit = domain.simpleDomainFit;
   settings.simpleDomainArcSamples = domain.simpleDomainArcSamples;
   settings.arcLengthSampling = domain.arcLengthSampling;
@@ -388,6 +399,7 @@ int run(int argc, char** argv) {
     settings.implicitCutFadeOrder = domain.implicitCutFadeOrder;
     settings.implicitSmoothLines = domain.implicitSmoothLines;
     settings.implicitReversedCap = domain.implicitReversedCap;
+    settings.implicitDeltaPower = domain.implicitDeltaPower;
     settings.implicitArcLength = domain.implicitArcLength;
     settings.implicitBlendPower = domain.implicitBlendPower;
     settings.implicitFootSoftness = footSoftness;

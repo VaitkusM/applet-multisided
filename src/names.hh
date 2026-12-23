@@ -199,6 +199,10 @@ inline constexpr std::array kReversedCapNames{
     Name{"Blended", "blend"},
     Name{"Sinus", "sinus"},
 };
+inline constexpr std::array kReversedOverlapNames{
+    Name{"By the normals", "normals"},
+    Name{"By quarters (note)", "quarters"},
+};
 // What the implicit s of a side of the perimeter is.
 inline constexpr std::array kImplicitSNames{
     Name{"Blended", "blended"},

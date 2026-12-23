@@ -379,26 +379,39 @@ control point or control vector with its coordinates.
   2026). For the implicit local parameters a parabola that bulges out of
   the domain has a distance of its own, since the usual ones are not made
   for the hollow of an arc: the implicit equation over the length of its
-  gradient, which needs no fitted scale, with a term that keeps it from
-  vanishing on the parabola continued beyond its ends. Beyond an end of the
-  arc it is, by *Reversed caps* in the Parameters tab
-  (`implicitReversedCap`), *Blended* into the distance from the end as for
-  every other side (the default), or the *Sinus* cap of the note, which has
-  about 0.54 of that distance on the tangent beyond the end and makes the
-  `s` of the neighbouring sides stall more. Such a side always keeps the
-  blended `s`, whichever *s parameter* is chosen. The distance has a
-  condition: where the normal at one end of the arc meets the tangent at
-  the other (a *zone node*) it has two values prescribed, so neither point
-  may be in the domain. A reversed parabola that fails this is **pulled
-  towards its chord** — as far as it must be and no farther, by bisection —
-  whether it was fitted or set by hand, and a note in the Messages says
-  which side and by how much (`simplifiedDomain.repairs` of `patch.info`;
-  `lambda` is the factor by which the middle of the arc keeps its distance
-  from the middle of the chord). *Reversed from* in the Domain tab
-  (`simpleDomainMinReverseBulge`, 0.01 by default) is how far a side must
-  curve out, as a fraction of its chord, to become one; at 2 none does, as
-  before there were reversed parabolas. See `doc/domain.md` and
-  `doc/local-parameters.md` of libcdgbs.
+  gradient, `q`, which needs no fitted scale, with a term `delta` that keeps
+  it from vanishing on the parabola continued beyond its ends:
+  `(q^p + delta^p)^(1/p)`. Three choices in the Parameters tab:
+  - *Reversed caps* (`implicitReversedCap`): beyond an end of the arc the
+    distance is *Blended* into the distance from the end as for every other
+    side (the default), or has the *Sinus* cap of the note, which has about
+    0.54 of that distance on the tangent beyond the end and makes the `s` of
+    the neighbouring sides stall more.
+  - *Reversed overlap* (`implicitReversedOverlap`): where the caps of the two
+    ends overlap, beyond the point where the two normals meet, the two are
+    blended *By the normals* (the default), which has no jump anywhere, or
+    *By quarters*, the rule of the note. That one jumps along the normal of
+    one end beyond its crossing with the tangent of the other (a *zone
+    node*), so with it neither crossing may be in the domain.
+  - *Reversed power* (`implicitDeltaPower`): `p`, 4 by default. With 2, the
+    note's, the second derivative of the distance jumps across the two lines
+    along the axis of the parabola through the ends of the arc.
+
+  The note's own distance is *Sinus*, *By quarters* and 2. Such a side
+  always keeps the blended `s`, whichever *s parameter* is chosen.
+
+  A reversed parabola is **pulled towards its chord** — as far as it must be
+  and no farther, by bisection, whether it was fitted or set by hand — in two
+  cases: if it turns so far that part of it lies behind the normal at one of
+  its own ends, where its distance would take it to be beyond the end of the
+  arc (always); and, with *By quarters*, if it has a zone node in the domain.
+  A note in the Messages says which side, by how much and why
+  (`simplifiedDomain.repairs` of `patch.info`; `lambda` is the factor by
+  which the middle of the arc keeps its distance from the middle of the
+  chord). *Reversed from* in the Domain tab (`simpleDomainMinReverseBulge`,
+  0.01 by default) is how far a side must curve out, as a fraction of its
+  chord, to become a reversed parabola; at 2 none does, as before there were
+  any. See `doc/domain.md` and `doc/local-parameters.md` of libcdgbs.
 - **The simplified domain set by hand** (*Edit* in the Domain window, or *Edit by hand* in the Domain tab, while
   the domain is the simplified one). The lines, parabolas and circles get
   handles in the domain view, and **Shift-drag** moves one (a plain drag

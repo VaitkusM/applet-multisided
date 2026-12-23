@@ -1173,6 +1173,28 @@ void Multisided::parametersTab() {
                           "sin(alpha) from the normal instead of alpha. On the tangent beyond the end that is\n"
                           "about 0.54 of the distance from the end, which makes the s of the neighbouring\n"
                           "sides stall more.");
+    static const std::vector<patch::Settings::ImplicitReversedOverlap> kOverlaps{patch::Settings::ImplicitReversedOverlap::Normals,
+                                                                                 patch::Settings::ImplicitReversedOverlap::Quarters};
+    changed |= combo("Reversed overlap", settings_.implicitReversedOverlap, kOverlaps, kReversedOverlapNames);
+    ImGui::SetItemTooltip("The distance from a reversed parabola where the caps of its two ends overlap: beyond\n"
+                          "the point where the normals at the two ends meet.\n"
+                          "By the normals (the default): one blend of the two caps, by the distances past the two\n"
+                          "normals. No jump anywhere.\n"
+                          "By quarters: the rule of the note, by the quarters of the caps. Along the normal of\n"
+                          "one end, beyond its crossing with the tangent of the other (a zone node), it jumps;\n"
+                          "so with it a parabola that has a zone node in the domain is pulled towards its chord,\n"
+                          "with a note (Messages) -- as far as needed, which leaves the node on the boundary.");
+    changed |= ImGui::SliderInt("Reversed power", &settings_.implicitDeltaPower, patch::Settings::kMinDeltaPower, patch::Settings::kMaxDeltaPower,
+                                "%d", ImGuiSliderFlags_AlwaysClamp);
+    // (Even: an odd one counts as the even one above it, and is shown as that.)
+    settings_.implicitDeltaPower += settings_.implicitDeltaPower % 2;
+    ImGui::SetItemTooltip("The power p of the distance from a reversed parabola, (q^p + delta^p)^(1/p): q is its\n"
+                          "implicit equation over the length of its gradient, delta how far the point is beyond\n"
+                          "the strip between the two ends of the arc, across the axis of the parabola -- what keeps\n"
+                          "the distance from vanishing on the parabola continued. 2, 4, 6 or 8; 4 by default.\n"
+                          "2 is the note's: the second derivative of the distance then jumps across the two lines\n"
+                          "along the axis through the ends of the arc. With p it is p - 1 times continuously\n"
+                          "differentiable there.");
     changed |= ImGui::Checkbox("Smooth line distance", &settings_.implicitSmoothLines);
     ImGui::SetItemTooltip("The distance from a straight side: from its line, blended into the distance from its\n"
                           "end beyond the end; twice continuously differentiable. Off: the Euclidean distance from\n"

@@ -582,7 +582,7 @@ public:
         notes << "Side " << repair.side << " of the simplified domain, a parabola that bulges out of the domain, was ";
         if (repair.lambda > 0) notes << "pulled towards its chord (lambda = " << repair.lambda << ")";
         else notes << "made its chord";
-        notes << ": a zone node of its distance was in the domain.\n";
+        notes << (repair.behindNormal ? ": it passed behind the normal at one of its ends.\n" : ": a zone node of its distance was in the domain.\n");
       }
     }
     result.implicitParameters = frame_->implicitParameters;
@@ -688,6 +688,10 @@ private:
           given.holes.push_back({Eigen::Vector3d(hole.center.x(), hole.center.y(), 0.0), hole.radius});
         surf->simple_domain_given = std::move(given);
       }
+      // (Before the domain is simplified: with the overlap of the note, zone nodes are repaired.)
+      surf->implicit_reversed_overlap = settings.implicitReversedOverlap == Settings::ImplicitReversedOverlap::Quarters
+                                            ? libcdgbs::SimpleDomain::ReversedOverlap::Quarters
+                                            : libcdgbs::SimpleDomain::ReversedOverlap::Normals;
       simple->applied = surf->simplify_domain(&simple->problem);
       // (Curves that were given and cannot be used are an error, not a reason to go on with
       // the curved domain: who set them wants to know, and keep what there was.)
@@ -702,7 +706,8 @@ private:
         }
         for (const auto& hole : surf->simple_domain_shape.holes)
           simple->holes.push_back({af::Vec2(hole.center.x(), hole.center.y()), hole.radius, hole.turn < 0});
-        for (const auto& repair : surf->simple_domain_shape.repairs) simple->repairs.push_back({repair.side, repair.lambda});
+        for (const auto& repair : surf->simple_domain_shape.repairs)
+          simple->repairs.push_back({repair.side, repair.lambda, repair.behind_normal, repair.zone_node});
       }
     }
     setHWidths(*surf, settings);
@@ -732,6 +737,7 @@ private:
       surf->implicit_reversed_cap = settings.implicitReversedCap == Settings::ImplicitReversedCap::Sinus
                                         ? libcdgbs::SimpleDomain::ReversedCap::Sinus
                                         : libcdgbs::SimpleDomain::ReversedCap::Blend;
+      surf->implicit_reversed_delta_power = std::clamp(settings.implicitDeltaPower, Settings::kMinDeltaPower, Settings::kMaxDeltaPower);
       surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);
       surf->implicit_cut_fade = std::clamp(settings.implicitCutFade, 0.0, 1.0);
       surf->implicit_angle_weighted_corners = settings.implicitCornerAngles;

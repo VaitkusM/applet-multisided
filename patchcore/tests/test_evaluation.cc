@@ -989,8 +989,12 @@ TEST_CASE("the simplified domain set by hand: Settings::simpleDomainShape") {
         } else {
           CHECK(r->simpleDomain->repairs[0].side == inward);
           CHECK(r->simpleDomain->repairs[0].lambda < 1.0);
+          // (By default only for an arc that passes behind the normal at one of its ends.)
+          CHECK(r->simpleDomain->repairs[0].behindNormal);
+          CHECK_FALSE(r->simpleDomain->repairs[0].zoneNode);
           CHECK(side_r.points[1] != s.points[1]);
           CHECK(r->warning.find("of the simplified domain, a parabola that bulges out") != std::string::npos);
+          CHECK(r->warning.find("behind the normal") != std::string::npos);
         }
         if (implicit) {
           REQUIRE(r->implicitParameters.has_value());
