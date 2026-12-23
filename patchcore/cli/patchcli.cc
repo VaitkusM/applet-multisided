@@ -63,6 +63,8 @@ const char* const kUsage =
 
     "  --min-bulge <x>      with --simple-domain or --implicit: a side becomes a parabola if\n"
     "                       it curves in by this fraction of its chord, 0 ... 2 (default 0.1)\n"
+    "  --min-reverse-bulge <x>  ... and a reversed parabola if it curves out of the domain\n"
+    "                       by this fraction, 0 ... 2 (default 0.01)\n"
     "  --no-arclength       the patches over the curved domain: the samples of the boundary\n"
     "                       by the parameter of the curves (default: by arc length)\n"
     "  --uniform-holes      ... the holes sampled by the parameter of their curves, as many\n"
@@ -82,6 +84,9 @@ const char* const kUsage =
     "                       with the distance from a parabola measured this way\n"
     "  --segment-distance   with --implicit: the distance from a straight side is the Euclidean\n"
     "                       one from the segment (default: the smooth one, twice differentiable)\n"
+    "  --sinus-caps         with --implicit alg or rad: beyond the ends of a parabola that bulges\n"
+    "                       out of the domain, the caps of the note on such parabolas (default:\n"
+    "                       blended into the distance from the end, as for the other sides)\n"
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
     "  --cut-fade <x>       with --implicit: the h-widths taken up gradually between 1 and\n"
     "                       1 - x, 0 ... 1 (default 0: off)\n"
@@ -226,6 +231,7 @@ int run(int argc, char** argv) {
     else if (arg == "--merge-angle") mergeAngle = number(value(), arg, 0.0, patch::kMaxMergeAngle);
     else if (arg == "--implicit") implicit = value();
     else if (arg == "--min-bulge") domain.simpleDomainMinBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
+    else if (arg == "--min-reverse-bulge") domain.simpleDomainMinReverseBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
     else if (arg == "--no-arclength") domain.arcLengthSampling = false;
     else if (arg == "--uniform-holes") domain.uniformHoleSampling = true;
     else if (arg == "--holes") {
@@ -254,6 +260,7 @@ int run(int argc, char** argv) {
     else if (arg == "--parabola-order") domain.implicitParabolaOrder = int(number(value(), arg, 1, patch::Settings::kMaxBlendOrder, true));
     else if (arg == "--cut-fade-order") domain.implicitCutFadeOrder = int(number(value(), arg, 1, patch::Settings::kMaxBlendOrder, true));
     else if (arg == "--segment-distance") domain.implicitSmoothLines = false;
+    else if (arg == "--sinus-caps") domain.implicitReversedCap = patch::Settings::ImplicitReversedCap::Sinus;
     else if (arg == "--angle-corners") domain.implicitCornerAngles = true;
     else if (arg == "--foot-s") footS = true;
     else if (arg == "--confocal-s") confocalS = true;
@@ -349,6 +356,7 @@ int run(int argc, char** argv) {
                                           : patch::HWidths::Automatic;
   settings.simpleDomain = simpleDomain;
   settings.simpleDomainMinBulge = domain.simpleDomainMinBulge;
+  settings.simpleDomainMinReverseBulge = domain.simpleDomainMinReverseBulge;
   settings.simpleDomainFit = domain.simpleDomainFit;
   settings.simpleDomainArcSamples = domain.simpleDomainArcSamples;
   settings.arcLengthSampling = domain.arcLengthSampling;
@@ -379,6 +387,7 @@ int run(int argc, char** argv) {
     settings.implicitParabolaOrder = domain.implicitParabolaOrder;
     settings.implicitCutFadeOrder = domain.implicitCutFadeOrder;
     settings.implicitSmoothLines = domain.implicitSmoothLines;
+    settings.implicitReversedCap = domain.implicitReversedCap;
     settings.implicitArcLength = domain.implicitArcLength;
     settings.implicitBlendPower = domain.implicitBlendPower;
     settings.implicitFootSoftness = footSoftness;

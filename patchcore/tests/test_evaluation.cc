@@ -727,7 +727,8 @@ TEST_CASE("h-widths: manual values are clamped, kept by interior updates and par
 TEST_CASE("the simplified domain: straight lines, parabolas and circles in place of the curved one") {
   // (Which sides curve into the domain by enough is a property of the models.)
   const std::map<std::string, std::array<std::size_t, 2>> expected{
-      {"DoubleVB.gbs", {4, 0}}, {"threeloops.mlp", {0, 2}}, {"VShape_hole.mgbs", {1, 1}}, {"patch-1.mgbs", {0, 0}}};
+      // (Parabolas: with the reversed ones -- 3 of DoubleVB's, 3 of VShape_hole's, all of patch-1's.)
+      {"DoubleVB.gbs", {7, 0}}, {"threeloops.mlp", {0, 2}}, {"VShape_hole.mgbs", {4, 1}}, {"patch-1.mgbs", {4, 0}}};
   int simplified = 0;
   for (const auto& sample : samples::kSamples) {
     if (std::find(sample.types.begin(), sample.types.end(), PatchType::CurvedDomainGBS) == sample.types.end()) continue;
@@ -786,11 +787,15 @@ TEST_CASE("the simplified domain: straight lines, parabolas and circles in place
             const af::Vec2 q = (1 - u) * (1 - u) * curve.points[0] + 2 * u * (1 - u) * curve.points[1] + u * u * curve.points[2];
             off = std::max(off, (polyline[k] - q).norm());
           }
+          CHECK((!curve.reversed || curve.parabola));
           if (curve.parabola) {
             // Into the domain: the middle control point is on the inner side of
-            // the chord (the perimeter runs counter-clockwise).
+            // the chord (the perimeter runs counter-clockwise), by the threshold at least.
+            // A reversed one: on the outer side, by its own threshold.
             const af::Vec2 chord = curve.points[2] - curve.points[0], to = curve.points[1] - curve.points[0];
-            CHECK(chord.x() * to.y() - chord.y() * to.x() >= 0.1 * chord.squaredNorm() * (1 - 1e-9));
+            const double bulge = chord.x() * to.y() - chord.y() * to.x();
+            if (curve.reversed) CHECK(-bulge >= 0.01 * chord.squaredNorm() * (1 - 1e-9));
+            else CHECK(bulge >= 0.1 * chord.squaredNorm() * (1 - 1e-9));
           }
         } else {
           const auto& circle = simple.holes[std::size_t(loop - 1)];
@@ -960,13 +965,39 @@ TEST_CASE("the simplified domain set by hand: Settings::simpleDomainShape") {
       bad = edited;
       bad.simpleDomainShape->sides[side].points[0] += af::Vec2(1e-7, 0);
       refused(bad, "does not end where");
-      bad = edited;
       {
-        // (Mirrored in its chord: curving away from the domain.)
-        auto& s = bad.simpleDomainShape->sides[curved];
+        // A parabola that curves away from the domain (this one mirrored in the middle of its
+        // chord) is a reversed one: taken as it is, unless its distance would have a zone node
+        // in the domain -- then it is pulled towards its chord, and the evaluation says so.
+        // (Of a parabola that curves in.)
+        std::size_t inward = 0;
+        while (inward < n && !(e->simpleDomain->sides[inward].parabola && !e->simpleDomain->sides[inward].reversed)) ++inward;
+        REQUIRE(inward < n);
+        Settings turned = edited;
+        auto& s = turned.simpleDomainShape->sides[inward];
         s.points[1] = s.points[0] + s.points[2] - s.points[1];
+        const auto r = evaluator.evaluate(model, turned);
+        REQUIRE(r->simpleDomain.has_value());
+        REQUIRE(r->simpleDomain->applied);
+        const auto& side_r = r->simpleDomain->sides[inward];
+        CHECK(std::isfinite(double(r->surface.points[0].x())));
+        if (r->simpleDomain->repairs.empty()) {
+          CHECK(side_r.parabola);
+          CHECK(side_r.reversed);
+          CHECK(side_r.points[1] == s.points[1]);
+          CHECK(r->warning.find("pulled towards its chord") == std::string::npos);
+        } else {
+          CHECK(r->simpleDomain->repairs[0].side == inward);
+          CHECK(r->simpleDomain->repairs[0].lambda < 1.0);
+          CHECK(side_r.points[1] != s.points[1]);
+          CHECK(r->warning.find("of the simplified domain, a parabola that bulges out") != std::string::npos);
+        }
+        if (implicit) {
+          REQUIRE(r->implicitParameters.has_value());
+          CHECK(r->implicitParameters->applied);
+        }
+        CHECK(samples::distance(evaluator.evaluate(model, edited)->surface.points, e->surface.points) == 0);
       }
-      refused(bad, "domain's side");
       bad = edited;
       bad.simpleDomainShape->sides[curved].points[1].x() = std::nan("");
       refused(bad, "not finite");
@@ -1168,7 +1199,9 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
     const auto& sides = simple->simpleDomain->sides;
     const bool parabolas = std::any_of(sides.begin(), sides.end(), [](const auto& side) { return side.parabola; });
     CHECK((samples::distance(surfaces[0], surfaces[1]) > 0) == parabolas);
-    CHECK((samples::distance(surfaces[1], surfaces[2]) > 0) == parabolas);
+    // (A reversed parabola has one distance for the algebraic and the radial choice.)
+    const bool inward = std::any_of(sides.begin(), sides.end(), [](const auto& side) { return side.parabola && !side.reversed; });
+    CHECK((samples::distance(surfaces[1], surfaces[2]) > 0) == inward);
 
     // Pullback: only where a side has an h-width below 1 and sides beyond
     // its neighbours, and not without h-widths.
@@ -1316,7 +1349,9 @@ TEST_CASE("implicit local parameters: the foot point parameter as s") {
               worstBlended = std::max(worstBlended, std::abs(double(sb[v]) - u));
             }
         CHECK(found >= own.size());
-        CHECK(worst < 1e-12);
+        // (A reversed parabola keeps the blended s.)
+        REQUIRE(e->simpleDomain.has_value());
+        if (!e->simpleDomain->sides[std::size_t(i)].reversed) CHECK(worst < 1e-12);
         (void)worstBlended;
         // On the two neighbours it is the blended s: 0 and 1.
         const int n = e->sides(0);
@@ -1327,12 +1362,15 @@ TEST_CASE("implicit local parameters: the foot point parameter as s") {
               if (e->domain[v] == other[k]) REQUIRE(std::abs(s[v] - sb[v]) < 1e-12);
         }
       }
-      CHECK(changed > 1e-3);
-      CHECK(samples::distance(e->surface.points, b->surface.points) > 0);
+      // (Where the perimeter is not all reversed parabolas, which keep the blended s.)
+      const auto& curves = e->simpleDomain->sides;
+      const bool foots = std::any_of(curves.begin(), curves.end(), [](const auto& side) { return !side.reversed; });
+      CHECK((changed > 1e-3) == foots);
+      CHECK((samples::distance(e->surface.points, b->surface.points) > 0) == foots);
       // The softness counts, and is kept within its range.
       Settings hard = footSettings;
       hard.implicitFootSoftness = 0.0;
-      CHECK(samples::distance(fresh(model, hard)->surface.points, e->surface.points) > 0);
+      CHECK((samples::distance(fresh(model, hard)->surface.points, e->surface.points) > 0) == foots);
       Settings beyond = footSettings, most = footSettings;
       beyond.implicitFootSoftness = 7.0;
       most.implicitFootSoftness = Settings::kMaxFootSoftness;
@@ -1352,7 +1390,11 @@ TEST_CASE("implicit local parameters: the foot point parameter as s") {
       REQUIRE(o->implicitParameters.has_value());
       CHECK(o->implicitParameters->applied);
       checkEvaluation(model, other, *o);
-      CHECK(samples::distance(o->surface.points, b->surface.points) > 0);
+      // (Unless every side of the perimeter is a reversed parabola: those keep the blended s.)
+      REQUIRE(o->simpleDomain.has_value());
+      const auto& curves = o->simpleDomain->sides;
+      const bool foots = std::any_of(curves.begin(), curves.end(), [](const auto& side) { return !side.reversed; });
+      CHECK((samples::distance(o->surface.points, b->surface.points) > 0) == foots);
     }
   }
   CHECK(tried == 3 * 9);

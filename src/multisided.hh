@@ -233,25 +233,14 @@ private:
   bool domainEditable() const {
     return hasPatch_ && evaluation_ && isCurvedDomain() && evaluation_->simpleDomain && evaluation_->simpleDomain->applied;
   }
-  // The curves of the simplified domain on screen as a setting: those set by hand, or the
-  // fitted ones, which is what an edit starts from.  (domainEditable().)
+  // The curves of the simplified domain on screen as a setting: fitted or set by hand, as
+  // they are in use -- a parabola that bulges out may have been pulled towards its chord
+  // (Evaluation::SimpleDomain::repairs).  What an edit starts from.  (domainEditable().)
   patch::Settings::SimpleDomainShape domainShape() const {
-    if (shown_.simpleDomainShape) return *shown_.simpleDomainShape;
     patch::Settings::SimpleDomainShape shape;
     for (const auto& side : evaluation_->simpleDomain->sides) shape.sides.push_back({side.parabola, side.points});
     for (const auto& hole : evaluation_->simpleDomain->holes) shape.holes.push_back({hole.center, hole.radius});
     return shape;
-  }
-  // +1 if the domain is to the left of its perimeter (it runs counter-clockwise), else -1.
-  double domainInward() const {
-    double area = 0.0;
-    const std::size_t sides = evaluation_->simpleDomain ? evaluation_->simpleDomain->sides.size() : 0;
-    for (std::size_t side = 0; side < sides && side < evaluation_->outline.size(); ++side) {
-      const auto& points = evaluation_->outline[side];
-      for (std::size_t i = 0; i + 1 < points.size(); ++i)
-        area += 0.5 * (points[i].x() * points[i + 1].y() - points[i].y() * points[i + 1].x());
-    }
-    return area >= 0 ? 1.0 : -1.0;
   }
   // The handles of those curves: per side of the perimeter the corner it begins at and its
   // middle control point (of a straight side: the middle of the side), per hole the centre
@@ -274,8 +263,8 @@ private:
   }
   // Move one of them to `to` and evaluate the patch (`quick`: coarsely, as a step of a drag).
   // A corner takes the ends of its two sides along.  The middle point of a side makes it a
-  // parabola where it is on the domain's side of the chord, and the straight line where it is
-  // on the chord or beyond: a side does not curve away from the domain (as in a fitted one).
+  // parabola -- on the far side of the chord from the domain a reversed one -- and the
+  // straight line where it is on the chord.
   // False, with the domain as it was and the reason in error_, if the curves would not bound
   // a domain.
   bool moveDomainHandle(DomainHandle::Kind kind, std::size_t index, const af::Vec2& to, bool quick) {
@@ -303,9 +292,10 @@ private:
         const double length = chord.norm();
         if (!(length > 0)) return false;
         const af::Vec2 normal(-chord.y() / length, chord.x() / length);
-        // (Within a thousandth of the chord of it: the line.  A parabola that flat is none to
-        // the eye, and its distances are those of a line with worse numbers.)
-        side.parabola = domainInward() * (to - side.points[0]).dot(normal) > 1e-3 * length;
+        // (Within a hundredth of the chord of it, either way: the line -- what the hand can
+        // do to put the point back on the chord, and the threshold below which a fitted side
+        // that curves out is a line too.)
+        side.parabola = std::abs((to - side.points[0]).dot(normal)) > 1e-2 * length;
         side.points[1] = to;
         straighten(index);
         break;
@@ -542,6 +532,15 @@ private:
       return false;
     }
     staleBackend_ = false;
+    // Curves set by hand of which a parabola had to be pulled towards its chord: the setting
+    // is what they have become (the note on it is among the notes of this evaluation).
+    if (settings_.simpleDomainShape && evaluation_->simpleDomain && evaluation_->simpleDomain->applied &&
+        !evaluation_->simpleDomain->repairs.empty()) {
+      patch::Settings::SimpleDomainShape repaired;
+      for (const auto& side : evaluation_->simpleDomain->sides) repaired.sides.push_back({side.parabola, side.points});
+      for (const auto& hole : evaluation_->simpleDomain->holes) repaired.holes.push_back({hole.center, hole.radius});
+      settings_.simpleDomainShape = std::move(repaired);
+    }
     shown_ = settings_;
     rememberConstraints();
     // (Where a drag goes back to if it ends where the patch cannot be evaluated, see

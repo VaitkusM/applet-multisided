@@ -180,10 +180,10 @@ Returns:
   hWidthAngle, hWidthRatio, baseRefinedMu, displacement: as patch.set takes them
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
-  simpleDomain, localParameters, implicitDistance, implicitSmoothLines, implicitPullback, implicitCutFade, implicitCornerAngles, implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, implicitShepardPower, implicitReparameterization, implicitDeviationThreshold, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
+  simpleDomain, localParameters, implicitDistance, implicitReversedCap, implicitSmoothLines, implicitPullback, implicitCutFade, implicitCornerAngles, implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, implicitShepardPower, implicitReparameterization, implicitDeviationThreshold, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
   implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones), problem (why, if they are the harmonic ones) and sideDeviations (with implicitS "confocalBezier" or "confocalShepard": per side of the perimeter, how far its blended s is from the side's own parameter on the side; the sides above implicitDeviationThreshold have the confocal parameter mixed in; empty otherwise) and sideSplines (with implicitReparameterization: per side of the perimeter, applied - whether its s is re-parameterized - and residual - how far the result is, at worst, from the parameter wanted at the samples of the side; empty otherwise)
-  simpleDomainMinBulge, arcLengthSampling, uniformHoleSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
-  simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), given (true: its curves were set by hand, see patch.set's simpleDomainShape), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
+  simpleDomainMinBulge, simpleDomainMinReverseBulge, arcLengthSampling, uniformHoleSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
+  simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), given (true: its curves were set by hand, see patch.set's simpleDomainShape), sides (per side of the perimeter its type, "line" or "parabola", points: the two ends of the line or the three Bezier control points of the parabola, in the domain, and reversed: true for a parabola that bulges out of the domain), repairs (the reversed parabolas that were pulled towards their chords, because their distance would have had a zone node in the domain: side and lambda, the factor by which the arc's middle point keeps its distance from the middle of the chord; sides has them as repaired) and holes (per hole the center, the radius and whether it runs clockwise)
   domainEdit: object - on (the simplified domain is being edited in the Domain window, patch.show) and handles: while it is, for each handle its kind ("corner": where a side of the perimeter begins; "middle": the middle control point of a side, or the middle of a straight one; "center" and "radius": the centre of a hole and a point of its circle), index (the side, or the hole), position ([x, y] in the domain) and pixel ([x, y] in the window, where Shift-drag takes it)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
   medialTemplate: object with depth, ofPatch, views, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, where it is drawn (a list of "3d", "2d"), and how much is drawn
@@ -241,6 +241,7 @@ Returns:
         r["deformValues"] = evaluation_->deformValues;  // in effect, per side (0.5: not deformed)
         r["simpleDomain"] = settings_.simpleDomain;
         r["simpleDomainMinBulge"] = settings_.simpleDomainMinBulge;
+        r["simpleDomainMinReverseBulge"] = settings_.simpleDomainMinReverseBulge;
         r["arcLengthSampling"] = settings_.arcLengthSampling;
         r["uniformHoleSampling"] = settings_.uniformHoleSampling;
         r["holePlacement"] = kHolePlacementNames[std::size_t(settings_.holePlacement)].key;
@@ -256,6 +257,7 @@ Returns:
         r["meshAreaFactor"] = settings_.meshAreaFactor;
         r["localParameters"] = kLocalParameterNames[std::size_t(settings_.localParameters)].key;
         r["implicitDistance"] = kImplicitDistanceNames[std::size_t(settings_.implicitDistance)].key;
+        r["implicitReversedCap"] = kReversedCapNames[std::size_t(settings_.implicitReversedCap)].key;
         r["implicitSmoothLines"] = settings_.implicitSmoothLines;
         r["implicitPullback"] = settings_.implicitPullback;
         r["implicitS"] = kImplicitSNames[std::size_t(settings_.implicitS)].key;
@@ -290,8 +292,10 @@ Returns:
             af::Json points = af::Json::array();
             for (std::size_t k = 0; k < 3; ++k)
               if (side.parabola || k != 1) points.push_back({side.points[k].x(), side.points[k].y()});
-            s["sides"].push_back({{"type", side.parabola ? "parabola" : "line"}, {"points", points}});
+            s["sides"].push_back({{"type", side.parabola ? "parabola" : "line"}, {"points", points}, {"reversed", side.reversed}});
           }
+          s["repairs"] = af::Json::array();
+          for (const auto& repair : simple->repairs) s["repairs"].push_back({{"side", repair.side}, {"lambda", repair.lambda}});
           s["holes"] = af::Json::array();
           for (const auto& hole : simple->holes)
             s["holes"].push_back({{"center", {hole.center.x(), hole.center.y()}},
@@ -382,6 +386,7 @@ Arguments (all optional):
   compatibleDerivatives: true or false - likewise: the end of the second row of each of the two sides at a corner is put on the control point next to the corner of the other's boundary curve, as in one control net (for equal degrees; in proportion otherwise; over the end knot span of a side of several spans), so that the cross-derivative of each is the derivative of the other's curve (default false). This changes how far the ribbons reach at the corner. Equal twists only describe one surface where the derivatives agree
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
   simpleDomainMinBulge: number from 0 to 2 - simplified domain: a side becomes a parabola if it curves into the domain by at least this fraction of its chord, else the straight line between its ends (default 0.1). The measure is the distance of the parabola's middle control point from the chord, twice as far as the arc itself departs: a side as round as a half circle has about 1
+  simpleDomainMinReverseBulge: number from 0 to 2 - simplified domain: a side that curves out of the domain by at least this fraction of its chord becomes a reversed parabola, else the straight line (default 0.01); such a parabola is pulled towards its chord where its distance would have a zone node in the domain (patch.info's simplifiedDomain.repairs)
   arcLengthSampling: true or false - curved domain: the samples of a side of the boundary evenly by arc length (default true), or by the parameter of its curve
   uniformHoleSampling: true or false - curved domain with holes: the holes sampled evenly in the parameter of their curves, whatever arcLengthSampling is, with as many samples on every side of a hole (default false). With the implicit local parameters the s of a hole is then the angle around it itself; without, that angle is mapped piecewise linearly between the samples, which leaves a faint crease in the patch on the ray through each
   holePlacement: "projected", "scaled" or "fitted" - curved domain with holes: the holes where they project onto the patch of the perimeter (libcdgbs's own default), that shrunk about their centres by holeScale, or each shifted and scaled by a fit that brings the distances in the domain between the hole and the other loops, and across the hole, near those measured in space (the default here)
@@ -390,7 +395,8 @@ Arguments (all optional):
   meshMinAngle: number from 0 to 33 - curved domain: the smallest angle of the triangles of its mesh, in degrees (default 25; 0: no bound). The samples of the boundary stay as they are, so triangles at the boundary may be worse
   meshAreaFactor: number from 0.05 to 20 - curved domain: the largest area of a triangle of its mesh, as a multiple of the equilateral triangle whose edge is the edge length of the boundary (default 1; above the interior is coarser than the boundary, below finer)
   localParameters: "harmonic" or "implicit" - curved domain: the local parameters solved for on the mesh (default), or in closed form from the distances to the curves of the simplified domain, which is then used whatever simpleDomain says; see patch.info's implicitParameters
-  implicitDistance: "euclidean", "algebraic" or "radial" - for "implicit": how the distance from a parabolic side is measured (default "radial")
+  implicitDistance: "euclidean", "algebraic" or "radial" - for "implicit": how the distance from a parabolic side is measured (default "radial"). A reversed parabola (one that bulges out of the domain, see simpleDomainMinReverseBulge) has a distance of its own with "algebraic" and "radial": the implicit equation over the length of its gradient
+  implicitReversedCap: "blend" or "sinus" - for "implicit": that distance beyond an end of a reversed parabola: blended into the distance from the end, as beyond the ends of the other sides (default), or the caps of the note on such parabolas (about 0.54 of that distance on the tangent beyond the end)
   implicitSmoothLines: true or false - for "implicit": the distance from a straight side. true (default): the distance from its line, blended into the distance from its end beyond the end, twice continuously differentiable. false: the Euclidean distance from the segment, with which the curvature of the patch jumps along the perpendiculars through the ends of the side
   implicitPullback: number from 0 to 10 - for "implicit", on sides with an h-width below 1: how much nearer the sides beyond the two neighbours count with the distance from the side (default 2; 0: not at all); not the drawback of the blend functions
   implicitCutFade: number from 0 to 1 - for "implicit": the h-widths taken up gradually, so that h does not jump when a width drops just below 1 (where the neighbour is cut, the piece cut off counts as a side of its own, and the pullback sets in): both come in smoothly over the widths from 1 down to 1 - implicitCutFade, and widths below that are as without (default 0: off)
@@ -462,6 +468,8 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           next.displacement = args.value("displacement", next.displacement);
           next.simpleDomain = args.value("simpleDomain", next.simpleDomain);
           next.simpleDomainMinBulge = std::clamp(args.value("simpleDomainMinBulge", next.simpleDomainMinBulge), 0.0, kMaxMinBulge);
+          next.simpleDomainMinReverseBulge =
+              std::clamp(args.value("simpleDomainMinReverseBulge", next.simpleDomainMinReverseBulge), 0.0, kMaxMinBulge);
           next.arcLengthSampling = args.value("arcLengthSampling", next.arcLengthSampling);
           next.uniformHoleSampling = args.value("uniformHoleSampling", next.uniformHoleSampling);
           if (args.contains("holePlacement"))
@@ -494,6 +502,9 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           if (args.contains("implicitDistance"))
             next.implicitDistance = parse<patch::Settings::ImplicitDistance>(args["implicitDistance"], kImplicitDistanceNames,
                                                                              "distance");
+          if (args.contains("implicitReversedCap"))
+            next.implicitReversedCap = parse<patch::Settings::ImplicitReversedCap>(args["implicitReversedCap"], kReversedCapNames,
+                                                                                   "cap of a reversed parabola");
           next.implicitSmoothLines = args.value("implicitSmoothLines", next.implicitSmoothLines);
           next.implicitPullback =
               std::clamp(args.value("implicitPullback", next.implicitPullback), kMinImplicitPullback, kMaxImplicitPullback);

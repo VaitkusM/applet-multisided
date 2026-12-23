@@ -195,6 +195,10 @@ inline constexpr std::array kImplicitDistanceNames{
     Name{"Algebraic", "algebraic"},
     Name{"Radial", "radial"},
 };
+inline constexpr std::array kReversedCapNames{
+    Name{"Blended", "blend"},
+    Name{"Sinus", "sinus"},
+};
 // What the implicit s of a side of the perimeter is.
 inline constexpr std::array kImplicitSNames{
     Name{"Blended", "blended"},

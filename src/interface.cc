@@ -1030,9 +1030,21 @@ void Multisided::domainTab() {
   if (usesSimplified && section("Simplified domain fit")) {
     changed |= slider("Parabola from", settings_.simpleDomainMinBulge, 0.0, kMaxMinBulge);
     ImGui::SetItemTooltip("Simplified domain: a side becomes a parabola if it curves into the domain by at least\n"
-                          "this fraction of its chord, and the straight line between its ends otherwise.\n"
+                          "this fraction of its chord, and otherwise the straight line between its ends (or a\n"
+                          "reversed parabola, see below).\n"
                           "(Measured at the middle control point of the parabola, twice as far from the chord\n"
                           "as the arc itself: a side as round as a half circle has about 1.)");
+    {
+      const double least = 0.0, most = kMaxMinBulge;
+      changed |= ImGui::SliderScalar("Reversed from", ImGuiDataType_Double, &settings_.simpleDomainMinReverseBulge, &least, &most, "%.3f",
+                                     ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+    }
+    ImGui::SetItemTooltip("Simplified domain: a side that curves OUT of the domain by at least this fraction of\n"
+                          "its chord becomes a reversed parabola, one that has the domain in its hollow (measured\n"
+                          "as above). 0.01 by default: such a side is a straight line only if it is very nearly\n"
+                          "straight. For the implicit parameters a reversed parabola has a distance of its own,\n"
+                          "and keeps the blended s; where that distance would have a zone node in the domain the\n"
+                          "parabola is pulled towards its chord, with a note (Messages).");
     bool byDistance = settings_.simpleDomainFit == patch::Settings::ParabolaFit::Distance;
     if (ImGui::Checkbox("Fit parabolas by distance", &byDistance)) {
       settings_.simpleDomainFit = byDistance ? patch::Settings::ParabolaFit::Distance : patch::Settings::ParabolaFit::Parameter;
@@ -1110,6 +1122,7 @@ void Multisided::domainTab() {
     settings_.meshMinAngle = defaults.meshMinAngle;
     settings_.meshAreaFactor = defaults.meshAreaFactor;
     settings_.simpleDomainMinBulge = defaults.simpleDomainMinBulge;
+    settings_.simpleDomainMinReverseBulge = defaults.simpleDomainMinReverseBulge;
     settings_.simpleDomainFit = defaults.simpleDomainFit;
     settings_.simpleDomainArcSamples = defaults.simpleDomainArcSamples;
     settings_.holePlacement = defaults.holePlacement;
@@ -1146,7 +1159,20 @@ void Multisided::parametersTab() {
                           "distance, straight sides the one of the checkbox below):\n"
                           "Euclidean: to the nearest point of the arc\n"
                           "Algebraic: the implicit equation of the parabola, scaled to about 1 at unit distance\n"
-                          "Radial: along the line towards the centre of the arc's osculating circle");
+                          "Radial: along the line towards the centre of the arc's osculating circle\n"
+                          "A reversed parabola (one that bulges out of the domain) has a distance of its own\n"
+                          "with the last two: its implicit equation over the length of its gradient.");
+    static const std::vector<patch::Settings::ImplicitReversedCap> kCaps{patch::Settings::ImplicitReversedCap::Blend,
+                                                                         patch::Settings::ImplicitReversedCap::Sinus};
+    changed |= combo("Reversed caps", settings_.implicitReversedCap, kCaps, kReversedCapNames);
+    ImGui::SetItemTooltip("The distance from a reversed parabola beyond an end of its arc.\n"
+                          "Blended (the default): blended into the distance from the end, as beyond the ends of\n"
+                          "the other sides (with the order of \"Parabola ends\"), and where a reflex corner has\n"
+                          "the domain reach behind the tangent, back into the distance of the arc.\n"
+                          "Sinus: the caps of the note on such parabolas: the distance of the arc at the angle\n"
+                          "sin(alpha) from the normal instead of alpha. On the tangent beyond the end that is\n"
+                          "about 0.54 of the distance from the end, which makes the s of the neighbouring\n"
+                          "sides stall more.");
     changed |= ImGui::Checkbox("Smooth line distance", &settings_.implicitSmoothLines);
     ImGui::SetItemTooltip("The distance from a straight side: from its line, blended into the distance from its\n"
                           "end beyond the end; twice continuously differentiable. Off: the Euclidean distance from\n"
@@ -1220,7 +1246,10 @@ void Multisided::parametersTab() {
           char text[32];
           std::snprintf(text, sizeof text, "%s%zu: %.2f", side > 0 ? ", " : "", side, deviations[side]);
           all += text;
-          if (deviations[side] > shown_.implicitDeviationThreshold) above += (above.empty() ? "" : ", ") + std::to_string(side);
+          // (Not a reversed parabola, which keeps the blended s whatever its deviation.)
+          const bool reversed = evaluation_->simpleDomain && side < evaluation_->simpleDomain->sides.size() &&
+                                evaluation_->simpleDomain->sides[side].reversed;
+          if (deviations[side] > shown_.implicitDeviationThreshold && !reversed) above += (above.empty() ? "" : ", ") + std::to_string(side);
         }
         ImGui::TextWrapped("Confocal on %s.", above.empty() ? "no side" : ("side " + above).c_str());
         ImGui::SetItemTooltip("The deviation of every side of the perimeter:\n%s", all.c_str());

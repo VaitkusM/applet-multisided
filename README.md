@@ -364,7 +364,9 @@ control point or control vector with its coordinates.
   domain are built over a domain of straight lines and conic sections
   instead. Every side of the perimeter becomes the straight line between its
   corners or, where it curves into the domain by enough, a parabolic arc
-  between them; every hole becomes a circle. The h-widths, the mesh, the
+  between them; a side that curves OUT of the domain becomes a *reversed*
+  parabola, one that has the domain in its hollow, unless it is very nearly
+  straight; every hole becomes a circle. The h-widths, the mesh, the
   local parameters and the medial templates are those of the simplified
   domain, which the domain view shows. Where the straightened sides and
   the circles would cross each other the curved domain is kept, with a note.
@@ -373,6 +375,30 @@ control point or control vector with its coordinates.
   `doc/domain.md` of libcdgbs for the rules and the two places
   where they differ from his. `patch.info` reports the lines, parabolas and
   circles (`simplifiedDomain`).
+- **Reversed parabolas** (after the note *Fordított parabola élek*, v1.3,
+  2026). For the implicit local parameters a parabola that bulges out of
+  the domain has a distance of its own, since the usual ones are not made
+  for the hollow of an arc: the implicit equation over the length of its
+  gradient, which needs no fitted scale, with a term that keeps it from
+  vanishing on the parabola continued beyond its ends. Beyond an end of the
+  arc it is, by *Reversed caps* in the Parameters tab
+  (`implicitReversedCap`), *Blended* into the distance from the end as for
+  every other side (the default), or the *Sinus* cap of the note, which has
+  about 0.54 of that distance on the tangent beyond the end and makes the
+  `s` of the neighbouring sides stall more. Such a side always keeps the
+  blended `s`, whichever *s parameter* is chosen. The distance has a
+  condition: where the normal at one end of the arc meets the tangent at
+  the other (a *zone node*) it has two values prescribed, so neither point
+  may be in the domain. A reversed parabola that fails this is **pulled
+  towards its chord** — as far as it must be and no farther, by bisection —
+  whether it was fitted or set by hand, and a note in the Messages says
+  which side and by how much (`simplifiedDomain.repairs` of `patch.info`;
+  `lambda` is the factor by which the middle of the arc keeps its distance
+  from the middle of the chord). *Reversed from* in the Domain tab
+  (`simpleDomainMinReverseBulge`, 0.01 by default) is how far a side must
+  curve out, as a fraction of its chord, to become one; at 2 none does, as
+  before there were reversed parabolas. See `doc/domain.md` and
+  `doc/local-parameters.md` of libcdgbs.
 - **The simplified domain set by hand** (*Edit* in the Domain window, or *Edit by hand* in the Domain tab, while
   the domain is the simplified one). The lines, parabolas and circles get
   handles in the domain view, and **Shift-drag** moves one (a plain drag
@@ -381,9 +407,11 @@ control point or control vector with its coordinates.
   points of the sides, and a hole has its centre and a point of its circle,
   which sets the radius. The dot of a straight side is hollow and sits in
   the middle of the side: drawn into the domain it makes the side a
-  parabola, and a parabola whose dot is put back on the chord, or beyond it,
-  is the straight line again — a side does not curve away from the domain,
-  in a domain set by hand as in a fitted one. The patch follows while
+  parabola, drawn out of it a reversed parabola, and a parabola whose dot is
+  put back on the chord (to within a hundredth of its length) is the
+  straight line again. A reversed parabola that is not acceptable (see
+  above) is pulled towards its chord as it is dragged: the dot then stays
+  where the side is still acceptable. The patch follows while
   dragging, coarsely, and is evaluated in full when the button is let go.
   A position at which the curves would not bound a domain (sides that
   cross, a hole that touches the perimeter or another hole) is not taken:
@@ -433,7 +461,9 @@ control point or control vector with its coordinates.
     boundary, below finer. The samples of the boundary are kept, so
     triangles at the boundary may still be worse.
   - *Parabola from* (`simpleDomainMinBulge`), for the simplified domain:
-    how far a side must curve into the domain to become a parabola;
+    how far a side must curve into the domain to become a parabola, and
+    *Reversed from* (`simpleDomainMinReverseBulge`) how far out of it to
+    become a reversed one;
     *Fit parabolas by distance* (`simpleDomainFit: "distance"`) and
     *Parabola samples by arc* (`simpleDomainArcSamples`), both off by
     default, are described with the implicit parameters below.

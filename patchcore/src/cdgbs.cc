@@ -337,6 +337,7 @@ struct Input {
     params.mesh_min_angle = std::clamp(settings.meshMinAngle, 0.0, Settings::kMaxMeshAngle);
     params.mesh_area_factor = std::clamp(settings.meshAreaFactor, Settings::kMinMeshArea, Settings::kMaxMeshArea);
     params.simple_domain_min_bulge = std::clamp(settings.simpleDomainMinBulge, 0.0, Settings::kMaxMinBulge);
+    params.simple_domain_min_reverse_bulge = std::clamp(settings.simpleDomainMinReverseBulge, 0.0, Settings::kMaxMinBulge);
     params.simple_domain_fit = settings.simpleDomainFit == Settings::ParabolaFit::Distance
                                    ? libcdgbs::SimpleDomain::Options::Fit::Distance
                                    : libcdgbs::SimpleDomain::Options::Fit::Parameter;
@@ -576,6 +577,14 @@ public:
     result.simpleDomain = frame_->simpleDomain;
     if (result.simpleDomain && !result.simpleDomain->applied)
       notes << "The domain was not simplified (" << result.simpleDomain->problem << "): the curved domain is used.\n";
+    if (result.simpleDomain) {
+      for (const auto& repair : result.simpleDomain->repairs) {
+        notes << "Side " << repair.side << " of the simplified domain, a parabola that bulges out of the domain, was ";
+        if (repair.lambda > 0) notes << "pulled towards its chord (lambda = " << repair.lambda << ")";
+        else notes << "made its chord";
+        notes << ": a zone node of its distance was in the domain.\n";
+      }
+    }
     result.implicitParameters = frame_->implicitParameters;
     if (result.implicitParameters && !result.implicitParameters->applied)
       notes << "No implicit parameters (" << result.implicitParameters->problem << "): the harmonic ones are used.\n";
@@ -689,9 +698,11 @@ private:
           auto& copy = simple->sides.emplace_back();
           copy.parabola = side.parabola;
           for (std::size_t k = 0; k < 3; ++k) copy.points[k] = af::Vec2(side.points[k].x(), side.points[k].y());
+          copy.reversed = side.reversed(surf->simple_domain_shape.perimeter_inward);
         }
         for (const auto& hole : surf->simple_domain_shape.holes)
           simple->holes.push_back({af::Vec2(hole.center.x(), hole.center.y()), hole.radius, hole.turn < 0});
+        for (const auto& repair : surf->simple_domain_shape.repairs) simple->repairs.push_back({repair.side, repair.lambda});
       }
     }
     setHWidths(*surf, settings);
@@ -718,6 +729,9 @@ private:
                                     : libcdgbs::SimpleDomain::Distance::Algebraic;
       surf->implicit_line_distance = settings.implicitSmoothLines ? libcdgbs::SimpleDomain::LineDistance::Smooth
                                                                   : libcdgbs::SimpleDomain::LineDistance::Segment;
+      surf->implicit_reversed_cap = settings.implicitReversedCap == Settings::ImplicitReversedCap::Sinus
+                                        ? libcdgbs::SimpleDomain::ReversedCap::Sinus
+                                        : libcdgbs::SimpleDomain::ReversedCap::Blend;
       surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);
       surf->implicit_cut_fade = std::clamp(settings.implicitCutFade, 0.0, 1.0);
       surf->implicit_angle_weighted_corners = settings.implicitCornerAngles;

@@ -982,7 +982,7 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
     // A number that is none is an error.
     const double nan = std::numeric_limits<double>::quiet_NaN();
     for (double Settings::* field : {&Settings::meshMinAngle, &Settings::meshAreaFactor, &Settings::holeScale,
-                                     &Settings::simpleDomainMinBulge}) {
+                                     &Settings::simpleDomainMinBulge, &Settings::simpleDomainMinReverseBulge}) {
       Settings bad = settings;
       bad.*field = nan;
       CHECK_THROWS_AS(Evaluator().evaluate(model, bad), af::Error);
@@ -1103,14 +1103,20 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
     const PatchModel model = samples::load(file);
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     settings.simpleDomain = true;
-    const auto parabolas = [&](double bulge) {
+    // (Of the parabolas that curve in; those that curve out, the reversed ones, have a
+    // threshold of their own.)
+    const auto parabolas = [&](double bulge, double reverse = 0.01, bool reversed = false) {
       Settings changed = settings;
       changed.simpleDomainMinBulge = bulge;
+      changed.simpleDomainMinReverseBulge = reverse;
       const auto e = Evaluator().evaluate(model, changed);
       REQUIRE(e->simpleDomain.has_value());
       REQUIRE(e->simpleDomain->applied);
       int count = 0;
-      for (const auto& side : e->simpleDomain->sides) count += side.parabola ? 1 : 0;
+      for (const auto& side : e->simpleDomain->sides) {
+        CHECK((!side.reversed || side.parabola));
+        count += side.parabola && side.reversed == reversed ? 1 : 0;
+      }
       return count;
     };
     const int byDefault = parabolas(0.1);
@@ -1120,6 +1126,15 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
     CHECK(parabolas(0.0) >= byDefault);
     CHECK(parabolas(9.0) == parabolas(2.0));  // (clamped)
     CHECK(parabolas(-1.0) == parabolas(0.0));
+    // The sides that curve out: reversed parabolas, unless they are very nearly straight.
+    CHECK(Settings().simpleDomainMinReverseBulge == 0.01);
+    CHECK(Settings().simpleDomainMinReverseBulge == SurfGBS::InputParams().simple_domain_min_reverse_bulge);
+    const int reversedByDefault = parabolas(0.1, 0.01, true);
+    CHECK(reversedByDefault >= 1);
+    CHECK(parabolas(0.1, 2.0, true) == 0);
+    CHECK(parabolas(0.1, 0.0, true) >= reversedByDefault);
+    CHECK(parabolas(0.1, 9.0, true) == 0);  // (clamped)
+    CHECK(parabolas(0.1, 2.0) == byDefault);  // (those that curve in do not depend on it)
   }
 }
 
@@ -2449,6 +2464,48 @@ TEST_CASE("ribbon multipliers: what cannot be set is an error that changes nothi
   CHECK_THROWS_AS(setMultipliers(model, *polygonal, Values(4)), af::Error);
 }
 
+TEST_CASE("implicit parameters: the caps of a reversed parabola, blended or the note's") {
+  // The default is the library's: blended.
+  CHECK(Settings().implicitReversedCap == Settings::ImplicitReversedCap::Blend);
+  CHECK(SurfGBS::InputParams().implicit_reversed_cap == libcdgbs::SimpleDomain::ReversedCap::Blend);
+  // (All have sides that curve out of the domain.)
+  for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Settings::LocalParameters::Implicit;
+    const auto blend = Evaluator().evaluate(model, settings);
+    REQUIRE(blend->implicitParameters.has_value());
+    REQUIRE(blend->implicitParameters->applied);
+    REQUIRE(blend->simpleDomain.has_value());
+    const auto& sides = blend->simpleDomain->sides;
+    CHECK(std::any_of(sides.begin(), sides.end(), [](const auto& side) { return side.reversed; }));
+    const double size = sizeOf(*blend);
+    Settings changed = settings;
+    changed.implicitReversedCap = Settings::ImplicitReversedCap::Sinus;
+    CHECK(changed != settings);
+    const auto sinus = Evaluator().evaluate(model, changed);
+    REQUIRE(sinus->implicitParameters.has_value());
+    CHECK(sinus->implicitParameters->applied);
+    // Each is the library's patch with that cap, and they are two patches over one domain.
+    SurfGBS::InputParams params;
+    params.implicit_parameters = true;
+    CHECK(samples::distance(blend->surface.points, reference(samples::path(file), settings.resolution, params, {}).points) < 1e-9 * size);
+    params.implicit_reversed_cap = libcdgbs::SimpleDomain::ReversedCap::Sinus;
+    CHECK(samples::distance(sinus->surface.points, reference(samples::path(file), settings.resolution, params, {}).points) < 1e-9 * size);
+    REQUIRE(sinus->surface.points.size() == blend->surface.points.size());
+    CHECK(samples::distance(sinus->surface.points, blend->surface.points) > 1e-6 * size);
+    CHECK(sinus->domain == blend->domain);
+    // Without reversed parabolas the cap has nothing to say; nor has it with the harmonic parameters.
+    Settings straight = settings, straightSinus = changed;
+    straight.simpleDomainMinReverseBulge = straightSinus.simpleDomainMinReverseBulge = Settings::kMaxMinBulge;
+    CHECK(samples::distance(Evaluator().evaluate(model, straight)->surface.points, Evaluator().evaluate(model, straightSinus)->surface.points) == 0);
+    Settings harmonic = samples::settingsFor(PatchType::CurvedDomainGBS, 8), harmonicSinus = harmonic;
+    harmonicSinus.implicitReversedCap = Settings::ImplicitReversedCap::Sinus;
+    CHECK(samples::distance(Evaluator().evaluate(model, harmonic)->surface.points, Evaluator().evaluate(model, harmonicSinus)->surface.points) == 0);
+  }
+}
+
 TEST_CASE("implicit parameters: the distance from a straight side, smooth or from the segment") {
   // The default is the library's: the smooth one.
   CHECK(Settings().implicitSmoothLines);
@@ -2459,6 +2516,8 @@ TEST_CASE("implicit parameters: the distance from a straight side, smooth or fro
     const PatchModel model = samples::load(file);
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     settings.localParameters = Settings::LocalParameters::Implicit;
+    // (The sides that curve out a little as the straight lines they nearly are: it is those this is about.)
+    settings.simpleDomainMinReverseBulge = Settings::kMaxMinBulge;
     const auto smooth = Evaluator().evaluate(model, settings);
     REQUIRE(smooth->implicitParameters.has_value());
     REQUIRE(smooth->implicitParameters->applied);
@@ -2472,6 +2531,7 @@ TEST_CASE("implicit parameters: the distance from a straight side, smooth or fro
     // Each is the library's patch with that distance ...
     SurfGBS::InputParams params;
     params.implicit_parameters = true;
+    params.simple_domain_min_reverse_bulge = Settings::kMaxMinBulge;
     CHECK(samples::distance(smooth->surface.points, reference(samples::path(file), settings.resolution, params, {}).points) <
           1e-9 * size);
     params.implicit_line_distance = libcdgbs::SimpleDomain::LineDistance::Segment;
@@ -2543,6 +2603,8 @@ TEST_CASE("implicit parameters: the smoothness orders of the blends") {
     const PatchModel model = samples::load(file);
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     settings.localParameters = Settings::LocalParameters::Implicit;
+    // (The sides that curve out a little as the straight lines they nearly are: it is those this is about.)
+    settings.simpleDomainMinReverseBulge = Settings::kMaxMinBulge;
     const auto base = Evaluator().evaluate(model, settings);
     REQUIRE(base->implicitParameters.has_value());
     REQUIRE(base->implicitParameters->applied);
@@ -2557,6 +2619,7 @@ TEST_CASE("implicit parameters: the smoothness orders of the blends") {
       CHECK(e->implicitParameters->applied);
       SurfGBS::InputParams params;
       params.implicit_parameters = true;
+      params.simple_domain_min_reverse_bulge = Settings::kMaxMinBulge;
       c.library(params);
       const Reference expected = reference(samples::path(file), settings.resolution, params, {});
       REQUIRE(e->surface.points.size() == expected.points.size());

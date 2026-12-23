@@ -139,6 +139,14 @@ struct Settings {
   /// round as a half circle has about 1.  From 0 to 2.
   double simpleDomainMinBulge = 0.1;
   static constexpr double kMaxMinBulge = 2.0;
+  /// Simplified domain: the same for a side that curves OUT of the domain,
+  /// which becomes a reversed parabola -- one with the domain in its hollow
+  /// (libcdgbs::SimpleDomain::Options::min_reverse_bulge).  Small: such a
+  /// side is a straight line only if it is very nearly straight.  From 0 to
+  /// 2.  (A reversed parabola whose distance, for the implicit parameters,
+  /// would have a zone node in the domain is pulled towards its chord until
+  /// it has none: Evaluation::SimpleDomain::repairs.)
+  double simpleDomainMinReverseBulge = 0.01;
   /// Simplified domain: how the parabola of a side is fitted
   /// (libcdgbs::SimpleDomain::Options::Fit).  Parameter: by least squares
   /// with the samples of the side at parameters given in advance, which
@@ -253,6 +261,15 @@ struct Settings {
   /// distance; straight sides what implicitSmoothLines says.
   enum class ImplicitDistance { Euclidean, Algebraic, Radial };
   ImplicitDistance implicitDistance = ImplicitDistance::Radial;
+  /// Implicit parameters, the algebraic and the radial distance: what the
+  /// distance from a REVERSED parabola (one that bulges out of the domain,
+  /// see simpleDomainMinReverseBulge) is beyond an end of its arc
+  /// (libcdgbs::SimpleDomain::ReversedCap).  Blend: blended into the
+  /// distance from the end, as beyond the ends of the other sides.  Sinus:
+  /// the caps of the note on such parabolas, which have about 0.54 of that
+  /// distance on the tangent beyond the end.
+  enum class ImplicitReversedCap { Blend, Sinus };
+  ImplicitReversedCap implicitReversedCap = ImplicitReversedCap::Blend;
   /// Implicit parameters: the distance from a straight side
   /// (libcdgbs::SimpleDomain::LineDistance).  true: Smooth, the distance
   /// from its line blended into the distance from its end beyond the end,
@@ -729,8 +746,19 @@ struct Evaluation {
     struct Side {
       bool parabola = false;
       std::array<af::Vec2, 3> points;
+      bool reversed = false;  ///< a parabola that bulges out of the domain
     };
     std::vector<Side> sides;
+    /// The reversed parabolas that were pulled towards their chords, fitted
+    /// or given (libcdgbs::SimpleDomain::repairs): the middle of the arc of
+    /// `side` went to C + lambda (M - C), C the middle of its chord; with
+    /// lambda = 0 the side is the chord.  `sides` has them as repaired, and
+    /// Evaluation::warning a note on each.
+    struct Repair {
+      std::size_t side = 0;
+      double lambda = 1.0;
+    };
+    std::vector<Repair> repairs;
     /// A hole, in the order of the loops; `clockwise`: the way its side(s)
     /// run in the domain.
     struct Circle {
