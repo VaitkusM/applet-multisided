@@ -326,11 +326,14 @@ inline const af::Vec3 kDomainAxisColor{0.2, 0.2, 0.2};
 inline const af::Vec3 kPickColor{1.0, 0.0, 0.0};        // the point picked to examine
 
 inline constexpr const char* kHelp =
-    "The sidebar: four tabs - Patch (type, resolution, blending), Ribbons "
-    "(constrained ribbons, for patches over the curved domain), Inspect "
-    "(iso-lines, Pick & Examine) and View (what is drawn, shading, sizes and "
-    "colours). The selected control point or control vector is shown under "
-    "them, whatever tab is open.\n\n"
+    "The sidebar: tabs - Patch (type, resolution, template, blending), Inspect "
+    "(iso-lines, medial template, Pick & Examine) and View (what is drawn, "
+    "shading, sizes and colours); for patches over the curved domain also "
+    "Domain (the simplified domain, how the domain is generated), Parameters "
+    "(the local parameters s and h, h-widths, deformation) and Ribbons (how "
+    "the file is read, ribbon multipliers, constrained ribbons). The groups "
+    "in a tab fold when their header is clicked. The selected control point "
+    "or control vector is shown under the tabs, whatever tab is open.\n\n"
     "Views: drag rotates, right-drag pans, the wheel zooms - in the main view "
     "and in the Domain window alike.\n\n"
     "Sliders: double-click one to type its value (Enter applies it, Escape "

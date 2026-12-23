@@ -165,7 +165,7 @@ Properties:
 | Fit to domain | exact: ribbons that are an affine image of the domain give exterior control points that are the same image of the layout | irregular; rows can leave the domain and fold at concave boundaries and next to holes | mean value Laplacian diverges where it folds |
 | Basis nodes | rows 0 and 1 at their nodes in $(s, h)$; not exact, since the Greville abscissa is not the control polygon's position | regular; inside the domain | none observed |
 
-Every layout can be displayed on the patch and in the domain (View tab,
+Every layout can be displayed on the patch and in the domain (Inspect tab,
 *Medial template*: *At blend maxima*, *Fitted to domain*, *At basis nodes*).
 
 ## 4. Fits to a guide surface

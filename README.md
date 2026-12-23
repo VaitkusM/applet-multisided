@@ -22,11 +22,15 @@ C++ runs in the browser (WebAssembly) and on the desktop.
 
 ## What it does
 
-The sidebar has four tabs — **Patch** (type, resolution and how the patch
-is blended), **Ribbons** (constrained ribbons; for the patches over the
-curved domain), **Inspect** (iso-lines, Pick & Examine) and **View** (what
-is drawn, shading, sizes and colours) — and under them, always in sight, the
-selected control point or control vector with its coordinates.
+The sidebar has tabs — **Patch** (type, resolution, template and how the
+patch is blended), **Inspect** (iso-lines, medial template, Pick & Examine)
+and **View** (what is drawn, shading, sizes and colours), and for the
+patches over the curved domain also **Domain** (the simplified domain and
+how the domain is generated), **Parameters** (the local parameters `s` and
+`h`, h-widths, deformation) and **Ribbons** (how the file is read, ribbon
+multipliers, constrained ribbons). Within a tab the controls are in groups
+under headers that fold. Under the tabs, always in sight, is the selected
+control point or control vector with its coordinates.
 
 - **Reads** curve loops (`.lop`), Generalized Bezier control nets (`.gbp`),
   S-patch control nets (`.sp`) and
@@ -39,7 +43,7 @@ selected control point or control vector with its coordinates.
   browser's storage for this page — files above 512 kB for the session
   only. The *x* before a file takes it off the list, *Clear this list*
   empties it.
-- **Merges smooth corners as it reads** (*Merge smooth corners* in the Patch
+- **Merges smooth corners as it reads** (*Merge smooth corners* under *Input* in the Ribbons
   tab, on by default; `mergeSmoothCorners` of `patch.set`): ribbons of a
   file that join smoothly are read as ONE side, a B-spline ribbon, and a hole on which no
   corner is left as one closed side (the two holes of `threeloops.mlp`, four
@@ -63,7 +67,7 @@ selected control point or control vector with its coordinates.
   side), so that the side is C2 along its length. It is the sides of the
   file where they were C2 and moves further from them than C1 does where
   they were not; sides of degree 2 along their length are joined as with
-  C1. *Corners*, folded at the end of the Patch tab (`compatibleTwists`,
+  C1. *Compatible twists* and *Compatible derivatives*, with it under *Input* in the Ribbons tab (`compatibleTwists`,
   `compatibleDerivatives`; off by default), changes the ribbons themselves
   where two sides meet at a corner, so that they have the control points
   of one control net there. With *Compatible derivatives* the end of the
@@ -277,7 +281,7 @@ selected control point or control vector with its coordinates.
   deficiency is shown, its minimum and maximum are printed too. *Level surf.*
   lifts the domain by one of the shown fields (a level surface).
   With the implicit local parameters three more rows show what `s` and `h`
-  are formed from, measured the way *Distance* in the Patch tab says:
+  are formed from, measured the way *Distance* in the Parameters tab says:
   *d-lines* (orange), the distance of a point from a side's curve in the
   simplified domain — its straight line or parabola, a hole's circle —, for
   the selected side, its neighbours or all sides (`s` is the distance from
@@ -355,7 +359,7 @@ selected control point or control vector with its coordinates.
   parameters alike. *Manual* starts from the widths in effect, so
   switching to it from *Automatic* or *First knot span* shows their values
   (`patch.info` reports them as `hWidths`).
-- **Simplified domain** (*Simplified domain* in the Patch tab, off by
+- **Simplified domain** (*Simplified domain* in the Domain tab, off by
   default; `simpleDomain` of `patch.set`): the patches over the curved
   domain are built over a domain of straight lines and conic sections
   instead. Every side of the perimeter becomes the straight line between its
@@ -369,7 +373,7 @@ selected control point or control vector with its coordinates.
   `doc/domain.md` of libcdgbs for the rules and the two places
   where they differ from his. `patch.info` reports the lines, parabolas and
   circles (`simplifiedDomain`).
-- **The simplified domain set by hand** (*Edit* in the Domain window, while
+- **The simplified domain set by hand** (*Edit* in the Domain window, or *Edit by hand* in the Domain tab, while
   the domain is the simplified one). The lines, parabolas and circles get
   handles in the domain view, and **Shift-drag** moves one (a plain drag
   moves the view, as before): squares are the corners of the perimeter —
@@ -397,8 +401,8 @@ selected control point or control vector with its coordinates.
   they were set by hand) and `null` for the fitted ones;
   `patch.show {domainEdit: true}` switches the handles on, and
   `patch.info`'s `domainEdit` tells where they are.
-- **Generation of the domain** (*Domain generation* at the end of the Patch
-  tab, folded; the names in parentheses are the keys of `patch.set`, and
+- **Generation of the domain** (the Domain tab: *Simplified domain fit*,
+  *Sampling and mesh* and *Holes*, the last two folded; the names in parentheses are the keys of `patch.set`, and
   `patchcli --help` lists its options for them).
   The parameters of libcdgbs for the three steps that make the curved
   domain, each at the library's default but for the holes, which are fitted
@@ -435,7 +439,7 @@ selected control point or control vector with its coordinates.
     default, are described with the implicit parameters below.
 
   *Defaults* sets them all back.
-- **Implicit local parameters** (*Parameters* in the Patch tab: *Harmonic*,
+- **Implicit local parameters** (*Parameters* in the Parameters tab: *Harmonic*,
   the default, or *Implicit*; `localParameters` of `patch.set`): instead of
   solving for `s` and `h` on the mesh of the domain, they are computed in
   closed form from the distances of a point to the straight lines, parabolas
@@ -466,8 +470,8 @@ selected control point or control vector with its coordinates.
   the formula of `h` leaves out, taken at the point. A side seen from beyond
   its end, or from across the domain, then has less of a share than one that
   faces the point. `h` on the boundary, and `s`, stay as they are; `h` loses
-  one order of smoothness, which the two orders below, raised by one, make
-  up for. It is an option to try: it was found on a panel with a deep notch,
+  one order of smoothness, which the orders of the line and parabola ends
+  (below), raised by one, make up for. It is an option to try: it was found on a panel with a deep notch,
   and with the blended `s` it can raise the distortion on other shapes. Under
   *Smoothness orders*, three sliders set the order, 1 to 6, of the blends
   in these formulas: *Line ends* (`implicitLineOrder`, 2 by default) for the

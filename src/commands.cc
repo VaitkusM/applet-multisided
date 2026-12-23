@@ -681,7 +681,7 @@ Arguments (all optional):
   domainEdit: true or false - the handles of the simplified domain in the Domain window ("Edit" there), which Shift-drag moves; patch.info's domainEdit tells where they are
   domainIsolines, surfaceIsolines: true or false - where iso-lines are drawn (patch.inspect chooses them)
   messages: true or false - the Messages window
-  tab: "patch", "ribbons", "inspect" or "view" - the tab of the sidebar
+  tab: "patch", "domain", "parameters", "ribbons", "inspect" or "view" - the tab of the sidebar ("domain", "parameters" and "ribbons" exist for the patches over the curved domain)
 Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5, "tab": "view"})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();

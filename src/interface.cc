@@ -251,6 +251,15 @@ void Multisided::onKey(ImGuiKey key) {
   requestRedraw();
 }
 
+// A group of controls under a header that folds.  (The header has an ID of its own
+// kind: a control under it may have the same label -- "Holes", "Control vectors".)
+static bool section(const char* label, bool open = true) {
+  ImGui::PushID("section");
+  const bool unfolded = ImGui::CollapsingHeader(label, open ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None);
+  ImGui::PopID();
+  return unfolded;
+}
+
 void Multisided::menuBar() {
   if (!ImGui::BeginMainMenuBar()) return;
   if (ImGui::BeginMenu("File")) {
@@ -366,7 +375,7 @@ void Multisided::templateControls() {
                           "the patch is the identity map of the domain.\n"
                           "Basis nodes: every vertex at the node of its basis function - along its side the\n"
                           "Greville abscissa of its column, across h = 1 / depth for row 1.\n"
-                          "(View tab, Medial template: the layouts can be shown.)");
+                          "(Inspect tab, Medial template: the layouts can be shown.)");
     // The fits to a guide.
     if (settings_.templateInterior != Settings::TemplateInterior::Smoothing) {
       changed |= ImGui::Checkbox("Smooth net", &settings_.templateGuideSmoothNet);
@@ -395,34 +404,83 @@ void Multisided::templateControls() {
   ImGui::SetItemTooltip("Forget where interior control points were dragged to:\nall of them are computed again");
 }
 
+// The tabs of the sidebar as a strip that wraps: with all their names in full they
+// are wider than the sidebar (a tab bar of Dear ImGui would cut the names short and
+// scroll).  A click opens a tab; the open one is lit.
+void Multisided::tabStrip(const std::vector<Tab>& offered) {
+  const ImGuiStyle& style = ImGui::GetStyle();
+  const float gap = 2.0f, right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+  float next = ImGui::GetCursorPosX();  // where the next tab starts, if it goes on this row
+  for (std::size_t i = 0; i < offered.size(); ++i) {
+    const Tab which = offered[i];
+    const char* label = kTabNames[std::size_t(which)].label;
+    const float width = ImGui::CalcTextSize(label).x + 2.0f * style.FramePadding.x;
+    if (i > 0 && next + width <= right) ImGui::SameLine(next);
+    const bool open = openTab_ == which;
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(open ? ImGuiCol_TabSelected : ImGuiCol_FrameBg));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(open ? ImGuiCol_TabSelected : ImGuiCol_TabHovered));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::GetStyleColorVec4(ImGuiCol_TabSelected));
+    if (ImGui::Button(label) && !open) {
+      openTab_ = which;
+      // A tab that has just been opened needs a frame or two more to settle
+      // (tables size their columns by what the frame before contained).
+      settleFrames_ = 2;
+    }
+    ImGui::PopStyleColor(3);
+    ImGui::SameLine(0.0f, gap);
+    next = ImGui::GetCursorPosX();
+    ImGui::NewLine();
+  }
+  ImGui::PopStyleVar();
+  ImGui::Separator();
+}
+
 void Multisided::sidebar() {
   if (hasPatch_) patchHeader();
   // Room for the selection below the tabs: its three rows at most.
   const float footer = hasPatch_ ? 3.0f * ImGui::GetFrameHeightWithSpacing() + 2.0f * ImGui::GetStyle().ItemSpacing.y + 2.0f
                                  : 0.0f;
   if (ImGui::BeginChild("tabs", {0.0f, -footer})) {
-    if (ImGui::BeginTabBar("sections")) {
-      if (hasPatch_) {
-        tab(Tab::Patch, [this] { patchTab(); });
-        // (Only the patches over the curved domain have ribbons to constrain.)
-        if (isCurvedDomain()) tab(Tab::Ribbons, [this] { ribbonsTab(); });
-        else if (wantedTab_ == Tab::Ribbons) wantedTab_.reset();
-        tab(Tab::Inspect, [this] { inspectTab(); });
-      } else {
-        wantedTab_.reset();
-      }
-      tab(Tab::View, [this] {
-        if (hasPatch_) showSection();
-        displaySection();
-        if (hasPatch_) {
-          ImGui::SeparatorText("Editing");
-          ImGui::Checkbox("Tap selects", &editor.clickSelects);
-          ImGui::SetItemTooltip("Select and drag with a plain click or tap, without holding Shift");
-        }
-        appearanceSection();
-      });
-      ImGui::EndTabBar();
+    // The tabs on offer.  (Only the patches over the curved domain have a domain to generate,
+    // local parameters of its sides to choose and ribbons to constrain.)
+    std::vector<Tab> offered;
+    if (hasPatch_) {
+      offered.push_back(Tab::Patch);
+      if (isCurvedDomain()) offered.insert(offered.end(), {Tab::Domain, Tab::Parameters, Tab::Ribbons});
+      offered.push_back(Tab::Inspect);
     }
+    offered.push_back(Tab::View);
+    const auto has = [&offered](Tab which) { return std::find(offered.begin(), offered.end(), which) != offered.end(); };
+    if (wantedTab_ && has(*wantedTab_) && openTab_ != wantedTab_) {
+      openTab_ = wantedTab_;
+      settleFrames_ = 2;
+    }
+    wantedTab_.reset();
+    if (!openTab_ || !has(*openTab_)) {
+      openTab_ = offered.front();
+      settleFrames_ = 2;
+    }
+    tabStrip(offered);
+    // (Every tab scrolls by itself, if it must, and keeps its place.)
+    ImGui::PushID(int(*openTab_));
+    if (ImGui::BeginChild("contents")) {
+      switch (*openTab_) {
+        case Tab::Patch: patchTab(); break;
+        case Tab::Domain: domainTab(); break;
+        case Tab::Parameters: parametersTab(); break;
+        case Tab::Ribbons: ribbonsTab(); break;
+        case Tab::Inspect: inspectTab(); break;
+        case Tab::View:
+          if (hasPatch_ && section("Control structure")) controlStructureSection();
+          if (hasPatch_ && section("Show")) showSection();
+          if (section("Surface")) displaySection();
+          if (section("Appearance", false)) appearanceSection();
+          break;
+      }
+    }
+    ImGui::EndChild();
+    ImGui::PopID();
   }
   ImGui::EndChild();
   if (hasPatch_) selectionPanel();
@@ -489,296 +547,24 @@ void Multisided::patchTab() {
                        ImGuiSliderFlags_AlwaysClamp))
     evaluate(patch::Change::Everything);
 
-  if (hasTemplateNet()) {
-    ImGui::SeparatorText("Template");
-    templateControls();
-  }
-  if (isCurvedDomain()) {
-    const bool biharmonic = settings_.type == patch::PatchType::CurvedDomainBiharmonic;
-    ImGui::SeparatorText(biharmonic ? "Domain" : "Blending");
+  if (hasTemplateNet() && section("Template")) templateControls();
+  // The blends of the ribbons, which the template patch does not use (it
+  // has its own exterior control points, fitted to the ribbons), and the
+  // biharmonic surface neither (it is not blended at all).
+  if (isCurvedDomain() && settings_.type != patch::PatchType::TemplateGBS &&
+      settings_.type != patch::PatchType::CurvedDomainBiharmonic && section("Blending")) {
     bool changed = false;
-    // The blends of the ribbons, which the template patch does not use (it
-    // has its own exterior control points, fitted to the ribbons), and the
-    // biharmonic surface neither (it is not blended at all).
-    if (settings_.type != patch::PatchType::TemplateGBS && settings_.type != patch::PatchType::CurvedDomainBiharmonic) {
-      // The mu weights of the blends: the library's corner-based ones or
-      // the base-refined variant.
-      int mu = settings_.baseRefinedMu ? 1 : 0;
-      changed |= ImGui::Combo("Mu weights", &mu, "Corner\0Base-refined\0");
-      settings_.baseRefinedMu = mu == 1;
-      changed |= ImGui::Checkbox("Displacement eval.", &settings_.displacement);
-    }
-    {
-      // Not a setting of the patch but of how its file is read: the file is
-      // read again, and what follows knows only the sides as read.
-      bool merge = mergeSmoothCorners_;
-      ImGui::BeginDisabled(!lastFile_.has_value());
-      if (ImGui::Checkbox("Merge smooth corners", &merge)) setMergeSmoothCorners(merge, mergeAngle_, mergeContinuity_, true);
-      ImGui::EndDisabled();
-      ImGui::SetItemTooltip("Sides that join smoothly are read as ONE side, and a hole without a corner as one\n"
-                            "closed side; the patch, its control nets and everything else then know only these.\n"
-                            "(A hole that keeps a corner keeps three sides.)\n"
-                            "Changing this reads the file again: what was edited since it was opened is lost.");
-      // The file is read again when the slider is let go, not while it moves.
-      double angle = mergeAngleEdit_.value_or(mergeAngle_);
-      ImGui::BeginDisabled(!lastFile_.has_value() || !mergeSmoothCorners_);
-      if (slider("Corner angle", angle, 0.0, patch::kMaxMergeAngle, "%.2f deg")) mergeAngleEdit_ = angle;
-      const bool released = ImGui::IsItemDeactivatedAfterEdit(), done = ImGui::IsItemDeactivated();
-      ImGui::EndDisabled();
-      ImGui::SetItemTooltip("A corner is smooth if the boundary turns by less than this angle there (Ctrl+click, on\n"
-                            "a Mac Cmd+click, to type a value).\n"
-                            "Changing this reads the file again: what was edited since it was opened is lost.");
-      if (done) {
-        const std::optional<double> wanted = mergeAngleEdit_;
-        mergeAngleEdit_.reset();
-        if (released && wanted) setMergeSmoothCorners(mergeSmoothCorners_, *wanted, mergeContinuity_, true);
-      }
-      // (In the order C1, C0, C2: the default first.)
-      static const int kContinuityOfChoice[] = {1, 0, 2};
-      int joints = mergeContinuity_ == 1 ? 0 : mergeContinuity_ == 0 ? 1 : 2;
-      ImGui::BeginDisabled(!lastFile_.has_value() || !mergeSmoothCorners_);
-      if (ImGui::Combo("Joints", &joints, "C1\0C0\0C2\0"))
-        setMergeSmoothCorners(mergeSmoothCorners_, mergeAngle_, kContinuityOfChoice[joints], true);
-      ImGui::EndDisabled();
-      ImGui::SetItemTooltip("How the sides are joined where a corner is merged.\n"
-                            "C1: the control points at the joint are dropped and the side is smooth along its\n"
-                            "length. It is the sides of the file only if they were C1 there; otherwise it passes\n"
-                            "near them - a kink is smoothed away, a joint of unequal tangents moves a little.\n"
-                            "C0: every control point is kept. The side is exactly the sides of the file, kink\n"
-                            "and all, and the patch has a crease running in from the joint.\n"                            "C2: as C1, and the two columns of control points next to the joint become one, so\n"
-                            "that the side is C2 along its length. It is the sides of the file where they were C2;\n"
-                            "otherwise it moves further from them than with C1. (Sides of degree 2: as C1.)\n"
-                            "Changing this reads the file again: what was edited since it was opened is lost.");
-    }
-    {
-      // Implicit parameters are those of the simplified domain: it is used
-      // then, whatever this switch says.
-      const bool implied = settings_.localParameters == patch::Settings::LocalParameters::Implicit;
-      bool simplified = settings_.simpleDomain || implied;
-      ImGui::BeginDisabled(implied);
-      if (ImGui::Checkbox("Simplified domain", &simplified)) {
-        settings_.simpleDomain = simplified;
-        changed = true;
-      }
-      ImGui::EndDisabled();
-      ImGui::SetItemTooltip("The domain made of straight lines, parabolas and circles in place of the curved one:\n"
-                            "a side of the perimeter becomes the straight line between its ends or, where it curves\n"
-                            "into the domain by enough, a parabolic arc; a hole becomes a circle. If these would\n"
-                            "cross each other the curved domain is kept, with a note.\n"
-                            "Implicit local parameters always use it.");
-      static const std::vector<patch::Settings::LocalParameters> kKinds{patch::Settings::LocalParameters::Harmonic,
-                                                                        patch::Settings::LocalParameters::Implicit};
-      changed |= combo("Parameters", settings_.localParameters, kKinds, kLocalParameterNames);
-      ImGui::SetItemTooltip("Harmonic: s and h of every side solved for on the mesh of the domain (libcdgbs's own).\n"
-                            "Implicit: in closed form from the distances of a point to the straight lines, parabolas\n"
-                            "and circles of the simplified domain (P. Salvi's side-based parameters). They need a\n"
-                            "perimeter of three sides or more and holes without corners; otherwise the harmonic\n"
-                            "ones are used, with a note.");
-      if (implied) {
-        static const std::vector<patch::Settings::ImplicitDistance> kDistances{
-            patch::Settings::ImplicitDistance::Euclidean, patch::Settings::ImplicitDistance::Algebraic,
-            patch::Settings::ImplicitDistance::Radial};
-        changed |= combo("Distance", settings_.implicitDistance, kDistances, kImplicitDistanceNames);
-        ImGui::SetItemTooltip("How the distance from a parabolic side is measured (circles have their Euclidean\n"
-                              "distance, straight sides the one of the checkbox below):\n"
-                              "Euclidean: to the nearest point of the arc\n"
-                              "Algebraic: the implicit equation of the parabola, scaled to about 1 at unit distance\n"
-                              "Radial: along the line towards the centre of the arc's osculating circle");
-        changed |= ImGui::Checkbox("Smooth line distance", &settings_.implicitSmoothLines);
-        ImGui::SetItemTooltip("The distance from a straight side: from its line, blended into the distance from its\n"
-                              "end beyond the end; twice continuously differentiable. Off: the Euclidean distance from\n"
-                              "the segment, with which the curvature of the patch jumps along the perpendiculars\n"
-                              "through the ends of every straight side.");
-        changed |= slider("Pullback", settings_.implicitPullback, kMinImplicitPullback, kMaxImplicitPullback);
-        ImGui::SetItemTooltip("For a side with an h-width below 1: the sides beyond its two neighbours are taken to be\n"
-                              "nearer the farther a point is from the side, so that its h reaches 1 sooner.\n"
-                              "2 by default, 0: off. No effect on sides whose h-widths are both 1.\n"
-                              "(This is not the drawback of the blend functions.)");
-        changed |= slider("Width fade", settings_.implicitCutFade, 0.0, 1.0);
-        ImGui::SetItemTooltip("The h-widths taken up gradually. Just below a width of 1 the neighbour is cut, the\n"
-                              "piece cut off counts as a side of its own however short it is, and the pullback sets\n"
-                              "in in full: h jumps. With a fade above 0 both come in smoothly over the widths from\n"
-                              "1 down to 1 - fade; widths below that are as without. 0: off.");
-        changed |= ImGui::Checkbox("Corners by angle", &settings_.implicitCornerAngles);
-        ImGui::SetItemTooltip("In h, a corner of the perimeter counts by the angle under which the point sees the\n"
-                              "corner's two sides (the sine that Wachspress's weights have, taken at the point). A\n"
-                              "side seen from beyond its end, or from across the domain, then has less of a share\n"
-                              "than one that faces the point. h on the boundary, and s, stay as they are. h loses one\n"
-                              "order of smoothness: raise the two orders below by one to make up for it. Off by default.");
-        ImGui::SeparatorText("Smoothness orders");
-        const char* const kOrderTip =
-            "A blend of order k uses the step polynomial of degree 2k + 1 and is k times continuously\n"
-            "differentiable where it starts and ends. Higher: smoother there, steeper in between.";
-        changed |= ImGui::SliderInt("Line ends", &settings_.implicitLineOrder, 1, patch::Settings::kMaxBlendOrder, "%d",
-                                    ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SetItemTooltip("The blend at the end of a straight side, with the smooth line distance (2 by default).\n%s", kOrderTip);
-        changed |= ImGui::SliderInt("Parabola ends", &settings_.implicitParabolaOrder, 1, patch::Settings::kMaxBlendOrder, "%d",
-                                    ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SetItemTooltip("The blend at the end of a parabola, with the algebraic or the radial distance (2 by default).\n%s",
-                              kOrderTip);
-        changed |= ImGui::SliderInt("Width fade##order", &settings_.implicitCutFadeOrder, 1, patch::Settings::kMaxBlendOrder, "%d",
-                                    ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SetItemTooltip("The gradual take-up of the h-widths, with a width fade above 0 (1 by default).\n%s", kOrderTip);
-        static const std::vector<patch::Settings::ImplicitS> kSParameters{patch::Settings::ImplicitS::Blended,
-                                                                          patch::Settings::ImplicitS::Foot,
-                                                                          patch::Settings::ImplicitS::Confocal,
-                                                                          patch::Settings::ImplicitS::ConfocalBezier,
-                                                                          patch::Settings::ImplicitS::ConfocalShepard};
-        changed |= combo("s parameter", settings_.implicitS, kSParameters, kImplicitSNames);
-        ImGui::SetItemTooltip("What s of a side of the perimeter is:\n"
-                              "Blended: d of the previous side / (that + d of the next side). 0 and 1 on the two\n"
-                              "neighbours, but on the side itself not the parameter of its curve.\n"
-                              "Foot point: that, mixed with the parameter of the point of the side's line or parabola\n"
-                              "that the distance is measured to, by the weight\n"
-                              "d previous * d next / (d previous * d next + d of the side squared):\n"
-                              "on the side s is the parameter of its curve and the s-lines leave it at right angles;\n"
-                              "on the two neighbours it is the blended s. The patch keeps its boundary; its interior\n"
-                              "changes.\n"
-                              "Confocal: as Foot point, with another parameter along a parabolic side - where the side\n"
-                              "is met by the parabola through the point that shares its focus and opens the other\n"
-                              "way. One expression, with no root to choose; next to the side it is the foot point's.\n"
-                              "Confocal (B\u00e9zier): the blended s, corrected only on the sides where it runs badly -\n"
-                              "where on the side itself it is far from the side's own parameter (see the limit\n"
-                              "below). There s = (1 - w) blended + w confocal, w = 2 blended (1 - blended): the\n"
-                              "blended s near the two neighbours, half way to the confocal parameter in the middle.\n"
-                              "Confocal (Shepard): s = (tau / d^p + 1 / d next^p) / (1 / d previous^p + 1 / d^p + 1 / d next^p):\n"
-                              "0 on the previous side, the confocal parameter tau (as it is) on the side and 1 on the\n"
-                              "next, by the distances from the three sides to the power -p (the exponent below). On\n"
-                              "the side itself s is its parameter exactly. Only on the sides above the limit below,\n"
-                              "as for Confocal (B\u00e9zier); the others keep the blended s.");
-        const bool bezierS = settings_.implicitS == patch::Settings::ImplicitS::ConfocalBezier;
-        const bool shepardS = settings_.implicitS == patch::Settings::ImplicitS::ConfocalShepard;
-        if (bezierS || shepardS) {
-          changed |= slider("Dev. limit", settings_.implicitDeviationThreshold, 0.0, 1.0);
-          ImGui::SetItemTooltip("For every side the blended s is measured on the side itself against the side's own\n"
-                                "parameter: the largest difference is its deviation. The sides whose deviation is\n"
-                                "above this limit get the confocal parameter (mixed in, or interpolated); the others\n"
-                                "keep the blended s. 0.2 by default. 0: every side; 1: none.");
-          // Which sides: their deviations, as the patch on screen has them.
-          if (evaluation_ && evaluation_->implicitParameters && !evaluation_->implicitParameters->sideDeviations.empty() &&
-              shown_.implicitS == settings_.implicitS) {
-            const std::vector<double>& deviations = evaluation_->implicitParameters->sideDeviations;
-            std::string above, all;
-            for (std::size_t side = 0; side < deviations.size(); ++side) {
-              char text[32];
-              std::snprintf(text, sizeof text, "%s%zu: %.2f", side > 0 ? ", " : "", side, deviations[side]);
-              all += text;
-              if (deviations[side] > shown_.implicitDeviationThreshold) above += (above.empty() ? "" : ", ") + std::to_string(side);
-            }
-            ImGui::TextWrapped("Confocal on %s.", above.empty() ? "no side" : ("side " + above).c_str());
-            ImGui::SetItemTooltip("The deviation of every side of the perimeter:\n%s", all.c_str());
-          }
-          if (shepardS) {
-            changed |= ImGui::Checkbox("s by arc length", &settings_.implicitArcLength);
-            ImGui::SetItemTooltip("The parameter along a parabolic side by arc length: s runs evenly along the side.\n"
-                                  "Off: the parabola's own parameter, slow around its apex and fast along its legs -\n"
-                                  "which stretches the patch along a side that turns far (a U).");
-            const double minPower = kMinShepardPower, maxPower = kMaxShepardPower;
-            changed |= ImGui::SliderScalar("Exponent", ImGuiDataType_Double, &settings_.implicitShepardPower, &minPower, &maxPower,
-                                           "%.2f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SetItemTooltip("The exponent p of the weights d^-p by which 0, the confocal parameter and 1 are\n"
-                                  "interpolated, d being the distances from the previous side, the side and the next.\n"
-                                  "2 by default. Larger: the value of the nearest side holds farther and gives way more\n"
-                                  "abruptly. Above 1 the s-lines leave the side at right angles; with 1 the neighbours\n"
-                                  "turn them.");
-          }
-        } else if (settings_.implicitS != patch::Settings::ImplicitS::Blended) {
-          changed |= slider("Softness", settings_.implicitFootSoftness, kMinFootSoftness, kMaxFootSoftness);
-          ImGui::SetItemTooltip("How softly the parameter along the side is kept within the side beyond its ends -\n"
-                                "over a width of this times the distance from the side. 0 clamps it, which leaves a\n"
-                                "bend in the s-lines there. 0.5 by default.");
-          changed |= ImGui::Checkbox("s by arc length", &settings_.implicitArcLength);
-          ImGui::SetItemTooltip("The parameter along a parabolic side by arc length: s runs evenly along the side.\n"
-                                "Off: the parabola's own parameter, slow around its apex and fast along its legs -\n"
-                                "which stretches the patch along a side that turns far (a U).");
-          const double minPower = kMinBlendPower, maxPower = kMaxBlendPower;
-          changed |= ImGui::SliderScalar("Blend power", ImGuiDataType_Double, &settings_.implicitBlendPower, &minPower,
-                                         &maxPower, "%.2f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-          ImGui::SetItemTooltip("The exponent k of the weight of the parameter along the side against the blended s,\n"
-                                "P^k / (P^k + d^2k): P = the product of the distances from the two neighbours, d = the\n"
-                                "distance from the side. 1 by default. Larger: the side's parameter holds farther into\n"
-                                "the domain and gives way more abruptly near the neighbours.");
-        }
-        static const std::vector<patch::Settings::ImplicitReparameterization> kReparameterizations{
-            patch::Settings::ImplicitReparameterization::None, patch::Settings::ImplicitReparameterization::Parabola,
-            patch::Settings::ImplicitReparameterization::ArcLength, patch::Settings::ImplicitReparameterization::Ribbon};
-        changed |= combo("s along side", settings_.implicitReparameterization, kReparameterizations, kReparameterizationNames);
-        ImGui::SetItemTooltip("Re-parameterizes the s of every side, whatever it is above: s becomes g(s), with g a\n"
-                              "cubic spline of one variable per side, fitted so that on the side itself s is\n"
-                              "Side's curve: the parameter of the side's own line or parabola;\n"
-                              "Arc length: the arc length along the side;\n"
-                              "Ribbon: the parameter of the boundary curve of the ribbon there (what the harmonic s has).\n"
-                              "On the two neighbours s stays 0 and 1; inside, the s-lines are the same lines with\n"
-                              "other values. A side whose s does not rise all along it, or stalls so that no such\n"
-                              "function comes within 0.02 of the parameter wanted, keeps its s.");
-        if (settings_.implicitReparameterization != patch::Settings::ImplicitReparameterization::None && evaluation_ &&
-            evaluation_->implicitParameters && !evaluation_->implicitParameters->sideSplines.empty() &&
-            shown_.implicitReparameterization == settings_.implicitReparameterization) {
-          const auto& splines = evaluation_->implicitParameters->sideSplines;
-          std::string kept, all;
-          double worst = 0;
-          for (std::size_t side = 0; side < splines.size(); ++side) {
-            char text[48];
-            if (splines[side].applied) {
-              std::snprintf(text, sizeof text, "%s%zu: %.4f", side > 0 ? ", " : "", side, splines[side].residual);
-              worst = std::max(worst, splines[side].residual);
-            } else {
-              std::snprintf(text, sizeof text, "%s%zu: kept", side > 0 ? ", " : "", side);
-              kept += (kept.empty() ? "" : ", ") + std::to_string(side);
-            }
-            all += text;
-          }
-          if (kept.empty()) ImGui::TextWrapped("Every side, within %.4f.", worst);
-          else ImGui::TextWrapped("Not side %s (its s stalls or falls along it); the others within %.4f.", kept.c_str(), worst);
-          ImGui::SetItemTooltip("How far s is on each side, at worst, from the parameter wanted (the residual of the fit):\n%s", all.c_str());
-        }
-      }
-    }
-    changed |= ImGui::Checkbox("Deform parameters", &settings_.deformParameters);
-    ImGui::SetItemTooltip("libcdgbs's deformation of the distance parameter h: on the sides whose ribbons have more\n"
-                          "control points than their degree plus one, h leaves the boundary slower or faster in the\n"
-                          "middle of the side, and as before at its ends. Off: the local parameters as they are.");
-    if (settings_.deformParameters) {
-      const bool wasPerSide = settings_.deformPerSide;
-      ImGui::BeginDisabled(settings_.deformPerSide);
-      changed |= slider("Deformation", settings_.deformValue, kMinDeformValue, kMaxDeformValue);
-      ImGui::EndDisabled();
-      ImGui::SetItemTooltip("-0.25: h leaves the middle of a side at a quarter of the speed\n"
-                            "0: at half the speed (libcdgbs's default)\n"
-                            "0.5: no change\n1: at one and a half times the speed");
-      changed |= ImGui::Checkbox("Per side", &settings_.deformPerSide);
-      ImGui::SetItemTooltip("A value for every side; then any side can be deformed, whatever its ribbon\n"
-                            "(0.5 leaves a side as it is). A closed side - a hole without corners - is\n"
-                            "deformed in h alone, all around it the way another side is in its middle.");
-      // The values per side start from the ones in effect.
-      if (settings_.deformPerSide && !wasPerSide && evaluation_) settings_.deformValues = evaluation_->deformValues;
-      if (settings_.deformPerSide && evaluation_) {
-        // Sides without a value of their own (the number of sides can change,
-        // with the type) take the value in effect.
-        for (std::size_t i = settings_.deformValues.size(); i < evaluation_->deformValues.size(); ++i)
-          settings_.deformValues.push_back(evaluation_->deformValues[i]);
-        settings_.deformValues.resize(evaluation_->deformValues.size());
-        ImGui::PushID("deformation per side");
-        for (std::size_t i = 0; i < settings_.deformValues.size(); ++i) {
-          const std::string label = "Side " + std::to_string(i);
-          changed |= slider(label.c_str(), settings_.deformValues[i], kMinDeformValue, kMaxDeformValue);
-        }
-        if (ImGui::Button("Set all to the value above")) {
-          std::fill(settings_.deformValues.begin(), settings_.deformValues.end(), settings_.deformValue);
-          changed = true;
-        }
-        ImGui::PopID();
-      }
-    }
+    // The mu weights of the blends: the library's corner-based ones or
+    // the base-refined variant.
+    int mu = settings_.baseRefinedMu ? 1 : 0;
+    changed |= ImGui::Combo("Mu weights", &mu, "Corner\0Base-refined\0");
+    settings_.baseRefinedMu = mu == 1;
+    changed |= ImGui::Checkbox("Displacement eval.", &settings_.displacement);
     if (changed) evaluate(patch::Change::Everything);
-    hWidthControls();
-    domainControls();
-    cornerControls();
   }
 
   // The S-patch the net is turned into.
-  if (evaluation_ && evaluation_->derivedNet) {
-    ImGui::SeparatorText("S-patch");
+  if (evaluation_ && evaluation_->derivedNet && section("S-patch")) {
     ImGui::TextDisabled("depth %d, %d control points", evaluation_->derivedNet->depth,
                         int(evaluation_->derivedNet->points.size()));
     if (ImGui::Checkbox("S-patch net", &showDerivedNet_)) {
@@ -792,8 +578,12 @@ void Multisided::patchTab() {
 
   // The cross-tangents the transfinite library gives the boundary curves.
   if (patch::hasCrossTangents(settings_.type)) {
-    ImGui::SeparatorText("Ribbon lengths");
+    const bool open = section("Ribbon lengths");
     ImGui::SetItemTooltip("Length of each side's cross-tangent");
+    if (!open) {
+      ImGui::PopID();
+      return;
+    }
     std::vector<patch::Side>& sides = model_.loops[0];
     for (std::size_t i = 0; i < sides.size(); ++i) {
       const std::string label = "Side " + std::to_string(i);
@@ -817,6 +607,8 @@ void Multisided::patchTab() {
 }
 
 void Multisided::ribbonsTab() {
+  // (First: a change there reads the file again, and the rest is of the patch read.)
+  inputControls();
   ImGui::PushID("constraints");
   // (Kept alive here: what follows may evaluate the patch anew.)
   const std::shared_ptr<const patch::Evaluation> shown = evaluation_;
@@ -828,202 +620,202 @@ void Multisided::ribbonsTab() {
     ImGui::PopID();
     return;
   }
-
-  ImGui::SeparatorText("Show");
-  const auto selected = selectedControlVector();
-  bool vectors = ImGui::Checkbox("Control vectors", &showVectors_);
-  ImGui::SetItemTooltip("The cross-derivative of every side at the places where its scaling and shearing\n"
-                        "are controlled, drawn from the boundary to the second control row.\n"
-                        "Shift-click a tip and drag it: it stays in the tangent plane of the ribbon.\n"
-                        "(They are shown whether the control nets are or not.)");
-  if (showVectors_) {
-    if (ImGui::Checkbox("Tangent planes", &showPlanes_)) showTangentPlanes();
-    ImGui::SetItemTooltip("Around every control vector, a piece of the plane it is confined to:\n"
-                          "the tangent plane that the ribbon gives along its side.\n"
-                          "The plane of the selected vector is drawn larger.");
-  }
-  ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
-  vectors |= ImGui::Combo("Pinned ends", &pinnedEnds_, "none\0corners\0corners and twists\0");
-  ImGui::SetItemTooltip("What the edits of the control vectors leave alone at the ends of a side:\n"
-                        "nothing; the vectors at the corners (the cross-derivatives of the corners);\n"
-                        "or those and their neighbours, which keeps the twists at the corners too.\n"
-                        "Pinned vectors are drawn but cannot be dragged. A side of few vectors (four,\n"
-                        "for cubic functions) has none left with the twists pinned: use +d or +k.");
-  if (vectors) {
-    if (showVectors_) wakeControlStructure();
-    showControlVectors(selected);
-  }
-  // The nets on screen are those of the ribbons the patch is blended from:
-  // of a scaled or sheared side, the constrained ribbon.  The ribbon such a
-  // side was given is an extra.  (The checkbox is alive only while there is
-  // such a side, but always there, so that nothing moves when that changes.)
-  ImGui::BeginDisabled(std::none_of(e.constraints.begin(), e.constraints.end(),
-                                    [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
-  if (ImGui::Checkbox("Input ribbons", &showInputRibbons_)) {
-    if (showInputRibbons_) wakeControlStructure();
-    showInputRibbons();
-  }
-  ImGui::EndDisabled();
-  ImGui::SetItemTooltip("The control nets drawn are those of the ribbons the patch is blended from: for a\n"
-                        "scaled or sheared side the constrained ribbon, which the control vectors edit.\n"
-                        "(In the exact form it has a higher degree, and so more points.)\n"
-                        "This also shows the ribbons such sides were given, fainter, and lets their\n"
-                        "control points be dragged. Available once a side is scaled or sheared.");
-
-  ImGui::SeparatorText("Constrained ribbon");
   using Settings = patch::Settings;
-  bool changed = combo("Form", settings_.constraintForm,
-                       {Settings::ConstraintForm::ExactG1, Settings::ConstraintForm::ApproxNG1}, kFormNames);
-  ImGui::SetItemTooltip("How a scaled and sheared ribbon is represented.\n"
-                        "Exact: degree raised (6 for cubics), the tangent plane kept exactly.\n"
-                        "(Not for a plain multiplier, i.e. one number alpha and no beta: such a\n"
-                        "side keeps the degree and knots of its ribbon in either form.)\n"
-                        "Approximate: degree and knots kept, least-squares fit; the tangent plane\n"
-                        "is off by the small angle listed under Sides.");
-  if (settings_.constraintForm == Settings::ConstraintForm::ApproxNG1) {
-    changed |= ImGui::SliderScalar("Tolerance", ImGuiDataType_Double, &settings_.ng1Tolerance, &kMinNg1Tolerance,
-                                   &kMaxNg1Tolerance, "%.3f deg",
-                                   ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-    ImGui::SetItemTooltip("Largest allowed angle between the tangent planes of the approximate ribbon\n"
-                          "and of the given one; a side beyond it is reported");
-    changed |= ImGui::SliderInt("Refinements", &settings_.ng1Refinements, 0, kMaxNg1Refinements, "%d",
-                                ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SetItemTooltip("How often the knot spans of a ribbon may be halved to meet the tolerance;\n"
-                          "0 keeps the knots of the given ribbon");
-    changed |= ImGui::Checkbox("Keep end derivatives", &settings_.ng1KeepEndDerivatives);
-    ImGui::SetItemTooltip("The second row also keeps the end derivatives of the exact one: the twists\n"
-                          "at the corners of the patch. This leaves the fit less freedom near the ends,\n"
-                          "so allow some refinements with it. Where the tolerance is still missed and\n"
-                          "the fit without them is better, that fit is used (see the list of sides).");
-  }
-  if (changed) evaluate(patch::Change::Everything);
+  multiplierControls();
 
-  ImGui::SeparatorText("Scaling and shearing");
-  if (ImGui::Button("Initial placement")) placeRibbons(placeAlphaOnly_, placePinnedEnds_);
-  ImGui::SetItemTooltip("Set the scaling and shearing of every side from the domain: the second control row\n"
-                        "of a ribbon is put where the patch has its h = 1 / cross-degree isoline");
-  ImGui::SameLine();
-  int sets = placeAlphaOnly_ ? 1 : 0;
-  ImGui::SetNextItemWidth(-FLT_MIN);
-  if (ImGui::Combo("##sets", &sets, "alpha, beta\0alpha only\0")) placeAlphaOnly_ = sets == 1;
-  ImGui::SetItemTooltip("What the initial placement sets: scaling and shearing,\nor the scaling only (the shearing stays as it is)");
-  ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
-  ImGui::Combo("Placement keeps", &placePinnedEnds_, "nothing\0corners\0corners and twists\0");
-  ImGui::SetItemTooltip("What the initial placement leaves as it is at the ends of a side: nothing;\n"
-                        "the vectors at the corners; or those and the twists at the corners.\n"
-                        "A side that has no freedom left with that is not placed (use +d or +k).");
-  // (The note goes when alpha or beta is set otherwise -- but not while a slider is held: the
-  // rows below, the slider among them, would jump up under the mouse.)
-  if (placementNoteDone_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-    placementNote_.clear();
-    placementNoteDone_ = false;
-  }
-  if (!placementNote_.empty()) ImGui::TextWrapped("%s", placementNote_.c_str());
-
-  // Constant functions on all sides; a click without a change does nothing.
-  const double alphaBefore = constantAlpha_, betaBefore = constantBeta_;
-  bool constant = slider("alpha (all)", constantAlpha_, kMinAlpha, kMaxAlpha);
-  ImGui::SetItemTooltip("Scale the cross-derivatives of all sides by this factor\n(replaces what the sides have)");
-  constant |= slider("beta (all)", constantBeta_, kMinBeta, kMaxBeta, "%.3f");
-  ImGui::SetItemTooltip("Shear the cross-derivatives of all sides: this multiple of the derivative\n"
-                        "along the boundary is added (replaces what the sides have)");
-  if (constant && (constantAlpha_ != alphaBefore || constantBeta_ != betaBefore)) {
-    placementNoteDone_ = true;
-    if (!constrain([&] { patch::setConstantScalars(model_, *evaluation_, constantAlpha_, constantBeta_); })) {
-      constantAlpha_ = alphaBefore;
-      constantBeta_ = betaBefore;
-    }
-  }
-
-  const bool constrained = std::any_of(model_.constraints.begin(), model_.constraints.end(),
-                                       [](const patch::Scalars& scalars) { return !scalars.empty(); });
-  ImGui::BeginDisabled(!constrained);
-  const bool reset = ImGui::Button("Reset");
-  ImGui::EndDisabled();
-  ImGui::SetItemTooltip("Back to the ribbons as given: alpha = 1 and beta = 0 on every side");
-  if (reset) {
-    resetConstraints();
-    ImGui::PopID();
-    return;
-  }
-
-  // One row per side: the ranges of its functions and the buttons that
-  // give them more freedom; the rest is in the tooltip of the row.
+  // What the buttons below ask for is done at the end: until then the tab is of the patch that `e` is.
+  bool reset = false;
   int elevate = -1, refine = -1;
-  ImGui::SeparatorText("Sides");
-  {
-    const bool approximate = shown_.constraintForm == Settings::ConstraintForm::ApproxNG1;
-    double worstAngle = 0;
-    int worstSide = -1;
-    if (ImGui::BeginTable("sides", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
-      ImGui::TableSetupColumn("side");
-      ImGui::TableSetupColumn("alpha");
-      ImGui::TableSetupColumn("beta");
-      ImGui::TableSetupColumn("add");
-      ImGui::TableHeadersRow();
-      for (std::size_t side = 0; side < e.constraints.size(); ++side) {
-        const patch::Evaluation::Constraint& c = e.constraints[side];
-        ImGui::PushID(int(side));
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        const af::Vec3 color = look_.color(patch::Grouping::Ribbon, c.ribbon, kNeutralColor);
-        ImGui::TextColored({float(color.x()), float(color.y()), float(color.z()), 1.0f}, "%zu", side);
-        if (!c.unavailable.empty()) {
-          ImGui::TableNextColumn();
-          ImGui::TextDisabled("-");
-          ImGui::SetItemTooltip("Cannot be constrained: %s", c.unavailable.c_str());
-          ImGui::PopID();
-          continue;
-        }
-        std::string details = "alpha and beta: degree " + std::to_string(c.scalars.degree) + ", " +
-                              std::to_string(c.vectors.size()) + " control vectors\nthe ribbon: degree " +
-                              std::to_string(c.degree) + ", " + std::to_string(c.columns) + " control points per row";
-        if (!c.built) details += "\nThe constrained ribbon could not be built: the side has its given ribbon.";
-        if (!c.exact) {
-          char angle[160];
-          std::snprintf(angle, sizeof angle, "\ntangent plane off by up to %.4f deg (mean %.4f), %d refinement%s%s",
-                        c.maxAngle, c.meanAngle, c.refinements, c.refinements == 1 ? "" : "s",
-                        c.withinTolerance ? "" : "\nThe tolerance is not met.");
-          details += angle;
-          if (shown_.ng1KeepEndDerivatives)
-            details += c.endDerivativesKept ? "\nend derivatives kept" : "\nend derivatives not kept (the fit without them is better, or too few control points)";
-          if (c.maxAngle >= worstAngle) {
-            worstAngle = c.maxAngle;
-            worstSide = int(side);
-          }
-        }
-        ImGui::SetItemTooltip("%s", details.c_str());
-        const auto range = [&](const std::array<double, 2>& r) {
-          ImGui::TableNextColumn();
-          if (r[1] - r[0] < 5e-3) ImGui::Text("%.2f", 0.5 * (r[0] + r[1]));
-          else ImGui::Text("%.2f..%.2f", r[0], r[1]);
-          ImGui::SetItemTooltip("%s", details.c_str());
-        };
-        range(c.alphaRange);
-        range(c.betaRange);
-        ImGui::TableNextColumn();
-        if (ImGui::SmallButton("+d")) elevate = int(side);
-        ImGui::SetItemTooltip("Raise the degree of alpha and beta by one:\nmore control vectors, the same functions");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("+k")) refine = int(side);
-        ImGui::SetItemTooltip("Halve every knot span of alpha and beta:\nmore control vectors, the same functions");
-        ImGui::PopID();
-      }
-      ImGui::EndTable();
+  if (section("Scaling and shearing")) {
+    if (ImGui::Button("Initial placement")) placeRibbons(placeAlphaOnly_, placePinnedEnds_);
+    ImGui::SetItemTooltip("Set the scaling and shearing of every side from the domain: the second control row\n"
+                          "of a ribbon is put where the patch has its h = 1 / cross-degree isoline");
+    ImGui::SameLine();
+    int sets = placeAlphaOnly_ ? 1 : 0;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::Combo("##sets", &sets, "alpha, beta\0alpha only\0")) placeAlphaOnly_ = sets == 1;
+    ImGui::SetItemTooltip("What the initial placement sets: scaling and shearing,\nor the scaling only (the shearing stays as it is)");
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    ImGui::Combo("Placement keeps", &placePinnedEnds_, "nothing\0corners\0corners and twists\0");
+    ImGui::SetItemTooltip("What the initial placement leaves as it is at the ends of a side: nothing;\n"
+                          "the vectors at the corners; or those and the twists at the corners.\n"
+                          "A side that has no freedom left with that is not placed (use +d or +k).");
+    // (The note goes when alpha or beta is set otherwise -- but not while a slider is held: the
+    // rows below, the slider among them, would jump up under the mouse.)
+    if (placementNoteDone_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      placementNote_.clear();
+      placementNoteDone_ = false;
     }
-    // The measured deviation of the approximate ribbons, at its worst.
-    if (approximate && worstSide >= 0)
-      ImGui::Text("Max. angle %.4f deg (side %d)", worstAngle, worstSide);
-    if (approximate && worstSide >= 0)
-      ImGui::SetItemTooltip("The largest angle between the tangent planes of an approximate ribbon\nand of the ribbon as given");
-    else if (approximate) ImGui::TextDisabled("No side is constrained: nothing approximated");
+    if (!placementNote_.empty()) ImGui::TextWrapped("%s", placementNote_.c_str());
+
+    // Constant functions on all sides; a click without a change does nothing.
+    const double alphaBefore = constantAlpha_, betaBefore = constantBeta_;
+    bool constant = slider("alpha (all)", constantAlpha_, kMinAlpha, kMaxAlpha);
+    ImGui::SetItemTooltip("Scale the cross-derivatives of all sides by this factor\n(replaces what the sides have)");
+    constant |= slider("beta (all)", constantBeta_, kMinBeta, kMaxBeta, "%.3f");
+    ImGui::SetItemTooltip("Shear the cross-derivatives of all sides: this multiple of the derivative\n"
+                          "along the boundary is added (replaces what the sides have)");
+    if (constant && (constantAlpha_ != alphaBefore || constantBeta_ != betaBefore)) {
+      placementNoteDone_ = true;
+      if (!constrain([&] { patch::setConstantScalars(model_, *evaluation_, constantAlpha_, constantBeta_); })) {
+        constantAlpha_ = alphaBefore;
+        constantBeta_ = betaBefore;
+      }
+    }
+
+    const bool constrained = std::any_of(model_.constraints.begin(), model_.constraints.end(),
+                                         [](const patch::Scalars& scalars) { return !scalars.empty(); });
+    ImGui::BeginDisabled(!constrained);
+    reset = ImGui::Button("Reset");
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Back to the ribbons as given: alpha = 1 and beta = 0 on every side");
+
+    // One row per side: the ranges of its functions and the buttons that
+    // give them more freedom; the rest is in the tooltip of the row.
+    ImGui::SeparatorText("Sides");
+    {
+      const bool approximate = shown_.constraintForm == Settings::ConstraintForm::ApproxNG1;
+      double worstAngle = 0;
+      int worstSide = -1;
+      if (ImGui::BeginTable("sides", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("side");
+        ImGui::TableSetupColumn("alpha");
+        ImGui::TableSetupColumn("beta");
+        ImGui::TableSetupColumn("add");
+        ImGui::TableHeadersRow();
+        for (std::size_t side = 0; side < e.constraints.size(); ++side) {
+          const patch::Evaluation::Constraint& c = e.constraints[side];
+          ImGui::PushID(int(side));
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn();
+          ImGui::AlignTextToFramePadding();
+          const af::Vec3 color = look_.color(patch::Grouping::Ribbon, c.ribbon, kNeutralColor);
+          ImGui::TextColored({float(color.x()), float(color.y()), float(color.z()), 1.0f}, "%zu", side);
+          if (!c.unavailable.empty()) {
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("-");
+            ImGui::SetItemTooltip("Cannot be constrained: %s", c.unavailable.c_str());
+            ImGui::PopID();
+            continue;
+          }
+          std::string details = "alpha and beta: degree " + std::to_string(c.scalars.degree) + ", " +
+                                std::to_string(c.vectors.size()) + " control vectors\nthe ribbon: degree " +
+                                std::to_string(c.degree) + ", " + std::to_string(c.columns) + " control points per row";
+          if (!c.built) details += "\nThe constrained ribbon could not be built: the side has its given ribbon.";
+          if (!c.exact) {
+            char angle[160];
+            std::snprintf(angle, sizeof angle, "\ntangent plane off by up to %.4f deg (mean %.4f), %d refinement%s%s",
+                          c.maxAngle, c.meanAngle, c.refinements, c.refinements == 1 ? "" : "s",
+                          c.withinTolerance ? "" : "\nThe tolerance is not met.");
+            details += angle;
+            if (shown_.ng1KeepEndDerivatives)
+              details += c.endDerivativesKept ? "\nend derivatives kept" : "\nend derivatives not kept (the fit without them is better, or too few control points)";
+            if (c.maxAngle >= worstAngle) {
+              worstAngle = c.maxAngle;
+              worstSide = int(side);
+            }
+          }
+          ImGui::SetItemTooltip("%s", details.c_str());
+          const auto range = [&](const std::array<double, 2>& r) {
+            ImGui::TableNextColumn();
+            if (r[1] - r[0] < 5e-3) ImGui::Text("%.2f", 0.5 * (r[0] + r[1]));
+            else ImGui::Text("%.2f..%.2f", r[0], r[1]);
+            ImGui::SetItemTooltip("%s", details.c_str());
+          };
+          range(c.alphaRange);
+          range(c.betaRange);
+          ImGui::TableNextColumn();
+          if (ImGui::SmallButton("+d")) elevate = int(side);
+          ImGui::SetItemTooltip("Raise the degree of alpha and beta by one:\nmore control vectors, the same functions");
+          ImGui::SameLine();
+          if (ImGui::SmallButton("+k")) refine = int(side);
+          ImGui::SetItemTooltip("Halve every knot span of alpha and beta:\nmore control vectors, the same functions");
+          ImGui::PopID();
+        }
+        ImGui::EndTable();
+      }
+      // The measured deviation of the approximate ribbons, at its worst.
+      if (approximate && worstSide >= 0)
+        ImGui::Text("Max. angle %.4f deg (side %d)", worstAngle, worstSide);
+      if (approximate && worstSide >= 0)
+        ImGui::SetItemTooltip("The largest angle between the tangent planes of an approximate ribbon\nand of the ribbon as given");
+      else if (approximate) ImGui::TextDisabled("No side is constrained: nothing approximated");
+    }
+  }
+
+  if (section("Control vectors")) {
+    const auto selected = selectedControlVector();
+    bool vectors = ImGui::Checkbox("Control vectors", &showVectors_);
+    ImGui::SetItemTooltip("The cross-derivative of every side at the places where its scaling and shearing\n"
+                          "are controlled, drawn from the boundary to the second control row.\n"
+                          "Shift-click a tip and drag it: it stays in the tangent plane of the ribbon.\n"
+                          "(They are shown whether the control nets are or not.)");
+    if (showVectors_) {
+      if (ImGui::Checkbox("Tangent planes", &showPlanes_)) showTangentPlanes();
+      ImGui::SetItemTooltip("Around every control vector, a piece of the plane it is confined to:\n"
+                            "the tangent plane that the ribbon gives along its side.\n"
+                            "The plane of the selected vector is drawn larger.");
+    }
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    vectors |= ImGui::Combo("Pinned ends", &pinnedEnds_, "none\0corners\0corners and twists\0");
+    ImGui::SetItemTooltip("What the edits of the control vectors leave alone at the ends of a side:\n"
+                          "nothing; the vectors at the corners (the cross-derivatives of the corners);\n"
+                          "or those and their neighbours, which keeps the twists at the corners too.\n"
+                          "Pinned vectors are drawn but cannot be dragged. A side of few vectors (four,\n"
+                          "for cubic functions) has none left with the twists pinned: use +d or +k.");
+    if (vectors) {
+      if (showVectors_) wakeControlStructure();
+      showControlVectors(selected);
+    }
+    // The nets on screen are those of the ribbons the patch is blended from:
+    // of a scaled or sheared side, the constrained ribbon.  The ribbon such a
+    // side was given is an extra.  (The checkbox is alive only while there is
+    // such a side, but always there, so that nothing moves when that changes.)
+    ImGui::BeginDisabled(std::none_of(e.constraints.begin(), e.constraints.end(),
+                                      [](const patch::Evaluation::Constraint& c) { return !c.net[0].empty(); }));
+    if (ImGui::Checkbox("Input ribbons", &showInputRibbons_)) {
+      if (showInputRibbons_) wakeControlStructure();
+      showInputRibbons();
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("The control nets drawn are those of the ribbons the patch is blended from: for a\n"
+                          "scaled or sheared side the constrained ribbon, which the control vectors edit.\n"
+                          "(In the exact form it has a higher degree, and so more points.)\n"
+                          "This also shows the ribbons such sides were given, fainter, and lets their\n"
+                          "control points be dragged. Available once a side is scaled or sheared.");
+  }
+
+  if (section("Constrained ribbon form", false)) {
+    bool changed = combo("Form", settings_.constraintForm,
+                         {Settings::ConstraintForm::ExactG1, Settings::ConstraintForm::ApproxNG1}, kFormNames);
+    ImGui::SetItemTooltip("How a scaled and sheared ribbon is represented.\n"
+                          "Exact: degree raised (6 for cubics), the tangent plane kept exactly.\n"
+                          "(Not for a plain multiplier, i.e. one number alpha and no beta: such a\n"
+                          "side keeps the degree and knots of its ribbon in either form.)\n"
+                          "Approximate: degree and knots kept, least-squares fit; the tangent plane\n"
+                          "is off by the small angle listed under Sides.");
+    if (settings_.constraintForm == Settings::ConstraintForm::ApproxNG1) {
+      changed |= ImGui::SliderScalar("Tolerance", ImGuiDataType_Double, &settings_.ng1Tolerance, &kMinNg1Tolerance,
+                                     &kMaxNg1Tolerance, "%.3f deg",
+                                     ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+      ImGui::SetItemTooltip("Largest allowed angle between the tangent planes of the approximate ribbon\n"
+                            "and of the given one; a side beyond it is reported");
+      changed |= ImGui::SliderInt("Refinements", &settings_.ng1Refinements, 0, kMaxNg1Refinements, "%d",
+                                  ImGuiSliderFlags_AlwaysClamp);
+      ImGui::SetItemTooltip("How often the knot spans of a ribbon may be halved to meet the tolerance;\n"
+                            "0 keeps the knots of the given ribbon");
+      changed |= ImGui::Checkbox("Keep end derivatives", &settings_.ng1KeepEndDerivatives);
+      ImGui::SetItemTooltip("The second row also keeps the end derivatives of the exact one: the twists\n"
+                            "at the corners of the patch. This leaves the fit less freedom near the ends,\n"
+                            "so allow some refinements with it. Where the tolerance is still missed and\n"
+                            "the fit without them is better, that fit is used (see the list of sides).");
+    }
+    if (changed) evaluate(patch::Change::Everything);
   }
   ImGui::PopID();
-  if (elevate >= 0) constrain([&] { patch::elevateScalars(model_, *evaluation_, elevate); });
-  if (refine >= 0) constrain([&] { patch::refineScalars(model_, *evaluation_, refine); });
-  // (After the edits above, which are of the patch that `e` is.)
-  if (elevate < 0 && refine < 0) multiplierControls();
+  if (reset) resetConstraints();
+  else if (elevate >= 0) constrain([&] { patch::elevateScalars(model_, *evaluation_, elevate); });
+  else if (refine >= 0) constrain([&] { patch::refineScalars(model_, *evaluation_, refine); });
 }
 
 void Multisided::multiplierControls() {
@@ -1031,11 +823,15 @@ void Multisided::multiplierControls() {
   const std::shared_ptr<const patch::Evaluation> shown = evaluation_;
   const std::vector<patch::Evaluation::Constraint>& sides = shown->constraints;
   ImGui::PushID("multipliers");
-  ImGui::SeparatorText("Ribbon multipliers");
+  const bool open = section("Ribbon multipliers");
   ImGui::SetItemTooltip("The simplest scaling of a side: its cross-derivative times one number, i.e. the\n"
                         "constant functions alpha = multiplier, beta = 0. The ribbon keeps its degree and\n"
                         "knots; its second control row moves to boundary + multiplier * (row - boundary).\n"
                         "Setting a multiplier replaces the alpha and beta a side has. 1 is the ribbon as given.");
+  if (!open) {
+    ImGui::PopID();
+    return;
+  }
   std::vector<std::optional<double>> wanted(sides.size());
   bool edited = false;
   {
@@ -1154,10 +950,8 @@ void Multisided::hWidthControls() {
   if (changed) evaluate(patch::Change::Everything);
 }
 
-// How the ribbons of the file are made to agree at the corners: at the end of
-// the Patch tab, folded.
+// How the ribbons of the file are made to agree at the corners (under "Input").
 void Multisided::cornerControls() {
-  if (!ImGui::CollapsingHeader("Corners")) return;
   ImGui::PushID("corners");
   ImGui::BeginDisabled(!lastFile_.has_value());
   bool twists = compatibleTwists_, derivatives = compatibleDerivatives_;
@@ -1188,40 +982,57 @@ void Multisided::cornerControls() {
   ImGui::PopID();
 }
 
-// How the domain is generated: the samples of the boundary, the place of the
-// holes, the mesh.  Folded by default: the values are the library's own and
-// seldom need a change.
-void Multisided::domainControls() {
-  if (!ImGui::CollapsingHeader("Domain generation")) return;
-  ImGui::PushID("domain generation");
+// The domain of a patch over the curved domain: its shape -- as generated, or
+// simplified to lines, parabolas and circles, which can be set by hand -- and
+// how it is generated: the samples of the boundary, the mesh, the place of the
+// holes.  (The last two folded: the values are the library's own and seldom
+// need a change.)
+void Multisided::domainTab() {
+  ImGui::PushID("domain");
   bool changed = false;
-  changed |= ImGui::Checkbox("Sample by arc length", &settings_.arcLengthSampling);
-  ImGui::SetItemTooltip("The samples of a side of the boundary evenly by arc length.\n"
-                        "Off: evenly in the parameter of its curve.");
-  changed |= ImGui::Checkbox("Sample holes by parameter", &settings_.uniformHoleSampling);
-  ImGui::SetItemTooltip("The holes are sampled evenly in the parameter of their curves, whatever the setting above,\n"
-                        "with as many samples on every side of a hole. With the implicit local parameters the s of\n"
-                        "a hole is then the angle around it itself. Off: that angle is mapped piecewise linearly\n"
-                        "between the samples, which leaves a faint crease in the patch on the ray through each.");
-  changed |= slider("Mesh angle", settings_.meshMinAngle, 0.0, kMaxMeshAngle, "%.1f deg");
-  ImGui::SetItemTooltip("The smallest angle of the triangles of the domain mesh (0: no bound). The samples of the\n"
-                        "boundary stay as they are, so triangles at the boundary may still be worse.");
-  const double minArea = kMinMeshArea, maxArea = kMaxMeshArea;
-  changed |= ImGui::SliderScalar("Mesh area", ImGuiDataType_Double, &settings_.meshAreaFactor, &minArea, &maxArea, "%.2f",
-                                 ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-  ImGui::SetItemTooltip("The largest area of a triangle, as a multiple of the equilateral triangle whose edge is\n"
-                        "the edge length of the boundary (which Resolution sets). Above 1 the interior of the mesh\n"
-                        "is coarser than its boundary, below 1 finer.");
-  {
-    const bool simplified = settings_.simpleDomain || settings_.localParameters == patch::Settings::LocalParameters::Implicit;
-    ImGui::BeginDisabled(!simplified);
-    changed |= slider("Parabola from", settings_.simpleDomainMinBulge, 0.0, kMaxMinBulge);
+  const bool usesSimplified =
+      settings_.simpleDomain || settings_.localParameters == patch::Settings::LocalParameters::Implicit;
+  if (section("Shape")) {
+    // Implicit parameters are those of the simplified domain: it is used
+    // then, whatever this switch says.
+    const bool implied = settings_.localParameters == patch::Settings::LocalParameters::Implicit;
+    bool simplified = settings_.simpleDomain || implied;
+    ImGui::BeginDisabled(implied);
+    if (ImGui::Checkbox("Simplified domain", &simplified)) {
+      settings_.simpleDomain = simplified;
+      changed = true;
+    }
     ImGui::EndDisabled();
+    ImGui::SetItemTooltip("The domain made of straight lines, parabolas and circles in place of the curved one:\n"
+                          "a side of the perimeter becomes the straight line between its ends or, where it curves\n"
+                          "into the domain by enough, a parabolic arc; a hole becomes a circle. If these would\n"
+                          "cross each other the curved domain is kept, with a note.\n"
+                          "Implicit local parameters always use it.");
+    // The simplified domain set by hand: the switch of the Domain window, where it is done.
+    ImGui::BeginDisabled(!domainEditable());
+    if (ImGui::Checkbox("Edit by hand", &editDomain_) && editDomain_) showDomain_ = true;
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("%s", domainEditable()
+                                    ? "Set the lines, parabolas and circles of the simplified domain by hand, in the Domain\n"
+                                      "window (\"Edit\" there is this switch): Shift-drag a handle. The curves then stay as\n"
+                                      "set while the patch is edited; Reset fits them again."
+                                    : "The simplified domain can be set by hand: switch on Simplified domain,\n"
+                                      "or the implicit parameters (Parameters tab), first.");
+    if (settings_.simpleDomainShape) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Reset")) resetDomainShape();
+      ImGui::SetItemTooltip("Back to the fitted lines, parabolas and circles");
+      ImGui::SameLine();
+      ImGui::TextDisabled("set by hand");
+    }
+    ImGui::Checkbox("Domain window", &showDomain_);
+  }
+  if (usesSimplified && section("Simplified domain fit")) {
+    changed |= slider("Parabola from", settings_.simpleDomainMinBulge, 0.0, kMaxMinBulge);
     ImGui::SetItemTooltip("Simplified domain: a side becomes a parabola if it curves into the domain by at least\n"
                           "this fraction of its chord, and the straight line between its ends otherwise.\n"
                           "(Measured at the middle control point of the parabola, twice as far from the chord\n"
                           "as the arc itself: a side as round as a half circle has about 1.)");
-    ImGui::BeginDisabled(!simplified);
     bool byDistance = settings_.simpleDomainFit == patch::Settings::ParabolaFit::Distance;
     if (ImGui::Checkbox("Fit parabolas by distance", &byDistance)) {
       settings_.simpleDomainFit = byDistance ? patch::Settings::ParabolaFit::Distance : patch::Settings::ParabolaFit::Parameter;
@@ -1234,9 +1045,27 @@ void Multisided::domainControls() {
     ImGui::SetItemTooltip("Simplified domain: the samples of a parabolic side at equal arc lengths along it,\n"
                           "as the samples of the boundary are in 3D. Off: at uniform parameters of the parabola,\n"
                           "crowded around its apex.");
-    ImGui::EndDisabled();
   }
-  if (model_.loops.size() > 1) {
+  if (section("Sampling and mesh", false)) {
+    changed |= ImGui::Checkbox("Sample by arc length", &settings_.arcLengthSampling);
+    ImGui::SetItemTooltip("The samples of a side of the boundary evenly by arc length.\n"
+                          "Off: evenly in the parameter of its curve.");
+    changed |= ImGui::Checkbox("Sample holes by parameter", &settings_.uniformHoleSampling);
+    ImGui::SetItemTooltip("The holes are sampled evenly in the parameter of their curves, whatever the setting above,\n"
+                          "with as many samples on every side of a hole. With the implicit local parameters the s of\n"
+                          "a hole is then the angle around it itself. Off: that angle is mapped piecewise linearly\n"
+                          "between the samples, which leaves a faint crease in the patch on the ray through each.");
+    changed |= slider("Mesh angle", settings_.meshMinAngle, 0.0, kMaxMeshAngle, "%.1f deg");
+    ImGui::SetItemTooltip("The smallest angle of the triangles of the domain mesh (0: no bound). The samples of the\n"
+                          "boundary stay as they are, so triangles at the boundary may still be worse.");
+    const double minArea = kMinMeshArea, maxArea = kMaxMeshArea;
+    changed |= ImGui::SliderScalar("Mesh area", ImGuiDataType_Double, &settings_.meshAreaFactor, &minArea, &maxArea, "%.2f",
+                                   ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("The largest area of a triangle, as a multiple of the equilateral triangle whose edge is\n"
+                          "the edge length of the boundary (which Resolution sets). Above 1 the interior of the mesh\n"
+                          "is coarser than its boundary, below 1 finer.");
+  }
+  if (model_.loops.size() > 1 && section("Holes", false)) {
     static const std::vector<patch::Settings::HolePlacement> kPlacements{patch::Settings::HolePlacement::Projected,
                                                                          patch::Settings::HolePlacement::Scaled,
                                                                          patch::Settings::HolePlacement::Fitted};
@@ -1288,17 +1117,293 @@ void Multisided::domainControls() {
     settings_.holeFit = defaults.holeFit;
     changed = true;
   }
-  ImGui::SetItemTooltip("Everything in this section as it is when the applet starts: the values of libcdgbs,\n"
+  ImGui::SetItemTooltip("The fit of the simplified domain, the sampling, the mesh and the holes as they are\n"
+                        "when the applet starts: the values of libcdgbs,\n"
                         "and the holes fitted (the library by itself has them as projected).");
   ImGui::PopID();
   if (changed) evaluate(patch::Change::Everything);
 }
 
-void Multisided::showSection() {
-  // Everything that is control points and nets, in one place: how much of
-  // the nets of the patch, then the other nets this patch has.  (Those have
-  // their switches where they are worked with, too: these are the same.)
-  ImGui::SeparatorText("Control structure");
+// The local parameters s and h of the sides of a patch over the curved domain.
+void Multisided::parametersTab() {
+  ImGui::PushID("parameters");
+  bool changed = false;
+  const bool implied = settings_.localParameters == patch::Settings::LocalParameters::Implicit;
+  static const std::vector<patch::Settings::LocalParameters> kKinds{patch::Settings::LocalParameters::Harmonic,
+                                                                    patch::Settings::LocalParameters::Implicit};
+  changed |= combo("Parameters", settings_.localParameters, kKinds, kLocalParameterNames);
+  ImGui::SetItemTooltip("Harmonic: s and h of every side solved for on the mesh of the domain (libcdgbs's own).\n"
+                        "Implicit: in closed form from the distances of a point to the straight lines, parabolas\n"
+                        "and circles of the simplified domain (P. Salvi's side-based parameters). They need a\n"
+                        "perimeter of three sides or more and holes without corners; otherwise the harmonic\n"
+                        "ones are used, with a note.");
+  if (implied && section("Distances")) {
+    static const std::vector<patch::Settings::ImplicitDistance> kDistances{
+        patch::Settings::ImplicitDistance::Euclidean, patch::Settings::ImplicitDistance::Algebraic,
+        patch::Settings::ImplicitDistance::Radial};
+    changed |= combo("Distance", settings_.implicitDistance, kDistances, kImplicitDistanceNames);
+    ImGui::SetItemTooltip("How the distance from a parabolic side is measured (circles have their Euclidean\n"
+                          "distance, straight sides the one of the checkbox below):\n"
+                          "Euclidean: to the nearest point of the arc\n"
+                          "Algebraic: the implicit equation of the parabola, scaled to about 1 at unit distance\n"
+                          "Radial: along the line towards the centre of the arc's osculating circle");
+    changed |= ImGui::Checkbox("Smooth line distance", &settings_.implicitSmoothLines);
+    ImGui::SetItemTooltip("The distance from a straight side: from its line, blended into the distance from its\n"
+                          "end beyond the end; twice continuously differentiable. Off: the Euclidean distance from\n"
+                          "the segment, with which the curvature of the patch jumps along the perpendiculars\n"
+                          "through the ends of every straight side.");
+  }
+  if (section("h: across the side")) {
+    hWidthControls();
+    if (implied) {
+      changed |= slider("Pullback", settings_.implicitPullback, kMinImplicitPullback, kMaxImplicitPullback);
+      ImGui::SetItemTooltip("For a side with an h-width below 1: the sides beyond its two neighbours are taken to be\n"
+                            "nearer the farther a point is from the side, so that its h reaches 1 sooner.\n"
+                            "2 by default, 0: off. No effect on sides whose h-widths are both 1.\n"
+                            "(This is not the drawback of the blend functions.)");
+      changed |= slider("Width fade", settings_.implicitCutFade, 0.0, 1.0);
+      ImGui::SetItemTooltip("The h-widths taken up gradually. Just below a width of 1 the neighbour is cut, the\n"
+                            "piece cut off counts as a side of its own however short it is, and the pullback sets\n"
+                            "in in full: h jumps. With a fade above 0 both come in smoothly over the widths from\n"
+                            "1 down to 1 - fade; widths below that are as without. 0: off.");
+      changed |= ImGui::Checkbox("Corners by angle", &settings_.implicitCornerAngles);
+      ImGui::SetItemTooltip("In h, a corner of the perimeter counts by the angle under which the point sees the\n"
+                            "corner's two sides (the sine that Wachspress's weights have, taken at the point). A\n"
+                            "side seen from beyond its end, or from across the domain, then has less of a share\n"
+                            "than one that faces the point. h on the boundary, and s, stay as they are. h loses one\n"
+                            "order of smoothness: raise the orders of the line and parabola ends (Smoothness orders)\n"
+                          "by one to make up for it. Off by default.");
+    }
+  }
+  if (implied && section("s: along the side")) {
+    static const std::vector<patch::Settings::ImplicitS> kSParameters{patch::Settings::ImplicitS::Blended,
+                                                                      patch::Settings::ImplicitS::Foot,
+                                                                      patch::Settings::ImplicitS::Confocal,
+                                                                      patch::Settings::ImplicitS::ConfocalBezier,
+                                                                      patch::Settings::ImplicitS::ConfocalShepard};
+    changed |= combo("s parameter", settings_.implicitS, kSParameters, kImplicitSNames);
+    ImGui::SetItemTooltip("What s of a side of the perimeter is:\n"
+                          "Blended: d of the previous side / (that + d of the next side). 0 and 1 on the two\n"
+                          "neighbours, but on the side itself not the parameter of its curve.\n"
+                          "Foot point: that, mixed with the parameter of the point of the side's line or parabola\n"
+                          "that the distance is measured to, by the weight\n"
+                          "d previous * d next / (d previous * d next + d of the side squared):\n"
+                          "on the side s is the parameter of its curve and the s-lines leave it at right angles;\n"
+                          "on the two neighbours it is the blended s. The patch keeps its boundary; its interior\n"
+                          "changes.\n"
+                          "Confocal: as Foot point, with another parameter along a parabolic side - where the side\n"
+                          "is met by the parabola through the point that shares its focus and opens the other\n"
+                          "way. One expression, with no root to choose; next to the side it is the foot point's.\n"
+                          "Confocal (B\u00e9zier): the blended s, corrected only on the sides where it runs badly -\n"
+                          "where on the side itself it is far from the side's own parameter (see the limit\n"
+                          "below). There s = (1 - w) blended + w confocal, w = 2 blended (1 - blended): the\n"
+                          "blended s near the two neighbours, half way to the confocal parameter in the middle.\n"
+                          "Confocal (Shepard): s = (tau / d^p + 1 / d next^p) / (1 / d previous^p + 1 / d^p + 1 / d next^p):\n"
+                          "0 on the previous side, the confocal parameter tau (as it is) on the side and 1 on the\n"
+                          "next, by the distances from the three sides to the power -p (the exponent below). On\n"
+                          "the side itself s is its parameter exactly. Only on the sides above the limit below,\n"
+                          "as for Confocal (B\u00e9zier); the others keep the blended s.");
+    const bool bezierS = settings_.implicitS == patch::Settings::ImplicitS::ConfocalBezier;
+    const bool shepardS = settings_.implicitS == patch::Settings::ImplicitS::ConfocalShepard;
+    if (bezierS || shepardS) {
+      changed |= slider("Dev. limit", settings_.implicitDeviationThreshold, 0.0, 1.0);
+      ImGui::SetItemTooltip("For every side the blended s is measured on the side itself against the side's own\n"
+                            "parameter: the largest difference is its deviation. The sides whose deviation is\n"
+                            "above this limit get the confocal parameter (mixed in, or interpolated); the others\n"
+                            "keep the blended s. 0.2 by default. 0: every side; 1: none.");
+      // Which sides: their deviations, as the patch on screen has them.
+      if (evaluation_ && evaluation_->implicitParameters && !evaluation_->implicitParameters->sideDeviations.empty() &&
+          shown_.implicitS == settings_.implicitS) {
+        const std::vector<double>& deviations = evaluation_->implicitParameters->sideDeviations;
+        std::string above, all;
+        for (std::size_t side = 0; side < deviations.size(); ++side) {
+          char text[32];
+          std::snprintf(text, sizeof text, "%s%zu: %.2f", side > 0 ? ", " : "", side, deviations[side]);
+          all += text;
+          if (deviations[side] > shown_.implicitDeviationThreshold) above += (above.empty() ? "" : ", ") + std::to_string(side);
+        }
+        ImGui::TextWrapped("Confocal on %s.", above.empty() ? "no side" : ("side " + above).c_str());
+        ImGui::SetItemTooltip("The deviation of every side of the perimeter:\n%s", all.c_str());
+      }
+      if (shepardS) {
+        changed |= ImGui::Checkbox("s by arc length", &settings_.implicitArcLength);
+        ImGui::SetItemTooltip("The parameter along a parabolic side by arc length: s runs evenly along the side.\n"
+                              "Off: the parabola's own parameter, slow around its apex and fast along its legs -\n"
+                              "which stretches the patch along a side that turns far (a U).");
+        const double minPower = kMinShepardPower, maxPower = kMaxShepardPower;
+        changed |= ImGui::SliderScalar("Exponent", ImGuiDataType_Double, &settings_.implicitShepardPower, &minPower, &maxPower,
+                                       "%.2f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("The exponent p of the weights d^-p by which 0, the confocal parameter and 1 are\n"
+                              "interpolated, d being the distances from the previous side, the side and the next.\n"
+                              "2 by default. Larger: the value of the nearest side holds farther and gives way more\n"
+                              "abruptly. Above 1 the s-lines leave the side at right angles; with 1 the neighbours\n"
+                              "turn them.");
+      }
+    } else if (settings_.implicitS != patch::Settings::ImplicitS::Blended) {
+      changed |= slider("Softness", settings_.implicitFootSoftness, kMinFootSoftness, kMaxFootSoftness);
+      ImGui::SetItemTooltip("How softly the parameter along the side is kept within the side beyond its ends -\n"
+                            "over a width of this times the distance from the side. 0 clamps it, which leaves a\n"
+                            "bend in the s-lines there. 0.5 by default.");
+      changed |= ImGui::Checkbox("s by arc length", &settings_.implicitArcLength);
+      ImGui::SetItemTooltip("The parameter along a parabolic side by arc length: s runs evenly along the side.\n"
+                            "Off: the parabola's own parameter, slow around its apex and fast along its legs -\n"
+                            "which stretches the patch along a side that turns far (a U).");
+      const double minPower = kMinBlendPower, maxPower = kMaxBlendPower;
+      changed |= ImGui::SliderScalar("Blend power", ImGuiDataType_Double, &settings_.implicitBlendPower, &minPower,
+                                     &maxPower, "%.2f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+      ImGui::SetItemTooltip("The exponent k of the weight of the parameter along the side against the blended s,\n"
+                            "P^k / (P^k + d^2k): P = the product of the distances from the two neighbours, d = the\n"
+                            "distance from the side. 1 by default. Larger: the side's parameter holds farther into\n"
+                            "the domain and gives way more abruptly near the neighbours.");
+    }
+    static const std::vector<patch::Settings::ImplicitReparameterization> kReparameterizations{
+        patch::Settings::ImplicitReparameterization::None, patch::Settings::ImplicitReparameterization::Parabola,
+        patch::Settings::ImplicitReparameterization::ArcLength, patch::Settings::ImplicitReparameterization::Ribbon};
+    changed |= combo("s along side", settings_.implicitReparameterization, kReparameterizations, kReparameterizationNames);
+    ImGui::SetItemTooltip("Re-parameterizes the s of every side, whatever it is above: s becomes g(s), with g a\n"
+                          "cubic spline of one variable per side, fitted so that on the side itself s is\n"
+                          "Side's curve: the parameter of the side's own line or parabola;\n"
+                          "Arc length: the arc length along the side;\n"
+                          "Ribbon: the parameter of the boundary curve of the ribbon there (what the harmonic s has).\n"
+                          "On the two neighbours s stays 0 and 1; inside, the s-lines are the same lines with\n"
+                          "other values. A side whose s does not rise all along it, or stalls so that no such\n"
+                          "function comes within 0.02 of the parameter wanted, keeps its s.");
+    if (settings_.implicitReparameterization != patch::Settings::ImplicitReparameterization::None && evaluation_ &&
+        evaluation_->implicitParameters && !evaluation_->implicitParameters->sideSplines.empty() &&
+        shown_.implicitReparameterization == settings_.implicitReparameterization) {
+      const auto& splines = evaluation_->implicitParameters->sideSplines;
+      std::string kept, all;
+      double worst = 0;
+      for (std::size_t side = 0; side < splines.size(); ++side) {
+        char text[48];
+        if (splines[side].applied) {
+          std::snprintf(text, sizeof text, "%s%zu: %.4f", side > 0 ? ", " : "", side, splines[side].residual);
+          worst = std::max(worst, splines[side].residual);
+        } else {
+          std::snprintf(text, sizeof text, "%s%zu: kept", side > 0 ? ", " : "", side);
+          kept += (kept.empty() ? "" : ", ") + std::to_string(side);
+        }
+        all += text;
+      }
+      if (kept.empty()) ImGui::TextWrapped("Every side, within %.4f.", worst);
+      else ImGui::TextWrapped("Not side %s (its s stalls or falls along it); the others within %.4f.", kept.c_str(), worst);
+      ImGui::SetItemTooltip("How far s is on each side, at worst, from the parameter wanted (the residual of the fit):\n%s", all.c_str());
+    }
+  }
+  if (implied && section("Smoothness orders")) {
+    const char* const kOrderTip =
+        "A blend of order k uses the step polynomial of degree 2k + 1 and is k times continuously\n"
+        "differentiable where it starts and ends. Higher: smoother there, steeper in between.";
+    changed |= ImGui::SliderInt("Line ends", &settings_.implicitLineOrder, 1, patch::Settings::kMaxBlendOrder, "%d",
+                                ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("The blend at the end of a straight side, with the smooth line distance (2 by default).\n%s", kOrderTip);
+    changed |= ImGui::SliderInt("Parabola ends", &settings_.implicitParabolaOrder, 1, patch::Settings::kMaxBlendOrder, "%d",
+                                ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("The blend at the end of a parabola, with the algebraic or the radial distance (2 by default).\n%s",
+                          kOrderTip);
+    changed |= ImGui::SliderInt("Width fade##order", &settings_.implicitCutFadeOrder, 1, patch::Settings::kMaxBlendOrder, "%d",
+                                ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("The gradual take-up of the h-widths, with a width fade above 0 (1 by default).\n%s", kOrderTip);
+  }
+  if (section("Deformation")) {
+    changed |= ImGui::Checkbox("Deform parameters", &settings_.deformParameters);
+    ImGui::SetItemTooltip("libcdgbs's deformation of the distance parameter h: on the sides whose ribbons have more\n"
+                          "control points than their degree plus one, h leaves the boundary slower or faster in the\n"
+                          "middle of the side, and as before at its ends. Off: the local parameters as they are.");
+    if (settings_.deformParameters) {
+      const bool wasPerSide = settings_.deformPerSide;
+      ImGui::BeginDisabled(settings_.deformPerSide);
+      changed |= slider("Deformation", settings_.deformValue, kMinDeformValue, kMaxDeformValue);
+      ImGui::EndDisabled();
+      ImGui::SetItemTooltip("-0.25: h leaves the middle of a side at a quarter of the speed\n"
+                            "0: at half the speed (libcdgbs's default)\n"
+                            "0.5: no change\n1: at one and a half times the speed");
+      changed |= ImGui::Checkbox("Per side", &settings_.deformPerSide);
+      ImGui::SetItemTooltip("A value for every side; then any side can be deformed, whatever its ribbon\n"
+                            "(0.5 leaves a side as it is). A closed side - a hole without corners - is\n"
+                            "deformed in h alone, all around it the way another side is in its middle.");
+      // The values per side start from the ones in effect.
+      if (settings_.deformPerSide && !wasPerSide && evaluation_) settings_.deformValues = evaluation_->deformValues;
+      if (settings_.deformPerSide && evaluation_) {
+        // Sides without a value of their own (the number of sides can change,
+        // with the type) take the value in effect.
+        for (std::size_t i = settings_.deformValues.size(); i < evaluation_->deformValues.size(); ++i)
+          settings_.deformValues.push_back(evaluation_->deformValues[i]);
+        settings_.deformValues.resize(evaluation_->deformValues.size());
+        ImGui::PushID("deformation per side");
+        for (std::size_t i = 0; i < settings_.deformValues.size(); ++i) {
+          const std::string label = "Side " + std::to_string(i);
+          changed |= slider(label.c_str(), settings_.deformValues[i], kMinDeformValue, kMaxDeformValue);
+        }
+        if (ImGui::Button("Set all to the value above")) {
+          std::fill(settings_.deformValues.begin(), settings_.deformValues.end(), settings_.deformValue);
+          changed = true;
+        }
+        ImGui::PopID();
+      }
+    }
+  }
+  if (changed) evaluate(patch::Change::Everything);
+  ImGui::PopID();
+}
+
+// How the file is read: which sides it has and how its ribbons agree at the
+// corners.  At the top of the Ribbons tab.
+void Multisided::inputControls() {
+  const bool open = section("Input");
+  ImGui::SetItemTooltip("How the file is read: which of its sides are joined into one, and how its ribbons are\n"
+                        "made to agree at the corners. Changing any of these reads the file again: what was\n"
+                        "edited since it was opened is lost.");
+  if (!open) return;
+  ImGui::PushID("input");
+  // Not a setting of the patch but of how its file is read: the file is
+  // read again, and what follows knows only the sides as read.
+  bool merge = mergeSmoothCorners_;
+  ImGui::BeginDisabled(!lastFile_.has_value());
+  if (ImGui::Checkbox("Merge smooth corners", &merge)) setMergeSmoothCorners(merge, mergeAngle_, mergeContinuity_, true);
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Sides that join smoothly are read as ONE side, and a hole without a corner as one\n"
+                        "closed side; the patch, its control nets and everything else then know only these.\n"
+                        "(A hole that keeps a corner keeps three sides.)\n"
+                        "Changing this reads the file again: what was edited since it was opened is lost.");
+  // The file is read again when the slider is let go, not while it moves.
+  double angle = mergeAngleEdit_.value_or(mergeAngle_);
+  ImGui::BeginDisabled(!lastFile_.has_value() || !mergeSmoothCorners_);
+  if (slider("Corner angle", angle, 0.0, patch::kMaxMergeAngle, "%.2f deg")) mergeAngleEdit_ = angle;
+  const bool released = ImGui::IsItemDeactivatedAfterEdit(), done = ImGui::IsItemDeactivated();
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("A corner is smooth if the boundary turns by less than this angle there (Ctrl+click, on\n"
+                        "a Mac Cmd+click, to type a value).\n"
+                        "Changing this reads the file again: what was edited since it was opened is lost.");
+  if (done) {
+    const std::optional<double> wanted = mergeAngleEdit_;
+    mergeAngleEdit_.reset();
+    if (released && wanted) setMergeSmoothCorners(mergeSmoothCorners_, *wanted, mergeContinuity_, true);
+  }
+  // (In the order C1, C0, C2: the default first.)
+  static const int kContinuityOfChoice[] = {1, 0, 2};
+  int joints = mergeContinuity_ == 1 ? 0 : mergeContinuity_ == 0 ? 1 : 2;
+  ImGui::BeginDisabled(!lastFile_.has_value() || !mergeSmoothCorners_);
+  if (ImGui::Combo("Joints", &joints, "C1\0C0\0C2\0"))
+    setMergeSmoothCorners(mergeSmoothCorners_, mergeAngle_, kContinuityOfChoice[joints], true);
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("How the sides are joined where a corner is merged.\n"
+                        "C1: the control points at the joint are dropped and the side is smooth along its\n"
+                        "length. It is the sides of the file only if they were C1 there; otherwise it passes\n"
+                        "near them - a kink is smoothed away, a joint of unequal tangents moves a little.\n"
+                        "C0: every control point is kept. The side is exactly the sides of the file, kink\n"
+                        "and all, and the patch has a crease running in from the joint.\n"                            "C2: as C1, and the two columns of control points next to the joint become one, so\n"
+                        "that the side is C2 along its length. It is the sides of the file where they were C2;\n"
+                        "otherwise it moves further from them than with C1. (Sides of degree 2: as C1.)\n"
+                        "Changing this reads the file again: what was edited since it was opened is lost.");
+  ImGui::PopID();
+  cornerControls();
+}
+
+// The control points and nets: how much of the nets of the patch, then the
+// other nets this patch has.  (Those have their switches where they are
+// worked with, too: these are the same.)
+void Multisided::controlStructureSection() {
   ImGui::PushID("control structure");
   {
     static constexpr const char* kLevels[] = {"Hidden", "Boundary control polygons", "Full"};
@@ -1362,9 +1467,12 @@ void Multisided::showSection() {
                             "(also in the Ribbons tab)");
     }
   }
+  ImGui::Checkbox("Tap selects", &editor.clickSelects);
+  ImGui::SetItemTooltip("Select and drag with a plain click or tap, without holding Shift");
   ImGui::PopID();
+}
 
-  ImGui::SeparatorText("Show");
+void Multisided::showSection() {
   ImGui::PushID("show");
 
   // (A Generalized Bezier net has no ribbons of its own, and some patches
@@ -1378,8 +1486,16 @@ void Multisided::showSection() {
 
   ImGui::Checkbox("Boundary curves", &showCurves_);
 
-  // The medial template belongs to the curved domain.
-  ImGui::BeginDisabled(!isCurvedDomain());
+  ImGui::Checkbox("Domain window", &showDomain_);
+  ImGui::SameLine();
+  ImGui::Checkbox("Messages", &messages_.shown);
+  ImGui::PopID();
+}
+
+// The medial template and what it can be compared with, on the surface and in
+// the domain: in the Inspect tab, for the patches over the curved domain.
+void Multisided::medialTemplateControls() {
+  ImGui::PushID("medial template");
   const auto templatesBefore =
       std::make_tuple(showSurfaceTemplate_, showDomainTemplate_, templateDepth_, templateOfPatch_, overlays3d_, overlays2d_);
   // The template and what it can be compared with, each on the surface (3D)
@@ -1389,7 +1505,7 @@ void Multisided::showSection() {
   if (ImGui::BeginTable("medial", 3, ImGuiTableFlags_SizingFixedFit)) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted("Medial template");
+    ImGui::TextUnformatted("Overlay");
     ImGui::TableNextColumn();
     ImGui::TextUnformatted("3D");
     ImGui::SetItemTooltip("On the surface");
@@ -1453,7 +1569,6 @@ void Multisided::showSection() {
                             "2 is the base template, which the deeper ones refine");
     }
   }
-  ImGui::EndDisabled();
   if (templates) {
     setTemplateSettings(settings_);
     // A template that cannot be built: the switches go back to what is shown.
@@ -1463,10 +1578,6 @@ void Multisided::showSection() {
       setTemplateSettings(settings_);
     }
   }
-
-  ImGui::Checkbox("Domain window", &showDomain_);
-  ImGui::SameLine();
-  ImGui::Checkbox("Messages", &messages_.shown);
   ImGui::PopID();
 }
 
@@ -1490,71 +1601,90 @@ void Multisided::inspectTab() {
   ImGui::Checkbox("Pick & Examine", &examine_);
   ImGui::SetItemTooltip("Click a point of the surface or of the domain\nto see the values of the fields there");
 
-  ImGui::SeparatorText("Iso-lines");
-  ImGui::TextUnformatted("Drawn in:");
-  ImGui::SameLine();
-  ImGui::Checkbox("3D", &showSurfaceIso_);
-  ImGui::SetItemTooltip("On the surface");
-  ImGui::SameLine();
-  ImGui::Checkbox("2D", &showDomainIso_);
-  ImGui::SetItemTooltip("In the Domain window (also switched there)");
+  if (section("Iso-lines")) {
+    ImGui::TextUnformatted("Drawn in:");
+    ImGui::SameLine();
+    ImGui::Checkbox("3D", &showSurfaceIso_);
+    ImGui::SetItemTooltip("On the surface");
+    ImGui::SameLine();
+    ImGui::Checkbox("2D", &showDomainIso_);
+    ImGui::SetItemTooltip("In the Domain window (also switched there)");
 
-  const int sides = sideCount(e);
-  changed |= ImGui::SliderInt("Side", &inspector_.side, 0, std::max(sides - 1, 0), "%d", ImGuiSliderFlags_AlwaysClamp);
-  ImGui::SetItemTooltip("The side whose parameters and blends are shown\n(Shift+Left / Shift+Right: the previous / the next one)");
+    const int sides = sideCount(e);
+    changed |= ImGui::SliderInt("Side", &inspector_.side, 0, std::max(sides - 1, 0), "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("The side whose parameters and blends are shown\n(Shift+Left / Shift+Right: the previous / the next one)");
 
-  // Per-side fields: which sides, relative to the selected one.
-  if (ImGui::BeginTable("scopes", 5, ImGuiTableFlags_SizingFixedFit)) {
-    ImGui::TableSetupColumn("");
-    ImGui::TableSetupColumn("side");
-    ImGui::TableSetupColumn("-1");
-    ImGui::TableSetupColumn("+1");
-    ImGui::TableSetupColumn("all");
-    ImGui::TableHeadersRow();
-    if (e.has(patch::FieldId::H)) changed |= scopeRow(kFieldNames[int(FieldType::H)].label, inspector_.h);
-    if (e.has(patch::FieldId::S)) changed |= scopeRow(kFieldNames[int(FieldType::S)].label, inspector_.s);
-    if (e.has(patch::FieldId::SideBlend))
-      changed |= scopeRow(kFieldNames[int(FieldType::SideBlend)].label, inspector_.sideBlend);
-    // What the implicit local parameters are formed from.
-    if (e.has(patch::FieldId::Distance)) {
-      changed |= scopeRow(kFieldNames[int(FieldType::Distance)].label, inspector_.distance,
-                          "Implicit parameters: the distance of a point from the side's curve in the\n"
-                          "simplified domain - its straight line or parabola, a hole's circle -,\n"
-                          "measured as Distance in the Patch tab says. s is formed from the\n"
-                          "distances of the two neighbours: d of the previous / (that + d of the next);\n"
-                          "with the s parameter Foot point, mixed with the parameter of the nearest\n"
-                          "point of the side, the more the smaller the side's own d is.");
-      changed |= scopeRow(kFieldNames[int(FieldType::ViewDistance)].label, inspector_.viewDistance,
-                          "Implicit parameters: the distances that the h of the SELECTED side is formed\n"
-                          "from - as d-lines, but its neighbours are cut in two at its h-widths, and the\n"
-                          "far sides are nearer by the pullback.\n"
-                          "side: from the side itself; -1, +1: from the previous and from the next side -\n"
-                          "where an h-width has cut it, from the piece next to the selected side, which\n"
-                          "is the neighbour in the formula; all: from every curve, the far pieces and\n"
-                          "the holes included.");
-      changed |= scopeRow(kFieldNames[int(FieldType::ViewWeight)].label, inspector_.viewWeight,
-                          "Implicit parameters: the weights that the h of the SELECTED side is formed from,\n"
-                          "as shares of their sum: of a piece of the perimeter 1 / (d of the piece before\n"
-                          "it * its d) - the weight of the corner it starts at -, of a hole 1 / d^2, with\n"
-                          "the distances of the row above.\n"
-                          "h = 1 - (w of the side + w of the next piece); of a hole sqrt(1 - w of the hole).\n"
-                          "side, -1, +1, all: the curves, as in the row above.");
+    // Per-side fields: which sides, relative to the selected one.
+    if (ImGui::BeginTable("scopes", 5, ImGuiTableFlags_SizingFixedFit)) {
+      ImGui::TableSetupColumn("");
+      ImGui::TableSetupColumn("side");
+      ImGui::TableSetupColumn("-1");
+      ImGui::TableSetupColumn("+1");
+      ImGui::TableSetupColumn("all");
+      ImGui::TableHeadersRow();
+      if (e.has(patch::FieldId::H)) changed |= scopeRow(kFieldNames[int(FieldType::H)].label, inspector_.h);
+      if (e.has(patch::FieldId::S)) changed |= scopeRow(kFieldNames[int(FieldType::S)].label, inspector_.s);
+      if (e.has(patch::FieldId::SideBlend))
+        changed |= scopeRow(kFieldNames[int(FieldType::SideBlend)].label, inspector_.sideBlend);
+      // What the implicit local parameters are formed from.
+      if (e.has(patch::FieldId::Distance)) {
+        changed |= scopeRow(kFieldNames[int(FieldType::Distance)].label, inspector_.distance,
+                            "Implicit parameters: the distance of a point from the side's curve in the\n"
+                            "simplified domain - its straight line or parabola, a hole's circle -,\n"
+                            "measured as Distance in the Parameters tab says. s is formed from the\n"
+                            "distances of the two neighbours: d of the previous / (that + d of the next);\n"
+                            "with the s parameter Foot point, mixed with the parameter of the nearest\n"
+                            "point of the side, the more the smaller the side's own d is.");
+        changed |= scopeRow(kFieldNames[int(FieldType::ViewDistance)].label, inspector_.viewDistance,
+                            "Implicit parameters: the distances that the h of the SELECTED side is formed\n"
+                            "from - as d-lines, but its neighbours are cut in two at its h-widths, and the\n"
+                            "far sides are nearer by the pullback.\n"
+                            "side: from the side itself; -1, +1: from the previous and from the next side -\n"
+                            "where an h-width has cut it, from the piece next to the selected side, which\n"
+                            "is the neighbour in the formula; all: from every curve, the far pieces and\n"
+                            "the holes included.");
+        changed |= scopeRow(kFieldNames[int(FieldType::ViewWeight)].label, inspector_.viewWeight,
+                            "Implicit parameters: the weights that the h of the SELECTED side is formed from,\n"
+                            "as shares of their sum: of a piece of the perimeter 1 / (d of the piece before\n"
+                            "it * its d) - the weight of the corner it starts at -, of a hole 1 / d^2, with\n"
+                            "the distances of the row above.\n"
+                            "h = 1 - (w of the side + w of the next piece); of a hole sqrt(1 - w of the hole).\n"
+                            "side, -1, +1, all: the curves, as in the row above.");
+      }
+      ImGui::EndTable();
     }
-    ImGui::EndTable();
-  }
-  if (e.has(patch::FieldId::ControlBlend))
-    changed |= ImGui::Checkbox(kFieldNames[int(FieldType::ControlBlend)].label, &inspector_.controlBlend);
-  if (e.has(patch::FieldId::Deficiency))
-    changed |= ImGui::Checkbox(kFieldNames[int(FieldType::Deficiency)].label, &inspector_.deficiency);
-  // Its extremes over the vertices of the mesh (known while it is shown).
-  if (deficiencyRange_) {
-    ImGui::Indent();
-    ImGui::Text("min %.3g, max %.3g", deficiencyRange_->first, deficiencyRange_->second);
-    ImGui::Unindent();
-  }
-  if (!inspectNote_.empty()) ImGui::TextWrapped("%s", inspectNote_.c_str());
+    if (e.has(patch::FieldId::ControlBlend))
+      changed |= ImGui::Checkbox(kFieldNames[int(FieldType::ControlBlend)].label, &inspector_.controlBlend);
+    if (e.has(patch::FieldId::Deficiency))
+      changed |= ImGui::Checkbox(kFieldNames[int(FieldType::Deficiency)].label, &inspector_.deficiency);
+    // Its extremes over the vertices of the mesh (known while it is shown).
+    if (deficiencyRange_) {
+      ImGui::Indent();
+      ImGui::Text("min %.3g, max %.3g", deficiencyRange_->first, deficiencyRange_->second);
+      ImGui::Unindent();
+    }
+    if (!inspectNote_.empty()) ImGui::TextWrapped("%s", inspectNote_.c_str());
 
-  if (ImGui::TreeNode("Iso-line levels")) {
+    // The level surface: one of the shown fields as height over the domain.
+    const char* current = inspector_.height ? kFieldNames[std::size_t(*inspector_.height)].label : "None (flat)";
+    if (ImGui::BeginCombo("Level surf.", current)) {
+      if (ImGui::Selectable("None (flat)", !inspector_.height)) {
+        inspector_.height.reset();
+        changed = true;
+      }
+      for (int i = 0; i < kFieldTypes; ++i) {
+        const FieldType type = FieldType(i);
+        if (!inspector_.shows(type) || !e.has(fieldKind(type))) continue;
+        if (ImGui::Selectable(kFieldNames[std::size_t(i)].label, inspector_.height == type)) {
+          inspector_.height = type;
+          changed = true;
+        }
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Lift the domain to the height of one of the shown fields (a level surface)");
+  }
+  if (section("Iso-line levels", false)) {
     changed |= levelControls("h", inspector_.hLevels, levelText_[0]);
     changed |= levelControls("s", inspector_.sLevels, levelText_[1]);
     changed |= levelControls("Blends", inspector_.blendLevels, levelText_[2]);
@@ -1563,33 +1693,14 @@ void Multisided::inspectTab() {
       changed |= levelControls("Distances", inspector_.distanceLevels, levelText_[4]);
       changed |= levelControls("Weights", inspector_.weightLevels, levelText_[5]);
     }
-    ImGui::TreePop();
   }
-
-  // The level surface: one of the shown fields as height over the domain.
-  const char* current = inspector_.height ? kFieldNames[std::size_t(*inspector_.height)].label : "None (flat)";
-  if (ImGui::BeginCombo("Level surf.", current)) {
-    if (ImGui::Selectable("None (flat)", !inspector_.height)) {
-      inspector_.height.reset();
-      changed = true;
-    }
-    for (int i = 0; i < kFieldTypes; ++i) {
-      const FieldType type = FieldType(i);
-      if (!inspector_.shows(type) || !e.has(fieldKind(type))) continue;
-      if (ImGui::Selectable(kFieldNames[std::size_t(i)].label, inspector_.height == type)) {
-        inspector_.height = type;
-        changed = true;
-      }
-    }
-    ImGui::EndCombo();
-  }
-  ImGui::SetItemTooltip("Lift the domain to the height of one of the shown fields (a level surface)");
   ImGui::PopID();
   if (changed) inspectorChanged();
+  // (Last: showing a template may evaluate the patch anew.)
+  if (isCurvedDomain() && section("Medial template")) medialTemplateControls();
 }
 
 void Multisided::displaySection() {
-  ImGui::SeparatorText("Surface");
   // (Without the panel's "Control net" checkbox: "Control structure" below has that.)
   af::panels::display(style, {}, false, &scene);
   applyTransparency();
@@ -1603,7 +1714,6 @@ void Multisided::displaySection() {
 }
 
 void Multisided::appearanceSection() {
-  ImGui::SeparatorText("Appearance");
   ImGui::PushID("appearance");
   af::panels::markers(style);
   af::panels::color("Surface", style.color);
@@ -1745,8 +1855,8 @@ void Multisided::domainWindow() {
                                       "straight again when the dot is put back on the chord), and a hole has its centre and\n"
                                       "a point of its circle. A position that would not bound a domain is not taken.\n"
                                       "The curves then stay as set while the patch is edited; Reset fits them again."
-                                    : "The simplified domain can be set by hand: switch on Simplified domain (Patch tab)\n"
-                                      "or the implicit parameters first.");
+                                    : "The simplified domain can be set by hand: switch on Simplified domain (Domain tab)\n"
+                                      "or the implicit parameters (Parameters tab) first.");
     // (A row of its own, while there is something to say: the window need not be wide.)
     if ((editDomain_ && domainEditable()) || settings_.simpleDomainShape) {
       ImGui::BeginDisabled(!settings_.simpleDomainShape);

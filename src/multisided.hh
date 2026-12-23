@@ -917,20 +917,22 @@ private:
   // The template of a Template GBS or Hybrid GBS patch.
   void templateControls();
 
-  // The ribbon multipliers of the sides (patch::multiplier()), at the end of
-  // the Ribbons tab.
+  // The ribbon multipliers of the sides (patch::multiplier()), in the Ribbons tab.
   void multiplierControls();
 
   // The sidebar, from top to bottom:
   //  - what is shown, and whether the libraries have notes on it;
   //  - the controls, sorted into tabs by what one is doing — choosing the
-  //    patch, constraining its ribbons, inspecting its construction, setting
-  //    up the view — so that none of them needs much scrolling;
+  //    patch, generating its domain, choosing the local parameters of its
+  //    sides, constraining its ribbons, inspecting its construction, setting
+  //    up the view — and within a tab into groups under headers that fold;
   //  - the selected control point or vector, which stays in sight whatever
   //    tab is open.
-  enum class Tab { Patch, Ribbons, Inspect, View };
+  enum class Tab { Patch, Domain, Parameters, Ribbons, Inspect, View };
   static constexpr std::array kTabNames{
       Name{"Patch", "patch"},
+      Name{"Domain", "domain"},
+      Name{"Parameters", "parameters"},
       Name{"Ribbons", "ribbons"},
       Name{"Inspect", "inspect"},
       Name{"View", "view"},
@@ -939,24 +941,7 @@ private:
   std::optional<Tab> openTab_;    // the one that is open
   int settleFrames_ = 0;          // frames still to be drawn although nothing happens
 
-  // One tab of the sidebar with `contents`, scrolling by itself if it must.
-  template <class Contents>
-  void tab(Tab which, Contents&& contents) {
-    const ImGuiTabItemFlags flags = wantedTab_ == which ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-    if (wantedTab_ == which) {
-      wantedTab_.reset();
-      settleFrames_ = 2;  // Dear ImGui shows the tab with the frame after this one
-    }
-    if (!ImGui::BeginTabItem(kTabNames[std::size_t(which)].label, nullptr, flags)) return;
-    // A tab that has just been opened needs a frame or two more to settle
-    // (tables size their columns by what the frame before contained).
-    if (openTab_ != which) settleFrames_ = 2;
-    openTab_ = which;
-    if (ImGui::BeginChild("contents")) contents();
-    ImGui::EndChild();
-    ImGui::EndTabItem();
-  }
-
+  void tabStrip(const std::vector<Tab>& offered);
   void sidebar();
 
   // What is shown: the file, the size of the patch, and whether there are
@@ -973,11 +958,15 @@ private:
   // The windows that limit a side's distance parameter h on its neighbours:
   // off, computed by the library, or set per side by hand.
   void hWidthControls();
-  void domainControls();
+  void domainTab();
+  void parametersTab();
+  void inputControls();
   void cornerControls();
 
-  // What is drawn besides the surface.
+  // The View tab: the control points and nets, and what else is drawn besides the surface.
+  void controlStructureSection();
   void showSection();
+  void medialTemplateControls();
 
   // One row of the scope table: a per-side field for the selected side, its
   // neighbours, or all sides.
