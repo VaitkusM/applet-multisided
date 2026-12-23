@@ -1200,8 +1200,9 @@ void Multisided::parametersTab() {
     if (settings_.implicitReversedSeam == patch::Settings::ImplicitReversedSeam::Band) {
       changed |= slider("Seam band", settings_.implicitSeamBand, patch::Settings::kMinSeamBand, patch::Settings::kMaxSeamBand, "%.0f deg");
       ImGui::SetItemTooltip("The angle of the band, seen from the arc: the distance is changed where delta is less\n"
-                            "than the tangent of it times q. 15 degrees by default. Narrower: nearer the note's\n"
-                            "distance, with a steeper change inside the band.");
+                            "than the tangent of it times q. 6 degrees by default. Narrower: nearer the note's\n"
+                            "distance, with a steeper change inside the band. Wider: as a power does, the s of\n"
+                            "neighbouring sides can stall (DoubleVB folds from about 30 degrees).");
     } else {
       changed |= ImGui::SliderInt("Seam power", &settings_.implicitDeltaPower, patch::Settings::kMinDeltaPower, patch::Settings::kMaxDeltaPower,
                                   "%d", ImGuiSliderFlags_AlwaysClamp);

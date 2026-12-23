@@ -291,8 +291,9 @@ struct Settings {
   /// less sensitive everywhere, which can stall the s of neighbouring sides.
   enum class ImplicitReversedSeam { Band, Power };
   ImplicitReversedSeam implicitReversedSeam = ImplicitReversedSeam::Band;
-  /// The angle of the band, in degrees, from 1 to 90.
-  double implicitSeamBand = 15.0;
+  /// The angle of the band, in degrees, from 1 to 90.  Narrow: a wide band
+  /// does what a power does (DoubleVB folds from about 30 degrees).
+  double implicitSeamBand = 6.0;
   static constexpr double kMinSeamBand = 1.0, kMaxSeamBand = 90.0;
   /// The power: 2, 4, 6 or 8 (other values: the nearest of these, an odd one
   /// the even one above).

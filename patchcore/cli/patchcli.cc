@@ -91,7 +91,7 @@ const char* const kUsage =
     "                       quarters; a parabola with a zone node in the domain is then pulled\n"
     "                       towards its chord (default: one blend by the two normals)\n"
     "  --seam-band <deg>    ... its distance sqrt(q^2 + delta^2) blended into q in a band of this\n"
-    "                       angle next to the strip of the arc, 1 ... 90 (default 15)\n"
+    "                       angle next to the strip of the arc, 1 ... 90 (default 6)\n"
     "  --delta-power <p>    ... or (q^p + delta^p)^(1/p) instead: 2 (the note's), 4, 6 or 8\n"
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
     "  --cut-fade <x>       with --implicit: the h-widths taken up gradually between 1 and\n"

@@ -2510,13 +2510,13 @@ TEST_CASE("implicit parameters: the overlap of the caps of a reversed parabola, 
   using Overlap = Settings::ImplicitReversedOverlap;
   using Seam = Settings::ImplicitReversedSeam;
   using LibSeam = libcdgbs::SimpleDomain::ReversedSeam;
-  // The defaults are the library's: by the normals; a band of 15 degrees; the power, where it is chosen, 4.
+  // The defaults are the library's: by the normals; a band of 6 degrees; the power, where it is chosen, 4.
   CHECK(Settings().implicitReversedOverlap == Overlap::Normals);
   CHECK(SurfGBS::InputParams().implicit_reversed_overlap == libcdgbs::SimpleDomain::ReversedOverlap::Normals);
   CHECK(Settings().implicitReversedSeam == Seam::Band);
   CHECK(SurfGBS::InputParams().implicit_reversed_seam == LibSeam::Band);
-  CHECK(Settings().implicitSeamBand == 15.0);
-  CHECK(SurfGBS::InputParams().implicit_reversed_band == 15.0);
+  CHECK(Settings().implicitSeamBand == 6.0);
+  CHECK(SurfGBS::InputParams().implicit_reversed_band == 6.0);
   CHECK(Settings().implicitDeltaPower == 4);
   CHECK(SurfGBS::InputParams().implicit_reversed_delta_power == 4);
   for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs"}) {

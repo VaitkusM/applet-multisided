@@ -398,8 +398,9 @@ control point or control vector with its coordinates.
     distance off the strip. The note has `sqrt(q^2 + delta^2)`, whose second
     derivative jumps across the two lines along the axis of the parabola
     through the ends of the arc. *Band* (the default) blends that into `q`
-    within a band next to the lines (*Seam band*, `implicitSeamBand`, 15
-    degrees): no jump, and the note's distance beyond the band. *Power* is
+    within a narrow band next to the lines (*Seam band*, `implicitSeamBand`,
+    6 degrees): no jump, and the note's distance beyond the band. (A wide
+    band does what a power does.) *Power* is
     `(q^p + delta^p)^(1/p)` (*Seam power*, `implicitDeltaPower`: 2, 4, 6 or
     8): 2 is the note's; a higher power has no jump either, but makes the
     distance less sensitive everywhere, so that the `s` of neighbouring
