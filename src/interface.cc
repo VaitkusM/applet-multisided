@@ -1162,54 +1162,81 @@ void Multisided::parametersTab() {
                           "Radial: along the line towards the centre of the arc's osculating circle\n"
                           "A reversed parabola (one that bulges out of the domain) has a distance of its own\n"
                           "with the last two: its implicit equation over the length of its gradient.");
-    static const std::vector<patch::Settings::ImplicitReversedCap> kCaps{patch::Settings::ImplicitReversedCap::Blend,
-                                                                         patch::Settings::ImplicitReversedCap::Sinus};
-    changed |= combo("Reversed caps", settings_.implicitReversedCap, kCaps, kReversedCapNames);
-    ImGui::SetItemTooltip("The distance from a reversed parabola beyond an end of its arc.\n"
-                          "Blended (the default): blended into the distance from the end, as beyond the ends of\n"
-                          "the other sides (with the order of \"Parabola ends\"), and where a reflex corner has\n"
-                          "the domain reach behind the tangent, back into the distance of the arc.\n"
-                          "Sinus: the caps of the note on such parabolas: the distance of the arc at the angle\n"
-                          "sin(alpha) from the normal instead of alpha. On the tangent beyond the end that is\n"
-                          "about 0.54 of the distance from the end, which makes the s of the neighbouring\n"
-                          "sides stall more.");
-    static const std::vector<patch::Settings::ImplicitReversedOverlap> kOverlaps{patch::Settings::ImplicitReversedOverlap::Normals,
-                                                                                 patch::Settings::ImplicitReversedOverlap::Quarters};
-    changed |= combo("Reversed overlap", settings_.implicitReversedOverlap, kOverlaps, kReversedOverlapNames);
-    ImGui::SetItemTooltip("The distance from a reversed parabola where the caps of its two ends overlap: beyond\n"
-                          "the point where the normals at the two ends meet.\n"
-                          "By the normals (the default): one blend of the two caps, by the distances past the two\n"
-                          "normals. No jump anywhere.\n"
-                          "By quarters: the rule of the note, by the quarters of the caps. Along the normal of\n"
-                          "one end, beyond its crossing with the tangent of the other (a zone node), it jumps;\n"
-                          "so with it a parabola that has a zone node in the domain is pulled towards its chord,\n"
-                          "with a note (Messages) -- as far as needed, which leaves the node on the boundary.");
-    static const std::vector<patch::Settings::ImplicitReversedSeam> kSeams{patch::Settings::ImplicitReversedSeam::Band,
-                                                                         patch::Settings::ImplicitReversedSeam::Power};
-    changed |= combo("Reversed seam", settings_.implicitReversedSeam, kSeams, kReversedSeamNames);
-    ImGui::SetItemTooltip("How the distance from a reversed parabola is made of q, its implicit equation over the\n"
-                          "length of its gradient, and delta, how far the point is beyond the strip between the two\n"
-                          "ends of the arc, across the axis of the parabola (what keeps the distance from vanishing\n"
-                          "on the parabola continued). The note has sqrt(q^2 + delta^2): its second derivative\n"
-                          "jumps across the two lines along the axis through the ends of the arc.\n"
-                          "Band (the default): that distance, blended into q within a band next to the two lines.\n"
-                          "No jump, and the note's distance beyond the band.\n"
-                          "Power: (q^p + delta^p)^(1/p). 2 is the note's; a higher power has no jump either, but\n"
-                          "makes the distance less sensitive everywhere, and the s of neighbouring sides can stall\n"
-                          "(on DoubleVB the patch all but folds with 4).");
-    if (settings_.implicitReversedSeam == patch::Settings::ImplicitReversedSeam::Band) {
-      changed |= slider("Seam band", settings_.implicitSeamBand, patch::Settings::kMinSeamBand, patch::Settings::kMaxSeamBand, "%.0f deg");
-      ImGui::SetItemTooltip("The angle of the band, seen from the arc: the distance is changed where delta is less\n"
-                            "than the tangent of it times q. 6 degrees by default. Narrower: nearer the note's\n"
-                            "distance, with a steeper change inside the band. Wider: as a power does, the s of\n"
-                            "neighbouring sides can stall (DoubleVB folds from about 30 degrees).");
-    } else {
-      changed |= ImGui::SliderInt("Seam power", &settings_.implicitDeltaPower, patch::Settings::kMinDeltaPower, patch::Settings::kMaxDeltaPower,
-                                  "%d", ImGuiSliderFlags_AlwaysClamp);
-      // (Even: an odd one counts as the even one above it, and is shown as that.)
-      settings_.implicitDeltaPower += settings_.implicitDeltaPower % 2;
-      ImGui::SetItemTooltip("The power p: 2 (the note's distance), 4, 6 or 8. With p above 2 the distance is p - 1\n"
-                            "times continuously differentiable where delta sets in.");
+    static const std::vector<patch::Settings::ImplicitReversedDistance> kReversedDistances{
+        patch::Settings::ImplicitReversedDistance::Capped, patch::Settings::ImplicitReversedDistance::Straightened};
+    changed |= combo("Reversed distance", settings_.implicitReversedDistance, kReversedDistances, kReversedDistanceNames);
+    ImGui::SetItemTooltip("Which distance a reversed parabola has (with the algebraic and the radial distance).\n"
+                          "Capped (the default): the one of the note on such parabolas: the implicit equation of\n"
+                          "the arc over its gradient, with caps beyond the ends. It follows the Euclidean distance\n"
+                          "from the arc, and has its ridge: in the hollow of the arc, beyond where the normals of\n"
+                          "the arc meet, it hardly grows, and the s of the neighbouring sides can stall or turn\n"
+                          "back there (a crease in the patch).\n"
+                          "Straightened: the distance from a straight side in a picture in which the arc is\n"
+                          "straight. The arc matters next to itself only; farther away the distance is that of\n"
+                          "its chord. No ridge, no caps to settle. For arcs whose ends make up to about 45 degrees\n"
+                          "with their chord; of deeper ones it is a valid distance, but not an even one.\n"
+                          "Inspect > Sectors shows where each holds.");
+    const bool capped = settings_.implicitReversedDistance == patch::Settings::ImplicitReversedDistance::Capped;
+    if (!capped) {
+      changed |= slider("Reach", settings_.implicitReversedReach, patch::Settings::kMinReversedReach, 3.0, "%.2f");
+      ImGui::SetItemTooltip("How far from a reversed parabola the arc still matters, as a fraction of the length of\n"
+                            "its control polygon; beyond it the distance is that of the chord. 0.75 by default.\n"
+                            "Smaller: the iso-lines turn from following the arc to following the chord within a\n"
+                            "shorter way (never less than about 2.3 times the height of the arc: below that the\n"
+                            "picture would fold). Larger: the ridge of the capped distance comes back, from about\n"
+                            "twice the distance at which the normals of the two ends meet. (By script: up to 10.)\n"
+                            "Inspect > Sectors draws the line at the reach.");
+    }
+    if (capped) {
+      static const std::vector<patch::Settings::ImplicitReversedCap> kCaps{patch::Settings::ImplicitReversedCap::Blend,
+                                                                           patch::Settings::ImplicitReversedCap::Sinus};
+      changed |= combo("Reversed caps", settings_.implicitReversedCap, kCaps, kReversedCapNames);
+      ImGui::SetItemTooltip("The distance from a reversed parabola beyond an end of its arc.\n"
+                            "Blended (the default): blended into the distance from the end, as beyond the ends of\n"
+                            "the other sides (with the order of \"Parabola ends\"), and where a reflex corner has\n"
+                            "the domain reach behind the tangent, back into the distance of the arc.\n"
+                            "Sinus: the caps of the note on such parabolas: the distance of the arc at the angle\n"
+                            "sin(alpha) from the normal instead of alpha. On the tangent beyond the end that is\n"
+                            "about 0.54 of the distance from the end, which makes the s of the neighbouring\n"
+                            "sides stall more.");
+      static const std::vector<patch::Settings::ImplicitReversedOverlap> kOverlaps{patch::Settings::ImplicitReversedOverlap::Normals,
+                                                                                   patch::Settings::ImplicitReversedOverlap::Quarters};
+      changed |= combo("Reversed overlap", settings_.implicitReversedOverlap, kOverlaps, kReversedOverlapNames);
+      ImGui::SetItemTooltip("The distance from a reversed parabola where the caps of its two ends overlap: beyond\n"
+                            "the point where the normals at the two ends meet.\n"
+                            "By the normals (the default): one blend of the two caps, by the distances past the two\n"
+                            "normals. No jump anywhere.\n"
+                            "By quarters: the rule of the note, by the quarters of the caps. Along the normal of\n"
+                            "one end, beyond its crossing with the tangent of the other (a zone node), it jumps;\n"
+                            "so with it a parabola that has a zone node in the domain is pulled towards its chord,\n"
+                            "with a note (Messages) -- as far as needed, which leaves the node on the boundary.");
+      static const std::vector<patch::Settings::ImplicitReversedSeam> kSeams{patch::Settings::ImplicitReversedSeam::Band,
+                                                                           patch::Settings::ImplicitReversedSeam::Power};
+      changed |= combo("Reversed seam", settings_.implicitReversedSeam, kSeams, kReversedSeamNames);
+      ImGui::SetItemTooltip("How the distance from a reversed parabola is made of q, its implicit equation over the\n"
+                            "length of its gradient, and delta, how far the point is beyond the strip between the two\n"
+                            "ends of the arc, across the axis of the parabola (what keeps the distance from vanishing\n"
+                            "on the parabola continued). The note has sqrt(q^2 + delta^2): its second derivative\n"
+                            "jumps across the two lines along the axis through the ends of the arc.\n"
+                            "Band (the default): that distance, blended into q within a band next to the two lines.\n"
+                            "No jump, and the note's distance beyond the band.\n"
+                            "Power: (q^p + delta^p)^(1/p). 2 is the note's; a higher power has no jump either, but\n"
+                            "makes the distance less sensitive everywhere, and the s of neighbouring sides can stall\n"
+                            "(on DoubleVB the patch all but folds with 4).");
+      if (settings_.implicitReversedSeam == patch::Settings::ImplicitReversedSeam::Band) {
+        changed |= slider("Seam band", settings_.implicitSeamBand, patch::Settings::kMinSeamBand, patch::Settings::kMaxSeamBand, "%.0f deg");
+        ImGui::SetItemTooltip("The angle of the band, seen from the arc: the distance is changed where delta is less\n"
+                              "than the tangent of it times q. 6 degrees by default. Narrower: nearer the note's\n"
+                              "distance, with a steeper change inside the band. Wider: as a power does, the s of\n"
+                              "neighbouring sides can stall (DoubleVB folds from about 30 degrees).");
+      } else {
+        changed |= ImGui::SliderInt("Seam power", &settings_.implicitDeltaPower, patch::Settings::kMinDeltaPower, patch::Settings::kMaxDeltaPower,
+                                    "%d", ImGuiSliderFlags_AlwaysClamp);
+        // (Even: an odd one counts as the even one above it, and is shown as that.)
+        settings_.implicitDeltaPower += settings_.implicitDeltaPower % 2;
+        ImGui::SetItemTooltip("The power p: 2 (the note's distance), 4, 6 or 8. With p above 2 the distance is p - 1\n"
+                              "times continuously differentiable where delta sets in.");
+      }
     }
     changed |= ImGui::Checkbox("Smooth line distance", &settings_.implicitSmoothLines);
     ImGui::SetItemTooltip("The distance from a straight side: from its line, blended into the distance from its\n"

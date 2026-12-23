@@ -195,6 +195,10 @@ inline constexpr std::array kImplicitDistanceNames{
     Name{"Algebraic", "algebraic"},
     Name{"Radial", "radial"},
 };
+inline constexpr std::array kReversedDistanceNames{
+    Name{"Capped (note)", "capped"},
+    Name{"Straightened", "straightened"},
+};
 inline constexpr std::array kReversedCapNames{
     Name{"Blended", "blend"},
     Name{"Sinus", "sinus"},

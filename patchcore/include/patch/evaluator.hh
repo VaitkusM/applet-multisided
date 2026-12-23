@@ -269,6 +269,23 @@ struct Settings {
   /// the caps of the note on such parabolas, which have about 0.54 of that
   /// distance on the tangent beyond the end.
   enum class ImplicitReversedCap { Blend, Sinus };
+  /// Which distance a reversed parabola has (libcdgbs::SimpleDomain::
+  /// ReversedDistance).  Capped: the one of the note, described here: the
+  /// implicit equation of the arc over its gradient, with caps beyond the
+  /// ends (implicitReversedCap, implicitReversedOverlap,
+  /// implicitReversedSeam).  It follows the Euclidean distance from the arc
+  /// and has its ridge in the hollow of the arc, where the s of the
+  /// neighbouring sides can stall or turn back.  Straightened: the distance
+  /// from a straight side in a picture in which the arc is straight; beyond
+  /// implicitReversedReach times the length of the control polygon of the
+  /// arc it is the distance from the chord.  No ridge, and none of the three
+  /// options of the capped distance is read (nor is the domain repaired for
+  /// zone nodes).  For arcs whose ends make up to about 45 degrees with their
+  /// chord.
+  enum class ImplicitReversedDistance { Capped, Straightened };
+  ImplicitReversedDistance implicitReversedDistance = ImplicitReversedDistance::Capped;
+  double implicitReversedReach = 0.75;
+  static constexpr double kMinReversedReach = 0.05, kMaxReversedReach = 10.0;
   ImplicitReversedCap implicitReversedCap = ImplicitReversedCap::Blend;
   /// ... and where the caps of its two ends overlap, beyond the point where
   /// the normals at the two ends meet (libcdgbs::SimpleDomain::
@@ -943,7 +960,7 @@ struct Evaluation {
     BeyondStart,  ///< ... beyond its start
     BeyondEnd,    ///< ... beyond its end
     Arc,          ///< a parabola: where the distance is that of the arc as it is
-    StartCap,     ///< a parabola that bulges into the domain: the cap of its start
+    StartCap,     ///< a parabola that bulges into the domain, or a reversed one straightened: the cap of its start
     EndCap,       ///< ... of its end
     Behind,       ///< ... behind its chord
     StartInner,   ///< a reversed parabola: beyond its start, within a quarter turn of the normal
@@ -961,8 +978,9 @@ struct Evaluation {
   std::vector<DistanceZone> distanceZones(int loop, int side, const std::vector<af::Vec2>& points) const;
   /// A line between two of those sectors (or, `within`, one along which the
   /// distance changes its form inside a sector: the lines along the axis of
-  /// a reversed parabola through its ends, the line of a straight side
-  /// beyond its ends with the smooth line distance).
+  /// a reversed parabola through its ends -- straightened: the arc
+  /// continued and the closed line at its reach, as polygons --, the line of
+  /// a straight side beyond its ends with the smooth line distance).
   struct ZoneSeparator {
     enum class Kind { Ray, Line, Segment } kind = Kind::Ray;  ///< from `from` along `direction`; through it, both ways; to `to`
     af::Vec2 from = af::Vec2::Zero(), direction = af::Vec2::Zero(), to = af::Vec2::Zero();  ///< `direction` has unit length

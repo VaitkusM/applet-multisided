@@ -982,7 +982,8 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
     // A number that is none is an error.
     const double nan = std::numeric_limits<double>::quiet_NaN();
     for (double Settings::* field : {&Settings::meshMinAngle, &Settings::meshAreaFactor, &Settings::holeScale,
-                                     &Settings::simpleDomainMinBulge, &Settings::simpleDomainMinReverseBulge, &Settings::implicitSeamBand}) {
+                                     &Settings::simpleDomainMinBulge, &Settings::simpleDomainMinReverseBulge, &Settings::implicitSeamBand,
+                                     &Settings::implicitReversedReach}) {
       Settings bad = settings;
       bad.*field = nan;
       CHECK_THROWS_AS(Evaluator().evaluate(model, bad), af::Error);
@@ -2618,6 +2619,133 @@ TEST_CASE("implicit parameters: the overlap of the caps of a reversed parabola, 
     other.implicitReversedSeam = Seam::Power;
     other.implicitDeltaPower = 2;
     CHECK(samples::distance(Evaluator().evaluate(model, straight)->surface.points, Evaluator().evaluate(model, other)->surface.points) == 0);
+  }
+}
+
+TEST_CASE("implicit parameters: the reversed parabolas straightened") {
+  using Reversed = Settings::ImplicitReversedDistance;
+  using LibReversed = libcdgbs::SimpleDomain::ReversedDistance;
+  // The defaults are the library's: the capped distance; a reach of 0.75.
+  CHECK(Settings().implicitReversedDistance == Reversed::Capped);
+  CHECK(SurfGBS::InputParams().implicit_reversed_distance == LibReversed::Capped);
+  CHECK(Settings().implicitReversedReach == 0.75);
+  CHECK(SurfGBS::InputParams().implicit_reversed_reach == 0.75);
+  for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Settings::LocalParameters::Implicit;
+    const auto base = Evaluator().evaluate(model, settings);
+    REQUIRE(base->implicitParameters.has_value());
+    REQUIRE(base->implicitParameters->applied);
+    const double size = sizeOf(*base);
+    // Each setting gives the patch the library makes with its parameter.
+    struct Case {
+      const char* name;
+      void (*set)(Settings&);
+      void (*library)(SurfGBS::InputParams&);
+    };
+    const Case cases[] = {
+        {"straightened", [](Settings& s) { s.implicitReversedDistance = Reversed::Straightened; },
+         [](SurfGBS::InputParams& p) { p.implicit_reversed_distance = LibReversed::Straightened; }},
+        {"a reach of 0.3",
+         [](Settings& s) {
+           s.implicitReversedDistance = Reversed::Straightened;
+           s.implicitReversedReach = 0.3;
+         },
+         [](SurfGBS::InputParams& p) {
+           p.implicit_reversed_distance = LibReversed::Straightened;
+           p.implicit_reversed_reach = 0.3;
+         }},
+        // (Beyond the range: the nearer end of it.)
+        {"a reach of 100, taken as 10",
+         [](Settings& s) {
+           s.implicitReversedDistance = Reversed::Straightened;
+           s.implicitReversedReach = 100;
+         },
+         [](SurfGBS::InputParams& p) {
+           p.implicit_reversed_distance = LibReversed::Straightened;
+           p.implicit_reversed_reach = 10;
+         }},
+    };
+    std::shared_ptr<const Evaluation> straightened;
+    for (const Case& c : cases) {
+      INFO(std::string(c.name));
+      Settings changed = settings;
+      c.set(changed);
+      CHECK(changed != settings);
+      const auto e = Evaluator().evaluate(model, changed);
+      REQUIRE(e->implicitParameters.has_value());
+      CHECK(e->implicitParameters->applied);
+      if (!straightened) straightened = e;
+      SurfGBS::InputParams params;
+      params.implicit_parameters = true;
+      c.library(params);
+      const Reference expected = reference(samples::path(file), settings.resolution, params, {});
+      REQUIRE(e->surface.points.size() == expected.points.size());
+      CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+    }
+    REQUIRE(straightened);
+    // Another patch than with the capped distance, and than with another reach.
+    CHECK(samples::distance(straightened->surface.points, base->surface.points) > 1e-7 * size);
+    Settings on = settings;
+    on.implicitReversedDistance = Reversed::Straightened;
+    Settings near = on;
+    near.implicitReversedReach = 0.3;
+    CHECK(samples::distance(Evaluator().evaluate(model, near)->surface.points, straightened->surface.points) > 1e-7 * size);
+    // With the capped distance the reach has nothing to say; nor have the options of the capped
+    // distance with the straightened one (nor is the domain repaired for zone nodes then).
+    Settings idle = settings;
+    idle.implicitReversedReach = 2.0;
+    CHECK(samples::distance(Evaluator().evaluate(model, idle)->surface.points, base->surface.points) == 0);
+    Settings note = on;
+    note.implicitReversedCap = Settings::ImplicitReversedCap::Sinus;
+    note.implicitReversedOverlap = Settings::ImplicitReversedOverlap::Quarters;
+    note.implicitReversedSeam = Settings::ImplicitReversedSeam::Power;
+    note.implicitDeltaPower = 2;
+    note.implicitSeamBand = 40;
+    const auto noted = Evaluator().evaluate(model, note);
+    CHECK(samples::distance(noted->surface.points, straightened->surface.points) == 0);
+    REQUIRE(noted->simpleDomain.has_value());
+    CHECK(noted->simpleDomain->repairs.size() == straightened->simpleDomain->repairs.size());
+    // Without reversed parabolas it has nothing to say.
+    Settings straight = settings, other = on;
+    straight.simpleDomainMinReverseBulge = other.simpleDomainMinReverseBulge = Settings::kMaxMinBulge;
+    CHECK(samples::distance(Evaluator().evaluate(model, straight)->surface.points, Evaluator().evaluate(model, other)->surface.points) == 0);
+    // The sectors: a parabola has the arc and the two caps (one that bulges in, what is behind
+    // its chord as well), and none of the sectors of the capped distance; a reversed one has its
+    // borders as polygons.
+    {
+      using Zone = Evaluation::DistanceZone;
+      REQUIRE(straightened->simpleDomain.has_value());
+      std::vector<af::Vec2> at = straightened->domain;
+      af::Vec2 low = at.front(), high = at.front();
+      for (const af::Vec2& p : at) {
+        low = low.cwiseMin(p);
+        high = high.cwiseMax(p);
+      }
+      for (int k = 0; k < 24; ++k) {
+        const double angle = 2 * M_PI * (k + 0.5) / 24;
+        at.push_back((low + high) / 2 + 0.9 * af::Vec2((high - low).x() * std::cos(angle), (high - low).y() * std::sin(angle)));
+      }
+      std::size_t strange = 0, polygons = 0, capped = 0;
+      for (int i = 0; i < straightened->sides(0); ++i) {
+        if (!straightened->simpleDomain->sides[std::size_t(i)].parabola) continue;
+        for (const Zone zone : straightened->distanceZones(0, i, at))
+          strange += !(zone == Zone::Arc || zone == Zone::StartCap || zone == Zone::EndCap || zone == Zone::Behind);
+        for (const Zone zone : base->distanceZones(0, i, at))
+          capped += zone == Zone::StartInner || zone == Zone::StartOuter || zone == Zone::EndInner || zone == Zone::EndOuter || zone == Zone::Overlap;
+        std::size_t segments = 0;
+        for (const auto& separator : straightened->zoneSeparators(0, i)) {
+          segments += separator.kind == Evaluation::ZoneSeparator::Kind::Segment;
+          CHECK(separator.direction.norm() == doctest::Approx(1.0));
+        }
+        polygons += segments > 100;
+      }
+      CHECK(strange == 0);
+      CHECK(capped > 0);
+      CHECK(polygons > 0);
+    }
   }
 }
 

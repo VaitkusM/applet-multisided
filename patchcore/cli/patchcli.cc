@@ -84,6 +84,12 @@ const char* const kUsage =
     "                       with the distance from a parabola measured this way\n"
     "  --segment-distance   with --implicit: the distance from a straight side is the Euclidean\n"
     "                       one from the segment (default: the smooth one, twice differentiable)\n"
+    "  --straightened       with --implicit alg or rad: the distance from a parabola that bulges\n"
+    "                       out of the domain as that from a straight side in a picture in which\n"
+    "                       the arc is straight (default: the capped distance of the note, which\n"
+    "                       the four options after the next are for)\n"
+    "  --reversed-reach <x> ... beyond this fraction of the length of the control polygon of the\n"
+    "                       arc, the distance from its chord: 0.05 ... 10 (default 0.75)\n"
     "  --sinus-caps         with --implicit alg or rad: beyond the ends of a parabola that bulges\n"
     "                       out of the domain, the caps of the note on such parabolas (default:\n"
     "                       blended into the distance from the end, as for the other sides)\n"
@@ -266,6 +272,11 @@ int run(int argc, char** argv) {
     else if (arg == "--parabola-order") domain.implicitParabolaOrder = int(number(value(), arg, 1, patch::Settings::kMaxBlendOrder, true));
     else if (arg == "--cut-fade-order") domain.implicitCutFadeOrder = int(number(value(), arg, 1, patch::Settings::kMaxBlendOrder, true));
     else if (arg == "--segment-distance") domain.implicitSmoothLines = false;
+    else if (arg == "--straightened") domain.implicitReversedDistance = patch::Settings::ImplicitReversedDistance::Straightened;
+    else if (arg == "--reversed-reach") {
+      domain.implicitReversedDistance = patch::Settings::ImplicitReversedDistance::Straightened;
+      domain.implicitReversedReach = number(value(), arg, patch::Settings::kMinReversedReach, patch::Settings::kMaxReversedReach);
+    }
     else if (arg == "--sinus-caps") domain.implicitReversedCap = patch::Settings::ImplicitReversedCap::Sinus;
     else if (arg == "--quarter-overlap") domain.implicitReversedOverlap = patch::Settings::ImplicitReversedOverlap::Quarters;
     else if (arg == "--seam-band") {
@@ -405,6 +416,8 @@ int run(int argc, char** argv) {
     settings.implicitCutFadeOrder = domain.implicitCutFadeOrder;
     settings.implicitSmoothLines = domain.implicitSmoothLines;
     settings.implicitReversedCap = domain.implicitReversedCap;
+    settings.implicitReversedDistance = domain.implicitReversedDistance;
+    settings.implicitReversedReach = domain.implicitReversedReach;
     settings.implicitReversedSeam = domain.implicitReversedSeam;
     settings.implicitSeamBand = domain.implicitSeamBand;
     settings.implicitDeltaPower = domain.implicitDeltaPower;

@@ -688,7 +688,11 @@ private:
           given.holes.push_back({Eigen::Vector3d(hole.center.x(), hole.center.y(), 0.0), hole.radius});
         surf->simple_domain_given = std::move(given);
       }
-      // (Before the domain is simplified: with the overlap of the note, zone nodes are repaired.)
+      // (Before the domain is simplified: with the overlap of the note, zone nodes are repaired
+      // -- for the capped distance, which is the one that has them.)
+      surf->implicit_reversed_distance = settings.implicitReversedDistance == Settings::ImplicitReversedDistance::Straightened
+                                             ? libcdgbs::SimpleDomain::ReversedDistance::Straightened
+                                             : libcdgbs::SimpleDomain::ReversedDistance::Capped;
       surf->implicit_reversed_overlap = settings.implicitReversedOverlap == Settings::ImplicitReversedOverlap::Quarters
                                             ? libcdgbs::SimpleDomain::ReversedOverlap::Quarters
                                             : libcdgbs::SimpleDomain::ReversedOverlap::Normals;
@@ -740,6 +744,7 @@ private:
       surf->implicit_reversed_seam = settings.implicitReversedSeam == Settings::ImplicitReversedSeam::Power
                                          ? libcdgbs::SimpleDomain::ReversedSeam::Power
                                          : libcdgbs::SimpleDomain::ReversedSeam::Band;
+      surf->implicit_reversed_reach = std::clamp(settings.implicitReversedReach, Settings::kMinReversedReach, Settings::kMaxReversedReach);
       surf->implicit_reversed_band = std::clamp(settings.implicitSeamBand, Settings::kMinSeamBand, Settings::kMaxSeamBand);
       surf->implicit_reversed_delta_power = std::clamp(settings.implicitDeltaPower, Settings::kMinDeltaPower, Settings::kMaxDeltaPower);
       surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);

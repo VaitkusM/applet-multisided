@@ -307,7 +307,10 @@ control point or control vector with its coordinates.
   parabola the arc's own distance, the caps of its two ends and what is
   behind its chord; for a reversed parabola the part between the normals at
   its ends, the inner and the outer quarter beyond each end, and where both
-  ends are passed —, lists them with their colours, and draws the lines
+  ends are passed (straightened: beside the arc and beyond either end, with
+  borders that leave the ends along the normals of the arc and bend over to
+  the perpendiculars of the chord; the grey lines are then the arc continued
+  and the closed line at the reach) —, lists them with their colours, and draws the lines
   between them (dark; grey lines mark a change within a sector: the two
   lines along the axis of a reversed parabola, and the line of a straight
   side beyond its ends). *Lines outside* carries the d-lines and the lines
@@ -396,7 +399,25 @@ control point or control vector with its coordinates.
   gradient, `q`, which needs no fitted scale, together with `delta`, how far
   the point is beyond the strip between the two ends of the arc, which keeps
   the distance from vanishing on the parabola continued beyond its ends.
-  Three choices in the Parameters tab:
+  *Reversed distance* (`implicitReversedDistance`) in the Parameters tab
+  selects it, *Capped (note)*, the default, or *Straightened*:
+  - *Straightened* is the distance from a straight side in a picture in
+    which the arc is straight: every point is shifted along the line through
+    it across the mean end tangent of the arc, by what takes the arc to its
+    chord, less with the distance from the arc and not at all beyond the
+    *Reach* (`implicitReversedReach`, 0.75 of the length of the arc's control
+    polygon by default). Next to the arc it is `q` to the first order; beyond
+    the reach it is the distance from the chord. The capped distance follows
+    the Euclidean distance from the arc, which has a ridge in the hollow of
+    the arc, beyond where its normals meet: there it hardly grows, the `s`
+    of the neighbouring sides stalls or turns back, and the patch gets a
+    crease (sides 4 and 6 of `DoubleVB.gbs`). The straightened one has no
+    such place, and neither caps that overlap nor zone nodes. It is meant
+    for arcs whose ends make up to about 45 degrees with their chord; of
+    deeper ones it is still a valid distance, but not an even one. See
+    `doc/local-parameters.md` of libcdgbs.
+
+  With the capped distance, three choices:
   - *Reversed caps* (`implicitReversedCap`): beyond an end of the arc the
     distance is *Blended* into the distance from the end as for every other
     side (the default), or has the *Sinus* cap of the note, which has about
