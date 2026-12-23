@@ -1733,6 +1733,31 @@ void Multisided::domainWindow() {
     ImGui::SameLine();
     ImGui::Checkbox("Iso-lines", &showDomainIso_);
     ImGui::SetItemTooltip("The iso-lines chosen under Inspect, in the domain");
+    // The simplified domain set by hand.
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!domainEditable());
+    ImGui::Checkbox("Edit", &editDomain_);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("%s", domainEditable()
+                                    ? "Set the lines, parabolas and circles of the simplified domain by hand: Shift-drag a\n"
+                                      "handle. Squares are the corners, dots the middle control points of the sides (hollow:\n"
+                                      "a straight side, which becomes a parabola when its dot is drawn into the domain, and\n"
+                                      "straight again when the dot is put back on the chord), and a hole has its centre and\n"
+                                      "a point of its circle. A position that would not bound a domain is not taken.\n"
+                                      "The curves then stay as set while the patch is edited; Reset fits them again."
+                                    : "The simplified domain can be set by hand: switch on Simplified domain (Patch tab)\n"
+                                      "or the implicit parameters first.");
+    // (A row of its own, while there is something to say: the window need not be wide.)
+    if ((editDomain_ && domainEditable()) || settings_.simpleDomainShape) {
+      ImGui::BeginDisabled(!settings_.simpleDomainShape);
+      if (ImGui::SmallButton("Reset")) resetDomainShape();
+      ImGui::EndDisabled();
+      ImGui::SetItemTooltip("Back to the fitted lines, parabolas and circles");
+      ImGui::SameLine();
+      ImGui::TextDisabled("%s", !settings_.simpleDomainShape ? "fitted; Shift-drag a handle"
+                                : editDomain_             ? "set by hand; Shift-drag a handle"
+                                                          : "set by hand");
+    }
     domainHovered_ = viewWidget(domainView_, kDomainBackground, [this](af::Renderer& renderer) {
       domainScene_.draw(renderer, domainView_, domainStyle_);
     });
@@ -1740,6 +1765,13 @@ void Multisided::domainWindow() {
       setDomainCamera();
       fitDomain_ = false;
     }
+    domainEditing();
+  } else {
+    finishDomainDrag();  // (folded while a handle of the domain was held)
+    ImGui::End();
+    return;
+  }
+  {
     // Number the sides at the middle of their outline.
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const bool marked = !sideMark_->bounds().empty();
@@ -1763,6 +1795,90 @@ void Multisided::domainWindow() {
     }
   }
   ImGui::End();
+}
+
+// The handles of the simplified domain in the Domain window, and the drag that moves one
+// (after viewWidget(): the view has its rectangle, and the pointer is known to be over it or not).
+void Multisided::domainEditing() {
+  const bool active = editDomain_ && domainEditable() && !lifted_;
+  if (!active) {
+    finishDomainDrag();
+    return;
+  }
+  const ImGuiIO& io = ImGui::GetIO();
+  const auto pixelOf = [this](const af::Vec2& at) {
+    const af::Vec3 pixel = domainView_.project({at.x(), at.y(), 0.0});
+    return ImVec2(float(pixel.x()), float(pixel.y()));
+  };
+  // The handle under the pointer: the nearest within a few pixels.
+  constexpr float kReach = 9.0f;
+  std::vector<DomainHandle> handles = domainHandles();
+  std::optional<std::size_t> hovered;
+  if (domainHovered_ || draggedDomainHandle_) {
+    float nearest = kReach;
+    for (std::size_t i = 0; i < handles.size(); ++i) {
+      const ImVec2 pixel = pixelOf(handles[i].at);
+      const float distance = std::hypot(pixel.x - io.MousePos.x, pixel.y - io.MousePos.y);
+      if (distance <= nearest) {
+        nearest = distance;
+        hovered = i;
+      }
+    }
+  }
+  // Shift-drag, as the control points of the patch are dragged (a plain drag moves the view).
+  if (domainHovered_ && hovered && io.KeyShift && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    draggedDomainHandle_ = {handles[*hovered].kind, handles[*hovered].index};
+    domainDragMoved_ = false;
+    domainShapeBeforeDrag_ = shown_.simpleDomainShape;
+  }
+  if (draggedDomainHandle_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    finishDomainDrag();
+    handles = domainHandles();
+  }
+  if (draggedDomainHandle_ && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+    // Where the pointer is in the plane of the domain (the view looks straight down on it).
+    const af::Ray ray = domainView_.ray({io.MousePos.x, io.MousePos.y});
+    if (ray.direction.z() != 0.0) {
+      const af::Vec3 at = ray.origin - ray.direction * (ray.origin.z() / ray.direction.z());
+      // (Refused where the curves would not bound a domain: the handle stays, the reason is told.)
+      if (moveDomainHandle(draggedDomainHandle_->first, draggedDomainHandle_->second, {at.x(), at.y()}, true)) domainDragMoved_ = true;
+      handles = domainHandles();
+      requestRedraw();
+    }
+  }
+
+  // Drawn over the view: the control polygons of the parabolas, then the handles.
+  ImDrawList* drawList = ImGui::GetWindowDrawList();
+  const af::Rect& rect = domainView_.rect;
+  drawList->PushClipRect({rect.x, rect.y}, {rect.x + rect.w, rect.y + rect.h}, true);
+  const ImU32 rim = IM_COL32(20, 20, 20, 255), fill = IM_COL32(250, 250, 250, 255), lit = IM_COL32(255, 170, 40, 255),
+              polygon = IM_COL32(60, 60, 60, 160);
+  if (domainEditable()) {
+    const patch::Settings::SimpleDomainShape shape = domainShape();
+    for (const auto& side : shape.sides)
+      if (side.parabola) {
+        const ImVec2 points[3] = {pixelOf(side.points[0]), pixelOf(side.points[1]), pixelOf(side.points[2])};
+        drawList->AddPolyline(points, 3, polygon, ImDrawFlags_None, 1.0f);
+      }
+    for (const auto& hole : shape.holes)
+      drawList->AddLine(pixelOf(hole.center), pixelOf(af::Vec2(hole.center + af::Vec2(hole.radius, 0.0))), polygon, 1.0f);
+  }
+  for (std::size_t i = 0; i < handles.size(); ++i) {
+    const DomainHandle& handle = handles[i];
+    const ImVec2 at = pixelOf(handle.at);
+    const bool held = draggedDomainHandle_ && draggedDomainHandle_->first == handle.kind && draggedDomainHandle_->second == handle.index;
+    const ImU32 colour = held || (!draggedDomainHandle_ && hovered && *hovered == i) ? lit : fill;
+    if (handle.kind == DomainHandle::Kind::Corner) {
+      drawList->AddRectFilled({at.x - 4.5f, at.y - 4.5f}, {at.x + 4.5f, at.y + 4.5f}, colour);
+      drawList->AddRect({at.x - 4.5f, at.y - 4.5f}, {at.x + 4.5f, at.y + 4.5f}, rim, 0.0f, ImDrawFlags_None, 1.5f);
+    } else {
+      // (Hollow: the middle of a straight side, which has no control point there.)
+      if (!handle.straight) drawList->AddCircleFilled(at, 4.5f, colour);
+      else if (colour == lit) drawList->AddCircleFilled(at, 4.5f, IM_COL32(255, 170, 40, 110));
+      drawList->AddCircle(at, 4.5f, handle.straight && colour != lit ? IM_COL32(20, 20, 20, 200) : rim, 0, 1.5f);
+    }
+  }
+  drawList->PopClipRect();
 }
 
 void Multisided::setDomainCamera() {

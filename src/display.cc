@@ -29,6 +29,8 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   goodModel_ = model_;
   undoPending_ = false;
   staleBackend_ = false;
+  draggedDomainHandle_.reset();  // (a handle of the domain of the patch before)
+  domainDragMoved_ = false;
   settings_ = shown_ = settings;
   evaluation_ = std::move(evaluation);
   fileName_ = name;

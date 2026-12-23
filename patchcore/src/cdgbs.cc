@@ -667,7 +667,22 @@ private:
     const bool implicit = settings.localParameters == Settings::LocalParameters::Implicit;
     if (settings.simpleDomain || implicit) {
       simple.emplace();
+      if (settings.simpleDomainShape) {
+        // Curves set by hand in place of the fitted ones.
+        libcdgbs::SimpleDomainGiven given;
+        for (const auto& side : settings.simpleDomainShape->sides) {
+          auto& copy = given.sides.emplace_back();
+          copy.parabola = side.parabola;
+          for (std::size_t k = 0; k < 3; ++k) copy.points[k] = Eigen::Vector3d(side.points[k].x(), side.points[k].y(), 0.0);
+        }
+        for (const auto& hole : settings.simpleDomainShape->holes)
+          given.holes.push_back({Eigen::Vector3d(hole.center.x(), hole.center.y(), 0.0), hole.radius});
+        surf->simple_domain_given = std::move(given);
+      }
       simple->applied = surf->simplify_domain(&simple->problem);
+      // (Curves that were given and cannot be used are an error, not a reason to go on with
+      // the curved domain: who set them wants to know, and keep what there was.)
+      if (settings.simpleDomainShape && !simple->applied) throw af::Error(simple->problem);
       if (simple->applied) {
         surf->compute_auto_h_widths(30.0, 2.0);  // as compute_domain_boundary() does, on the new curves
         for (const auto& side : surf->simple_domain_shape.sides) {

@@ -145,6 +145,20 @@ private:
   // What is drawn under the template, fainter, to compare it with.
   patch::Settings::TemplateOverlays overlays3d_, overlays2d_;  // on the surface, in the domain
   bool showDomainMesh_ = false;      // the triangles of the domain, as wireframe
+  // The simplified domain edited by hand ("Edit" in the Domain window): its lines, parabolas
+  // and circles have handles there, which Shift-drag moves (Settings::simpleDomainShape).
+  bool editDomain_ = false;
+  struct DomainHandle {
+    enum class Kind { Corner, Middle, Center, Radius } kind = Kind::Corner;
+    std::size_t index = 0;           // the side that begins at the corner; the side; the hole
+    af::Vec2 at = af::Vec2::Zero();  // in the domain
+    bool straight = false;           // Middle: of a side that is a straight line
+  };
+  std::optional<std::pair<DomainHandle::Kind, std::size_t>> draggedDomainHandle_;
+  // A drag of one of them moved it (the patch on screen is a coarse one), and the curves as
+  // they were set before the drag: where it goes back to if its end cannot be evaluated in full.
+  bool domainDragMoved_ = false;
+  std::optional<patch::Settings::SimpleDomainShape> domainShapeBeforeDrag_;
   bool showDomainIso_ = true;        // the iso-lines in the domain
   bool showSurfaceIso_ = true;       // the iso-lines on the surface
 
@@ -211,6 +225,125 @@ private:
   // patches with a template.
   bool isCurvedDomain() const { return patch::overCurvedDomain(settings_.type); }
   bool hasTemplateNet() const { return patch::hasTemplateNet(settings_.type); }
+
+  // --- The simplified domain edited by hand ------------------------------------------------
+
+  // Whether the patch on screen has a simplified domain whose curves can be set by hand.
+  void domainEditing();  // (interface.cc: the handles in the Domain window)
+  bool domainEditable() const {
+    return hasPatch_ && evaluation_ && isCurvedDomain() && evaluation_->simpleDomain && evaluation_->simpleDomain->applied;
+  }
+  // The curves of the simplified domain on screen as a setting: those set by hand, or the
+  // fitted ones, which is what an edit starts from.  (domainEditable().)
+  patch::Settings::SimpleDomainShape domainShape() const {
+    if (shown_.simpleDomainShape) return *shown_.simpleDomainShape;
+    patch::Settings::SimpleDomainShape shape;
+    for (const auto& side : evaluation_->simpleDomain->sides) shape.sides.push_back({side.parabola, side.points});
+    for (const auto& hole : evaluation_->simpleDomain->holes) shape.holes.push_back({hole.center, hole.radius});
+    return shape;
+  }
+  // +1 if the domain is to the left of its perimeter (it runs counter-clockwise), else -1.
+  double domainInward() const {
+    double area = 0.0;
+    const std::size_t sides = evaluation_->simpleDomain ? evaluation_->simpleDomain->sides.size() : 0;
+    for (std::size_t side = 0; side < sides && side < evaluation_->outline.size(); ++side) {
+      const auto& points = evaluation_->outline[side];
+      for (std::size_t i = 0; i + 1 < points.size(); ++i)
+        area += 0.5 * (points[i].x() * points[i + 1].y() - points[i].y() * points[i + 1].x());
+    }
+    return area >= 0 ? 1.0 : -1.0;
+  }
+  // The handles of those curves: per side of the perimeter the corner it begins at and its
+  // middle control point (of a straight side: the middle of the side), per hole the centre
+  // and a point of the circle.
+  std::vector<DomainHandle> domainHandles() const {
+    std::vector<DomainHandle> handles;
+    if (!domainEditable()) return handles;
+    const patch::Settings::SimpleDomainShape shape = domainShape();
+    for (std::size_t i = 0; i < shape.sides.size(); ++i) {
+      const auto& side = shape.sides[i];
+      handles.push_back({DomainHandle::Kind::Corner, i, side.points[0], false});
+      handles.push_back({DomainHandle::Kind::Middle, i, side.parabola ? side.points[1] : af::Vec2((side.points[0] + side.points[2]) / 2),
+                         !side.parabola});
+    }
+    for (std::size_t k = 0; k < shape.holes.size(); ++k) {
+      handles.push_back({DomainHandle::Kind::Center, k, shape.holes[k].center, false});
+      handles.push_back({DomainHandle::Kind::Radius, k, af::Vec2(shape.holes[k].center + af::Vec2(shape.holes[k].radius, 0.0)), false});
+    }
+    return handles;
+  }
+  // Move one of them to `to` and evaluate the patch (`quick`: coarsely, as a step of a drag).
+  // A corner takes the ends of its two sides along.  The middle point of a side makes it a
+  // parabola where it is on the domain's side of the chord, and the straight line where it is
+  // on the chord or beyond: a side does not curve away from the domain (as in a fitted one).
+  // False, with the domain as it was and the reason in error_, if the curves would not bound
+  // a domain.
+  bool moveDomainHandle(DomainHandle::Kind kind, std::size_t index, const af::Vec2& to, bool quick) {
+    if (!domainEditable() || !to.allFinite()) return false;
+    patch::Settings::SimpleDomainShape shape = domainShape();
+    const std::size_t n = shape.sides.size();
+    const auto straighten = [&](std::size_t side) {
+      auto& s = shape.sides[side];
+      if (!s.parabola) s.points[1] = (s.points[0] + s.points[2]) / 2;
+    };
+    switch (kind) {
+      case DomainHandle::Kind::Corner: {
+        if (index >= n) return false;
+        const std::size_t before = (index + n - 1) % n;
+        shape.sides[index].points[0] = to;
+        shape.sides[before].points[2] = to;
+        straighten(index);
+        straighten(before);
+        break;
+      }
+      case DomainHandle::Kind::Middle: {
+        if (index >= n) return false;
+        auto& side = shape.sides[index];
+        const af::Vec2 chord = side.points[2] - side.points[0];
+        const double length = chord.norm();
+        if (!(length > 0)) return false;
+        const af::Vec2 normal(-chord.y() / length, chord.x() / length);
+        // (Within a thousandth of the chord of it: the line.  A parabola that flat is none to
+        // the eye, and its distances are those of a line with worse numbers.)
+        side.parabola = domainInward() * (to - side.points[0]).dot(normal) > 1e-3 * length;
+        side.points[1] = to;
+        straighten(index);
+        break;
+      }
+      case DomainHandle::Kind::Center:
+        if (index >= shape.holes.size()) return false;
+        shape.holes[index].center = to;
+        break;
+      case DomainHandle::Kind::Radius: {
+        if (index >= shape.holes.size()) return false;
+        const double radius = (to - shape.holes[index].center).norm();
+        if (!(radius > 0)) return false;
+        shape.holes[index].radius = radius;
+        break;
+      }
+    }
+    settings_.simpleDomainShape = std::move(shape);
+    return evaluate(patch::Change::Everything, quick);
+  }
+  // A drag of a handle has ended (or cannot go on): the patch, shown coarsely while it lasted,
+  // is evaluated in full.  Should that fail where the coarse steps did not -- the curves are
+  // checked on the samples of the boundary, of which there are more now --, the curves go back
+  // to what they were before the drag.
+  void finishDomainDrag() {
+    draggedDomainHandle_.reset();
+    if (!std::exchange(domainDragMoved_, false)) return;
+    if (evaluate(patch::Change::Everything)) return;
+    const std::string why = error_;
+    settings_.simpleDomainShape = domainShapeBeforeDrag_;
+    if (evaluate(patch::Change::Everything)) say("The edit of the domain was undone: " + why);
+  }
+  // Back to the fitted curves.
+  bool resetDomainShape() {
+    if (!settings_.simpleDomainShape) return true;
+    patch::Settings next = settings_;
+    next.simpleDomainShape.reset();
+    return setSettings(next);
+  }
 
   // The colour that marks the selected side in the domain: its own colour, a
   // little deeper, so that the wide mark reads as that side on the white
@@ -296,6 +429,7 @@ private:
     wanted.deformValues.clear();
     if (wanted.hWidths == patch::HWidths::Manual) wanted.hWidths = patch::HWidths::Automatic;
     wanted.hWidthValues.clear();
+    wanted.simpleDomainShape.reset();  // (curves set by hand for the sides there were)
     mergeSmoothCorners_ = merge;
     mergeAngle_ = angle;
     mergeContinuity_ = continuity;
@@ -749,6 +883,7 @@ private:
     messages_.window(view.rect.x, hasPatch_ && evaluation_ ? &evaluation_->warning : nullptr);
     domainHovered_ = false;
     if (hasPatch_ && showDomain_) domainWindow();
+    else if (hasPatch_) finishDomainDrag();  // (the window went while a handle of the domain was held)
     examineInput();  // after the windows: it needs to know what the pointer is over
     if (hasPatch_ && examine_) examineWindow();
   }

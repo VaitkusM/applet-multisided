@@ -183,7 +183,8 @@ Returns:
   simpleDomain, localParameters, implicitDistance, implicitSmoothLines, implicitPullback, implicitCutFade, implicitCornerAngles, implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, implicitShepardPower, implicitReparameterization, implicitDeviationThreshold, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
   implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones), problem (why, if they are the harmonic ones) and sideDeviations (with implicitS "confocalBezier" or "confocalShepard": per side of the perimeter, how far its blended s is from the side's own parameter on the side; the sides above implicitDeviationThreshold have the confocal parameter mixed in; empty otherwise) and sideSplines (with implicitReparameterization: per side of the perimeter, applied - whether its s is re-parameterized - and residual - how far the result is, at worst, from the parameter wanted at the samples of the side; empty otherwise)
   simpleDomainMinBulge, arcLengthSampling, uniformHoleSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
-  simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
+  simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), given (true: its curves were set by hand, see patch.set's simpleDomainShape), sides (per side of the perimeter its type, "line" or "parabola", and points: the two ends of the line or the three Bezier control points of the parabola, in the domain) and holes (per hole the center, the radius and whether it runs clockwise)
+  domainEdit: object - on (the simplified domain is being edited in the Domain window, patch.show) and handles: while it is, for each handle its kind ("corner": where a side of the perimeter begins; "middle": the middle control point of a side, or the middle of a straight one; "center" and "radius": the centre of a hole and a point of its circle), index (the side, or the hole), position ([x, y] in the domain) and pixel ([x, y] in the window, where Shift-drag takes it)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
   medialTemplate: object with depth, ofPatch, views, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, where it is drawn (a list of "3d", "2d"), and how much is drawn
   templateOverlays: object - what is drawn to compare the template with: for each of "mat", "previousDepth", "base", "maxima", "domainFit" and "nodes" that is, the list of views ("3d", "2d") it is drawn in
@@ -283,6 +284,7 @@ Returns:
           af::Json& s = r["simplifiedDomain"];
           s["applied"] = simple->applied;
           s["problem"] = simple->problem;
+          s["given"] = shown_.simpleDomainShape.has_value();  // set by hand (patch.set: simpleDomainShape), not fitted
           s["sides"] = af::Json::array();
           for (const auto& side : simple->sides) {
             af::Json points = af::Json::array();
@@ -295,6 +297,20 @@ Returns:
             s["holes"].push_back({{"center", {hole.center.x(), hole.center.y()}},
                                   {"radius", hole.radius},
                                   {"clockwise", hole.clockwise}});
+        }
+        // The handles of the simplified domain in the Domain window, while it is edited there.
+        {
+          static constexpr const char* kKinds[] = {"corner", "middle", "center", "radius"};
+          af::Json handles = af::Json::array();
+          if (editDomain_ && domainEditable() && !lifted_)
+            for (const DomainHandle& handle : domainHandles()) {
+              const af::Vec3 pixel = domainView_.project({handle.at.x(), handle.at.y(), 0.0});
+              handles.push_back({{"kind", kKinds[std::size_t(handle.kind)]},
+                                 {"index", handle.index},
+                                 {"position", {handle.at.x(), handle.at.y()}},
+                                 {"pixel", {pixel.x(), pixel.y()}}});
+            }
+          r["domainEdit"] = {{"on", editDomain_}, {"handles", handles}};
         }
         // The template and what it is compared with: what exists, and where it is drawn.
         const auto views = [](bool in3d, bool in2d) {
@@ -389,6 +405,7 @@ Arguments (all optional):
   implicitReparameterization: "none", "parabola", "arcLength" or "ribbon" - for "implicit": the s of every side of the perimeter, whatever implicitS is, put through a function of one variable, s -> g(s), g a cubic spline per side fitted so that on the side itself s is the parameter of the side's own curve ("parabola"), its arc length ("arcLength") or the parameter of the boundary curve of the ribbon ("ribbon": what the harmonic s has there); 0 and 1 on the two neighbours stay; a side whose s does not rise all along it, or whose fit is not within 0.02 of the parameter wanted, keeps its s (patch.info: implicitParameters.sideSplines) (default "none")
   simpleDomainFit: "parameter" or "distance" - simplified domain: the parabola of a side fitted to its samples at parameters given in advance (default), or to the shape of the side, which keeps it on a side that turns far (a U)
   simpleDomainArcSamples: true or false - simplified domain: the samples of a parabolic side at equal arc lengths along it (default false: at uniform parameters of the parabola)
+  simpleDomainShape: object or null - simplified domain: its lines, parabolas and circles set by hand in place of the fitted ones, in the form of patch.info's simplifiedDomain: sides, a list in the order of the sides of the perimeter of {type: "line", points: [[x, y], [x, y]]} or {type: "parabola", points: [[x, y], [x, y], [x, y]]} (the control points; every side ends exactly where the next begins; the middle one of a parabola on the domain's side of the chord), and holes, a list of {center: [x, y], radius} if the patch has holes. They must bound a domain, or it is an error. They stay as given while the patch is edited, and are dropped when the sides change (mergeSmoothCorners). null (default): fitted
   hWidths: "off", "automatic", "knotSpans" or "manual" - curved domain: how far a side's h reaches along its neighbours. "knotSpans": towards each neighbour, the neighbour's knot span at the shared corner - its first span of non-zero length from there: the ribbon at the corner of a side merged of several, the first or last span of another B-spline side, all of a Bezier side (libcdgbs's restrict_params)
   hWidthAngle: number, 15 to 90 - for "automatic": the turning angle in degrees (default 30)
   hWidthRatio: number, 0.25 to 3 - for "automatic": the length ratio (default 2)
@@ -504,6 +521,44 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
             next.simpleDomainFit =
                 parse<patch::Settings::ParabolaFit>(args["simpleDomainFit"], kParabolaFitNames, "fit of the parabolas");
           next.simpleDomainArcSamples = args.value("simpleDomainArcSamples", next.simpleDomainArcSamples);
+          if (args.contains("simpleDomainShape")) {
+            // The curves of the simplified domain set by hand, as patch.info gives them
+            // (simplifiedDomain: what it has besides sides and holes is not read); null: fitted again.
+            const af::Json& given = args["simpleDomainShape"];
+            if (given.is_null()) {
+              next.simpleDomainShape.reset();
+            } else {
+              const char* const kForm = "simpleDomainShape is null or an object with sides (and holes, if the patch has any), as patch.info's simplifiedDomain has them";
+              if (!given.is_object() || !given.contains("sides") || !given["sides"].is_array()) throw af::Error(kForm);
+              const auto point = [&](const af::Json& value) {
+                if (!value.is_array() || value.size() != 2 || !value[0].is_number() || !value[1].is_number()) throw af::Error(kForm);
+                return af::Vec2(value[0].get<double>(), value[1].get<double>());
+              };
+              patch::Settings::SimpleDomainShape shape;
+              for (const af::Json& side : given["sides"]) {
+                if (!side.is_object() || !side.contains("points") || !side["points"].is_array()) throw af::Error(kForm);
+                const af::Json& points = side["points"];
+                const std::string type = side.value("type", std::string(points.size() == 3 ? "parabola" : "line"));
+                if ((type != "line" && type != "parabola") || (type == "parabola" && points.size() != 3) ||
+                    (type == "line" && points.size() != 2 && points.size() != 3))
+                  throw af::Error("simpleDomainShape: a side is a \"line\" with its two ends or a \"parabola\" with three control points");
+                auto& copy = shape.sides.emplace_back();
+                copy.parabola = type == "parabola";
+                copy.points[0] = point(points[0]);
+                copy.points[2] = point(points[points.size() - 1]);
+                copy.points[1] = copy.parabola ? point(points[1]) : af::Vec2((copy.points[0] + copy.points[2]) / 2);
+              }
+              if (given.contains("holes")) {
+                if (!given["holes"].is_array()) throw af::Error(kForm);
+                for (const af::Json& hole : given["holes"]) {
+                  if (!hole.is_object() || !hole.contains("center") || !hole.contains("radius") || !hole["radius"].is_number())
+                    throw af::Error("simpleDomainShape: a hole has a center, [x, y], and a radius");
+                  shape.holes.push_back({point(hole["center"]), hole["radius"].get<double>()});
+                }
+              }
+              next.simpleDomainShape = std::move(shape);
+            }
+          }
           next.deformParameters = args.value("deformParameters", next.deformParameters);
           next.deformValue = std::clamp(args.value("deformValue", next.deformValue), kMinDeformValue, kMaxDeformValue);
           next.deformPerSide = args.value("deformPerSide", next.deformPerSide);
@@ -623,6 +678,7 @@ Arguments (all optional):
   templateOverlay: "none", "mat", "previousDepth", "base", "maxima", "domainFit" or "nodes" - short for exactly one of those six in both views, or none of them
   domainWindow: true or false - the Domain window
   domainWireframe: true or false - the mesh of the domain
+  domainEdit: true or false - the handles of the simplified domain in the Domain window ("Edit" there), which Shift-drag moves; patch.info's domainEdit tells where they are
   domainIsolines, surfaceIsolines: true or false - where iso-lines are drawn (patch.inspect chooses them)
   messages: true or false - the Messages window
   tab: "patch", "ribbons", "inspect" or "view" - the tab of the sidebar
@@ -687,6 +743,7 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         const bool template2d = args.value("template2d", showDomainTemplate_);
         const bool domain = args.value("domainWindow", showDomain_);
         const bool domainMesh = args.value("domainWireframe", showDomainMesh_);
+        const bool domainEdit = args.value("domainEdit", editDomain_);
         const bool domainIso = args.value("domainIsolines", showDomainIso_);
         const bool surfaceIso = args.value("surfaceIsolines", showSurfaceIso_);
 
@@ -733,6 +790,7 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
           }
           showRibbons();
         }
+        editDomain_ = domainEdit;
         if (tabWanted) wantedTab_ = tabWanted;
         if (wake || (levelGiven && level > 0)) style.handles = true;
         if (templateNet != showTemplateNet_) {

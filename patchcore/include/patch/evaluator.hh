@@ -151,6 +151,41 @@ struct Settings {
   /// along it instead of at uniform parameters (`arc_length_samples`):
   /// evenly spaced in the domain, as the samples of the boundary are in 3D.
   bool simpleDomainArcSamples = false;
+  /// Simplified domain: its lines, parabolas and circles as set by hand, in
+  /// place of the fitted ones (libcdgbs::SimpleDomainGiven) -- in the
+  /// coordinates of the domain, as Evaluation::simpleDomain reports the
+  /// fitted ones, which is where an edit starts from.  It counts while the
+  /// domain is simplified (simpleDomain, or implicit parameters) and stays
+  /// as it is when the patch is edited: the developed domain is no longer
+  /// looked at, but for the numbers of samples of the sides and the
+  /// direction in which the loops run.  simpleDomainArcSamples still says
+  /// where the samples of a parabola lie; simpleDomainMinBulge and
+  /// simpleDomainFit have nothing left to decide.
+  ///
+  /// It must have the sides of the perimeter and the holes of the patch, in
+  /// the order of Evaluation::outline, with every side ending exactly where
+  /// the next begins; the middle control point of a parabola on the
+  /// domain's side of its chord (a side that would curve away from the
+  /// domain is a straight line, as in a fitted domain); radii above 0; and
+  /// the curves must bound a valid domain (no crossings, the holes inside
+  /// and apart).  Otherwise the evaluation fails and says why: the curved
+  /// domain is not shown in its place.
+  struct SimpleDomainShape {
+    struct Side {
+      bool parabola = false;  ///< false: the straight line from points[0] to points[2] (points[1] is not read)
+      std::array<af::Vec2, 3> points{af::Vec2::Zero(), af::Vec2::Zero(), af::Vec2::Zero()};
+      bool operator==(const Side& other) const { return parabola == other.parabola && points == other.points; }
+    };
+    struct Hole {
+      af::Vec2 center = af::Vec2::Zero();
+      double radius = 0.0;
+      bool operator==(const Hole& other) const { return center == other.center && radius == other.radius; }
+    };
+    std::vector<Side> sides;
+    std::vector<Hole> holes;
+    bool operator==(const SimpleDomainShape&) const = default;
+  };
+  std::optional<SimpleDomainShape> simpleDomainShape;
 
   // ---- How the domain of the types overCurvedDomain() is generated -------
   // (libcdgbs::SurfGBS::InputParams, of the names given.  The defaults are

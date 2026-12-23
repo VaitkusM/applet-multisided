@@ -861,6 +861,135 @@ TEST_CASE("the simplified domain: straight lines, parabolas and circles in place
   CHECK_FALSE(fresh(loop, polygonal)->simpleDomain.has_value());
 }
 
+TEST_CASE("the simplified domain set by hand: Settings::simpleDomainShape") {
+  const auto shapeOf = [](const Evaluation& e) {
+    Settings::SimpleDomainShape shape;
+    for (const auto& side : e.simpleDomain->sides) shape.sides.push_back({side.parabola, side.points});
+    for (const auto& hole : e.simpleDomain->holes) shape.holes.push_back({hole.center, hole.radius});
+    return shape;
+  };
+  for (const char* file : {"DoubleVB.gbs", "VShape_hole.mgbs"})
+    for (const bool implicit : {false, true}) {
+      INFO(std::string(file) << (implicit ? ", implicit parameters" : ", harmonic parameters"));
+      const PatchModel model = samples::load(file);
+      Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+      settings.simpleDomain = true;
+      if (implicit) settings.localParameters = Settings::LocalParameters::Implicit;
+      Evaluator evaluator;
+      const auto fitted = evaluator.evaluate(model, settings);
+      REQUIRE(fitted->simpleDomain);
+      REQUIRE(fitted->simpleDomain->applied);
+
+      // The fitted curves given back: the same patch, bit for bit.
+      Settings same = settings;
+      same.simpleDomainShape = shapeOf(*fitted);
+      CHECK(same != settings);
+      const auto again = evaluator.evaluate(model, same);
+      REQUIRE(again->simpleDomain);
+      CHECK(again->simpleDomain->applied);
+      CHECK(again->domain == fitted->domain);
+      CHECK(samples::distance(again->surface.points, fitted->surface.points) == 0);
+
+      // A parabola made flatter, a corner moved along its side (in both sides that meet
+      // there), a hole moved and made smaller: another domain, with these curves, and a
+      // sound patch that still has its boundary.
+      Settings edited = same;
+      auto& shape = *edited.simpleDomainShape;
+      const std::size_t n = shape.sides.size();
+      std::size_t curved = 0;
+      while (curved < n && !shape.sides[curved].parabola) ++curved;
+      REQUIRE(curved < n);
+      shape.sides[curved].points[1] = (shape.sides[curved].points[1] + (shape.sides[curved].points[0] + shape.sides[curved].points[2]) / 2) / 2;
+      std::size_t side = 0;  // (a straight one)
+      while (side < n && shape.sides[side].parabola) ++side;
+      REQUIRE(side < n);
+      const std::size_t before = (side + n - 1) % n;
+      const af::Vec2 corner = shape.sides[side].points[0] + 0.04 * (shape.sides[side].points[2] - shape.sides[side].points[0]);
+      shape.sides[side].points[0] = corner;
+      shape.sides[before].points[2] = corner;
+      if (!shape.holes.empty()) {
+        shape.holes[0].radius *= 0.8;
+        shape.holes[0].center += af::Vec2(0.1, -0.1) * shape.holes[0].radius;
+      }
+      const auto e = evaluator.evaluate(model, edited);
+      REQUIRE(e->simpleDomain);
+      REQUIRE(e->simpleDomain->applied);
+      checkEvaluation(model, edited, *e);
+      CHECK(e->simpleDomain->sides[curved].points[1] == shape.sides[curved].points[1]);
+      CHECK(e->simpleDomain->sides[side].points[0] == corner);
+      CHECK(e->simpleDomain->sides[before].points[2] == corner);
+      if (!shape.holes.empty()) {
+        CHECK(e->simpleDomain->holes[0].center == shape.holes[0].center);
+        CHECK(e->simpleDomain->holes[0].radius == shape.holes[0].radius);
+      }
+      CHECK(e->domain != fitted->domain);
+      // (The outline of the domain is on the curves given: its corner, to the rounding of the mesh.)
+      REQUIRE(e->outline.size() > side);
+      CHECK((e->outline[side].front() - corner).norm() < 1e-5 * (1 + corner.norm()));
+      if (implicit) {
+        REQUIRE(e->implicitParameters);
+        CHECK(e->implicitParameters->applied);
+      }
+      // Evaluated afresh it is the same: nothing of the evaluations before is in it.
+      const auto alone = fresh(model, edited);
+      CHECK(alone->domain == e->domain);
+      CHECK(samples::distance(alone->surface.points, e->surface.points) == 0);
+      // The deformation alone changed after it (the quick way): as evaluated afresh.
+      Settings deformed = edited;
+      deformed.deformParameters = true;
+      deformed.deformValue = 0.2;
+      const auto quick = evaluator.evaluate(model, deformed);
+      const auto slow = fresh(model, deformed);
+      CHECK(quick->domain == slow->domain);
+      CHECK(samples::distance(quick->surface.points, slow->surface.points) == 0);
+
+      // Curves that cannot be used are an error that says why, the curved domain is not shown
+      // in their place, and the evaluator is good for the next patch.
+      const auto refused = [&](const Settings& bad, const char* reason) {
+        try {
+          evaluator.evaluate(model, bad);
+          FAIL_CHECK("evaluated, where it should have said: " << reason);
+        } catch (const af::Error& error) {
+          CHECK_MESSAGE(std::string(error.what()).find(reason) != std::string::npos, error.what());
+        }
+        CHECK(samples::distance(evaluator.evaluate(model, edited)->surface.points, e->surface.points) == 0);
+      };
+      Settings bad = edited;
+      bad.simpleDomainShape->sides.pop_back();
+      refused(bad, "sides and holes");
+      bad = edited;
+      bad.simpleDomainShape->sides[side].points[0] += af::Vec2(1e-7, 0);
+      refused(bad, "does not end where");
+      bad = edited;
+      {
+        // (Mirrored in its chord: curving away from the domain.)
+        auto& s = bad.simpleDomainShape->sides[curved];
+        s.points[1] = s.points[0] + s.points[2] - s.points[1];
+      }
+      refused(bad, "domain's side");
+      bad = edited;
+      bad.simpleDomainShape->sides[curved].points[1].x() = std::nan("");
+      refused(bad, "not finite");
+      if (!shape.holes.empty()) {
+        bad = edited;
+        bad.simpleDomainShape->holes[0].radius = 0;
+        refused(bad, "radius above 0");
+        bad = edited;
+        bad.simpleDomainShape->holes[0].radius *= 50;
+        refused(bad, "not valid");
+      }
+
+      // Without the simplified domain the curves are not looked at.
+      if (!implicit) {
+        Settings off = edited;
+        off.simpleDomain = false;
+        Settings plain = settings;
+        plain.simpleDomain = false;
+        CHECK(samples::distance(fresh(model, off)->surface.points, fresh(model, plain)->surface.points) == 0);
+      }
+    }
+}
+
 TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances on the simplified domain") {
   using Local = Settings::LocalParameters;
   using Distance = Settings::ImplicitDistance;

@@ -369,6 +369,34 @@ selected control point or control vector with its coordinates.
   `doc/domain.md` of libcdgbs for the rules and the two places
   where they differ from his. `patch.info` reports the lines, parabolas and
   circles (`simplifiedDomain`).
+- **The simplified domain set by hand** (*Edit* in the Domain window, while
+  the domain is the simplified one). The lines, parabolas and circles get
+  handles in the domain view, and **Shift-drag** moves one (a plain drag
+  moves the view, as before): squares are the corners of the perimeter —
+  a corner takes the ends of both its sides along —, dots the middle control
+  points of the sides, and a hole has its centre and a point of its circle,
+  which sets the radius. The dot of a straight side is hollow and sits in
+  the middle of the side: drawn into the domain it makes the side a
+  parabola, and a parabola whose dot is put back on the chord, or beyond it,
+  is the straight line again — a side does not curve away from the domain,
+  in a domain set by hand as in a fitted one. The patch follows while
+  dragging, coarsely, and is evaluated in full when the button is let go.
+  A position at which the curves would not bound a domain (sides that
+  cross, a hole that touches the perimeter or another hole) is not taken:
+  the handle stays, and the Messages say why.
+
+  Curves set by hand stay as they are while the patch is edited — the
+  developed domain then only says how many samples a side has and which way
+  the loops run; *Parabola samples by arc* still applies, *Parabola from*
+  and *Fit parabolas by distance* have nothing left to decide. *Reset* in
+  the Domain window fits them again, and so does a change of what the sides
+  are (*Merge smooth corners*, its angle, the joints). The harmonic and the
+  implicit parameters both work over them. By script:
+  `patch.set {simpleDomainShape: ...}` takes the curves in the form in which
+  `patch.info` reports them (`simplifiedDomain`, whose `given` says whether
+  they were set by hand) and `null` for the fitted ones;
+  `patch.show {domainEdit: true}` switches the handles on, and
+  `patch.info`'s `domainEdit` tells where they are.
 - **Generation of the domain** (*Domain generation* at the end of the Patch
   tab, folded; the names in parentheses are the keys of `patch.set`, and
   `patchcli --help` lists its options for them).

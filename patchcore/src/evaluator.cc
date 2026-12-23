@@ -223,6 +223,13 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
                 std::any_of(settings.deformValues.begin(), settings.deformValues.end(),
                             [](double value) { return std::isnan(value); })))
     throw af::Error("the deformation of the parameters is not a number");
+  if (cdgbs && settings.simpleDomainShape) {
+    bool finite = true;
+    for (const auto& side : settings.simpleDomainShape->sides)
+      for (const af::Vec2& point : side.points) finite = finite && point.allFinite();
+    for (const auto& hole : settings.simpleDomainShape->holes) finite = finite && hole.center.allFinite() && std::isfinite(hole.radius);
+    if (!finite) throw af::Error("the simplified domain given is not finite");
+  }
   if (cdgbs && (std::isnan(settings.simpleDomainMinBulge) || std::isnan(settings.holeScale) ||
                 std::isnan(settings.implicitBlendPower) || std::isnan(settings.implicitShepardPower) ||
                 std::isnan(settings.implicitCutFade) ||
