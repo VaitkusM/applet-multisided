@@ -379,9 +379,10 @@ control point or control vector with its coordinates.
   2026). For the implicit local parameters a parabola that bulges out of
   the domain has a distance of its own, since the usual ones are not made
   for the hollow of an arc: the implicit equation over the length of its
-  gradient, `q`, which needs no fitted scale, with a term `delta` that keeps
-  it from vanishing on the parabola continued beyond its ends:
-  `(q^p + delta^p)^(1/p)`. Three choices in the Parameters tab:
+  gradient, `q`, which needs no fitted scale, together with `delta`, how far
+  the point is beyond the strip between the two ends of the arc, which keeps
+  the distance from vanishing on the parabola continued beyond its ends.
+  Three choices in the Parameters tab:
   - *Reversed caps* (`implicitReversedCap`): beyond an end of the arc the
     distance is *Blended* into the distance from the end as for every other
     side (the default), or has the *Sinus* cap of the note, which has about
@@ -393,11 +394,18 @@ control point or control vector with its coordinates.
     *By quarters*, the rule of the note. That one jumps along the normal of
     one end beyond its crossing with the tangent of the other (a *zone
     node*), so with it neither crossing may be in the domain.
-  - *Reversed power* (`implicitDeltaPower`): `p`, 4 by default. With 2, the
-    note's, the second derivative of the distance jumps across the two lines
-    along the axis of the parabola through the ends of the arc.
+  - *Reversed seam* (`implicitReversedSeam`): how `q` and `delta` make the
+    distance off the strip. The note has `sqrt(q^2 + delta^2)`, whose second
+    derivative jumps across the two lines along the axis of the parabola
+    through the ends of the arc. *Band* (the default) blends that into `q`
+    within a band next to the lines (*Seam band*, `implicitSeamBand`, 15
+    degrees): no jump, and the note's distance beyond the band. *Power* is
+    `(q^p + delta^p)^(1/p)` (*Seam power*, `implicitDeltaPower`: 2, 4, 6 or
+    8): 2 is the note's; a higher power has no jump either, but makes the
+    distance less sensitive everywhere, so that the `s` of neighbouring
+    sides can stall (on `DoubleVB.gbs` the patch all but folds with 4).
 
-  The note's own distance is *Sinus*, *By quarters* and 2. Such a side
+  The note's own distance is *Sinus*, *By quarters* and *Power* with 2. Such a side
   always keeps the blended `s`, whichever *s parameter* is chosen.
 
   A reversed parabola is **pulled towards its chord** — as far as it must be

@@ -737,6 +737,10 @@ private:
       surf->implicit_reversed_cap = settings.implicitReversedCap == Settings::ImplicitReversedCap::Sinus
                                         ? libcdgbs::SimpleDomain::ReversedCap::Sinus
                                         : libcdgbs::SimpleDomain::ReversedCap::Blend;
+      surf->implicit_reversed_seam = settings.implicitReversedSeam == Settings::ImplicitReversedSeam::Power
+                                         ? libcdgbs::SimpleDomain::ReversedSeam::Power
+                                         : libcdgbs::SimpleDomain::ReversedSeam::Band;
+      surf->implicit_reversed_band = std::clamp(settings.implicitSeamBand, Settings::kMinSeamBand, Settings::kMaxSeamBand);
       surf->implicit_reversed_delta_power = std::clamp(settings.implicitDeltaPower, Settings::kMinDeltaPower, Settings::kMaxDeltaPower);
       surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);
       surf->implicit_cut_fade = std::clamp(settings.implicitCutFade, 0.0, 1.0);

@@ -1184,17 +1184,32 @@ void Multisided::parametersTab() {
                           "one end, beyond its crossing with the tangent of the other (a zone node), it jumps;\n"
                           "so with it a parabola that has a zone node in the domain is pulled towards its chord,\n"
                           "with a note (Messages) -- as far as needed, which leaves the node on the boundary.");
-    changed |= ImGui::SliderInt("Reversed power", &settings_.implicitDeltaPower, patch::Settings::kMinDeltaPower, patch::Settings::kMaxDeltaPower,
-                                "%d", ImGuiSliderFlags_AlwaysClamp);
-    // (Even: an odd one counts as the even one above it, and is shown as that.)
-    settings_.implicitDeltaPower += settings_.implicitDeltaPower % 2;
-    ImGui::SetItemTooltip("The power p of the distance from a reversed parabola, (q^p + delta^p)^(1/p): q is its\n"
-                          "implicit equation over the length of its gradient, delta how far the point is beyond\n"
-                          "the strip between the two ends of the arc, across the axis of the parabola -- what keeps\n"
-                          "the distance from vanishing on the parabola continued. 2, 4, 6 or 8; 4 by default.\n"
-                          "2 is the note's: the second derivative of the distance then jumps across the two lines\n"
-                          "along the axis through the ends of the arc. With p it is p - 1 times continuously\n"
-                          "differentiable there.");
+    static const std::vector<patch::Settings::ImplicitReversedSeam> kSeams{patch::Settings::ImplicitReversedSeam::Band,
+                                                                         patch::Settings::ImplicitReversedSeam::Power};
+    changed |= combo("Reversed seam", settings_.implicitReversedSeam, kSeams, kReversedSeamNames);
+    ImGui::SetItemTooltip("How the distance from a reversed parabola is made of q, its implicit equation over the\n"
+                          "length of its gradient, and delta, how far the point is beyond the strip between the two\n"
+                          "ends of the arc, across the axis of the parabola (what keeps the distance from vanishing\n"
+                          "on the parabola continued). The note has sqrt(q^2 + delta^2): its second derivative\n"
+                          "jumps across the two lines along the axis through the ends of the arc.\n"
+                          "Band (the default): that distance, blended into q within a band next to the two lines.\n"
+                          "No jump, and the note's distance beyond the band.\n"
+                          "Power: (q^p + delta^p)^(1/p). 2 is the note's; a higher power has no jump either, but\n"
+                          "makes the distance less sensitive everywhere, and the s of neighbouring sides can stall\n"
+                          "(on DoubleVB the patch all but folds with 4).");
+    if (settings_.implicitReversedSeam == patch::Settings::ImplicitReversedSeam::Band) {
+      changed |= slider("Seam band", settings_.implicitSeamBand, patch::Settings::kMinSeamBand, patch::Settings::kMaxSeamBand, "%.0f deg");
+      ImGui::SetItemTooltip("The angle of the band, seen from the arc: the distance is changed where delta is less\n"
+                            "than the tangent of it times q. 15 degrees by default. Narrower: nearer the note's\n"
+                            "distance, with a steeper change inside the band.");
+    } else {
+      changed |= ImGui::SliderInt("Seam power", &settings_.implicitDeltaPower, patch::Settings::kMinDeltaPower, patch::Settings::kMaxDeltaPower,
+                                  "%d", ImGuiSliderFlags_AlwaysClamp);
+      // (Even: an odd one counts as the even one above it, and is shown as that.)
+      settings_.implicitDeltaPower += settings_.implicitDeltaPower % 2;
+      ImGui::SetItemTooltip("The power p: 2 (the note's distance), 4, 6 or 8. With p above 2 the distance is p - 1\n"
+                            "times continuously differentiable where delta sets in.");
+    }
     changed |= ImGui::Checkbox("Smooth line distance", &settings_.implicitSmoothLines);
     ImGui::SetItemTooltip("The distance from a straight side: from its line, blended into the distance from its\n"
                           "end beyond the end; twice continuously differentiable. Off: the Euclidean distance from\n"

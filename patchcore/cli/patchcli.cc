@@ -90,7 +90,9 @@ const char* const kUsage =
     "  --quarter-overlap    ... where the caps of its two ends overlap, the rule of the note, by\n"
     "                       quarters; a parabola with a zone node in the domain is then pulled\n"
     "                       towards its chord (default: one blend by the two normals)\n"
-    "  --delta-power <p>    ... the power of its distance, 2 (the note's), 4, 6 or 8 (default 4)\n"
+    "  --seam-band <deg>    ... its distance sqrt(q^2 + delta^2) blended into q in a band of this\n"
+    "                       angle next to the strip of the arc, 1 ... 90 (default 15)\n"
+    "  --delta-power <p>    ... or (q^p + delta^p)^(1/p) instead: 2 (the note's), 4, 6 or 8\n"
     "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
     "  --cut-fade <x>       with --implicit: the h-widths taken up gradually between 1 and\n"
     "                       1 - x, 0 ... 1 (default 0: off)\n"
@@ -266,8 +268,12 @@ int run(int argc, char** argv) {
     else if (arg == "--segment-distance") domain.implicitSmoothLines = false;
     else if (arg == "--sinus-caps") domain.implicitReversedCap = patch::Settings::ImplicitReversedCap::Sinus;
     else if (arg == "--quarter-overlap") domain.implicitReversedOverlap = patch::Settings::ImplicitReversedOverlap::Quarters;
-    else if (arg == "--delta-power") {
+    else if (arg == "--seam-band") {
+      domain.implicitReversedSeam = patch::Settings::ImplicitReversedSeam::Band;
+      domain.implicitSeamBand = number(value(), arg, patch::Settings::kMinSeamBand, patch::Settings::kMaxSeamBand);
+    } else if (arg == "--delta-power") {
       const int power = int(number(value(), arg, patch::Settings::kMinDeltaPower, patch::Settings::kMaxDeltaPower));
+      domain.implicitReversedSeam = patch::Settings::ImplicitReversedSeam::Power;
       domain.implicitDeltaPower = power + power % 2;
     }
     else if (arg == "--angle-corners") domain.implicitCornerAngles = true;
@@ -399,6 +405,8 @@ int run(int argc, char** argv) {
     settings.implicitCutFadeOrder = domain.implicitCutFadeOrder;
     settings.implicitSmoothLines = domain.implicitSmoothLines;
     settings.implicitReversedCap = domain.implicitReversedCap;
+    settings.implicitReversedSeam = domain.implicitReversedSeam;
+    settings.implicitSeamBand = domain.implicitSeamBand;
     settings.implicitDeltaPower = domain.implicitDeltaPower;
     settings.implicitArcLength = domain.implicitArcLength;
     settings.implicitBlendPower = domain.implicitBlendPower;

@@ -280,13 +280,22 @@ struct Settings {
   /// (Evaluation::SimpleDomain::repairs), whatever the local parameters are.
   enum class ImplicitReversedOverlap { Normals, Quarters };
   ImplicitReversedOverlap implicitReversedOverlap = ImplicitReversedOverlap::Normals;
-  /// ... and the power p of that distance, (q^p + delta^p)^(1 / p), with q
-  /// the implicit equation over the length of its gradient and delta how far
-  /// the point is beyond the strip of the arc
-  /// (libcdgbs::SimpleDomain::ParameterOptions::reversed_delta_power).  2, 4,
-  /// 6 or 8 (other values: the nearest of these, an odd one the even one
-  /// above).  2 is the note's, with which the second derivative of the
-  /// distance jumps where delta sets in.
+  /// ... and how that distance is made of q, the implicit equation over the
+  /// length of its gradient, and delta, how far the point is beyond the
+  /// strip of the arc (libcdgbs::SimpleDomain::ReversedSeam).  The note has
+  /// sqrt(q^2 + delta^2), whose second derivative jumps where delta sets in.
+  /// Band: that, blended into q in a band of implicitSeamBand degrees next
+  /// to the strip, which removes the jump and changes nothing beyond the
+  /// band.  Power: (q^p + delta^p)^(1 / p) with p = implicitDeltaPower; 2 is
+  /// the note's, a higher one removes the jump too, but makes the distance
+  /// less sensitive everywhere, which can stall the s of neighbouring sides.
+  enum class ImplicitReversedSeam { Band, Power };
+  ImplicitReversedSeam implicitReversedSeam = ImplicitReversedSeam::Band;
+  /// The angle of the band, in degrees, from 1 to 90.
+  double implicitSeamBand = 15.0;
+  static constexpr double kMinSeamBand = 1.0, kMaxSeamBand = 90.0;
+  /// The power: 2, 4, 6 or 8 (other values: the nearest of these, an odd one
+  /// the even one above).
   int implicitDeltaPower = 4;
   static constexpr int kMinDeltaPower = 2, kMaxDeltaPower = 8;
   /// Implicit parameters: the distance from a straight side

@@ -199,6 +199,10 @@ inline constexpr std::array kReversedCapNames{
     Name{"Blended", "blend"},
     Name{"Sinus", "sinus"},
 };
+inline constexpr std::array kReversedSeamNames{
+    Name{"Band", "band"},
+    Name{"Power", "power"},
+};
 inline constexpr std::array kReversedOverlapNames{
     Name{"By the normals", "normals"},
     Name{"By quarters (note)", "quarters"},

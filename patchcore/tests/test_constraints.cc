@@ -982,7 +982,7 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
     // A number that is none is an error.
     const double nan = std::numeric_limits<double>::quiet_NaN();
     for (double Settings::* field : {&Settings::meshMinAngle, &Settings::meshAreaFactor, &Settings::holeScale,
-                                     &Settings::simpleDomainMinBulge, &Settings::simpleDomainMinReverseBulge}) {
+                                     &Settings::simpleDomainMinBulge, &Settings::simpleDomainMinReverseBulge, &Settings::implicitSeamBand}) {
       Settings bad = settings;
       bad.*field = nan;
       CHECK_THROWS_AS(Evaluator().evaluate(model, bad), af::Error);
@@ -1556,11 +1556,6 @@ TEST_CASE("the re-parameterization of the implicit s is that of libcdgbs") {
     {
       Settings ribbon = settings, harmonic = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
       ribbon.implicitReparameterization = R::Ribbon;
-      // (With the power 2 for the reversed parabolas: with 4, the default, the s of the U-shaped
-      // side of DoubleVB between two of them stalls a little more -- its deviation is 0.149
-      // against 0.142 --, no function of s comes within the tolerance any more, and that side
-      // keeps its s.)
-      ribbon.implicitDeltaPower = 2;
       harmonic.simpleDomain = true;
       const auto e = Evaluator().evaluate(model, ribbon);
       const auto h = Evaluator().evaluate(model, harmonic);
@@ -2511,11 +2506,17 @@ TEST_CASE("implicit parameters: the caps of a reversed parabola, blended or the 
   }
 }
 
-TEST_CASE("implicit parameters: the overlap of the caps of a reversed parabola, and the power of its distance") {
+TEST_CASE("implicit parameters: the overlap of the caps of a reversed parabola, and the seam of its distance") {
   using Overlap = Settings::ImplicitReversedOverlap;
-  // The defaults are the library's: by the normals, 4.
+  using Seam = Settings::ImplicitReversedSeam;
+  using LibSeam = libcdgbs::SimpleDomain::ReversedSeam;
+  // The defaults are the library's: by the normals; a band of 15 degrees; the power, where it is chosen, 4.
   CHECK(Settings().implicitReversedOverlap == Overlap::Normals);
   CHECK(SurfGBS::InputParams().implicit_reversed_overlap == libcdgbs::SimpleDomain::ReversedOverlap::Normals);
+  CHECK(Settings().implicitReversedSeam == Seam::Band);
+  CHECK(SurfGBS::InputParams().implicit_reversed_seam == LibSeam::Band);
+  CHECK(Settings().implicitSeamBand == 15.0);
+  CHECK(SurfGBS::InputParams().implicit_reversed_band == 15.0);
   CHECK(Settings().implicitDeltaPower == 4);
   CHECK(SurfGBS::InputParams().implicit_reversed_delta_power == 4);
   for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs"}) {
@@ -2536,20 +2537,51 @@ TEST_CASE("implicit parameters: the overlap of the caps of a reversed parabola, 
     const Case cases[] = {
         {"overlap by quarters", [](Settings& s) { s.implicitReversedOverlap = Overlap::Quarters; },
          [](SurfGBS::InputParams& p) { p.implicit_reversed_overlap = libcdgbs::SimpleDomain::ReversedOverlap::Quarters; }},
-        {"power 2", [](Settings& s) { s.implicitDeltaPower = 2; }, [](SurfGBS::InputParams& p) { p.implicit_reversed_delta_power = 2; }},
-        {"power 8", [](Settings& s) { s.implicitDeltaPower = 8; }, [](SurfGBS::InputParams& p) { p.implicit_reversed_delta_power = 8; }},
+        {"a band of 40 degrees", [](Settings& s) { s.implicitSeamBand = 40; }, [](SurfGBS::InputParams& p) { p.implicit_reversed_band = 40; }},
+        // (Beyond the range: the nearer end of it.)
+        {"a band of 300 degrees, taken as 90", [](Settings& s) { s.implicitSeamBand = 300; }, [](SurfGBS::InputParams& p) { p.implicit_reversed_band = 90; }},
+        {"power 4",
+         [](Settings& s) { s.implicitReversedSeam = Seam::Power; },
+         [](SurfGBS::InputParams& p) { p.implicit_reversed_seam = LibSeam::Power; }},
+        {"power 2",
+         [](Settings& s) {
+           s.implicitReversedSeam = Seam::Power;
+           s.implicitDeltaPower = 2;
+         },
+         [](SurfGBS::InputParams& p) {
+           p.implicit_reversed_seam = LibSeam::Power;
+           p.implicit_reversed_delta_power = 2;
+         }},
         // (Beyond the range, and odd: the nearest of 2, 4, 6, 8, the even one above.)
-        {"power 11, taken as 8", [](Settings& s) { s.implicitDeltaPower = 11; }, [](SurfGBS::InputParams& p) { p.implicit_reversed_delta_power = 8; }},
-        {"power 5, taken as 6", [](Settings& s) { s.implicitDeltaPower = 5; }, [](SurfGBS::InputParams& p) { p.implicit_reversed_delta_power = 6; }},
+        {"power 11, taken as 8",
+         [](Settings& s) {
+           s.implicitReversedSeam = Seam::Power;
+           s.implicitDeltaPower = 11;
+         },
+         [](SurfGBS::InputParams& p) {
+           p.implicit_reversed_seam = LibSeam::Power;
+           p.implicit_reversed_delta_power = 8;
+         }},
+        {"power 5, taken as 6",
+         [](Settings& s) {
+           s.implicitReversedSeam = Seam::Power;
+           s.implicitDeltaPower = 5;
+         },
+         [](SurfGBS::InputParams& p) {
+           p.implicit_reversed_seam = LibSeam::Power;
+           p.implicit_reversed_delta_power = 6;
+         }},
         {"the note's: sinus caps, by quarters, power 2",
          [](Settings& s) {
            s.implicitReversedCap = Settings::ImplicitReversedCap::Sinus;
            s.implicitReversedOverlap = Overlap::Quarters;
+           s.implicitReversedSeam = Seam::Power;
            s.implicitDeltaPower = 2;
          },
          [](SurfGBS::InputParams& p) {
            p.implicit_reversed_cap = libcdgbs::SimpleDomain::ReversedCap::Sinus;
            p.implicit_reversed_overlap = libcdgbs::SimpleDomain::ReversedOverlap::Quarters;
+           p.implicit_reversed_seam = LibSeam::Power;
            p.implicit_reversed_delta_power = 2;
          }},
     };
@@ -2568,14 +2600,22 @@ TEST_CASE("implicit parameters: the overlap of the caps of a reversed parabola, 
       REQUIRE(e->surface.points.size() == expected.points.size());
       CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
     }
-    // The power makes another patch (the caps of these sides reach into the domain).
-    Settings two = settings;
+    // The note's distance (the power 2) is another patch than the band's: the caps of these sides
+    // reach into the domain. With the band the power has nothing to say, nor the band with the power.
+    Settings two = settings, idle = settings;
+    two.implicitReversedSeam = Seam::Power;
     two.implicitDeltaPower = 2;
     CHECK(samples::distance(Evaluator().evaluate(model, two)->surface.points, base->surface.points) > 1e-7 * size);
+    idle.implicitDeltaPower = 8;
+    CHECK(samples::distance(Evaluator().evaluate(model, idle)->surface.points, base->surface.points) == 0);
+    Settings wide = two;
+    wide.implicitSeamBand = 60;
+    CHECK(samples::distance(Evaluator().evaluate(model, wide)->surface.points, Evaluator().evaluate(model, two)->surface.points) == 0);
     // Without reversed parabolas neither has anything to say.
     Settings straight = settings, other = settings;
     straight.simpleDomainMinReverseBulge = other.simpleDomainMinReverseBulge = Settings::kMaxMinBulge;
     other.implicitReversedOverlap = Overlap::Quarters;
+    other.implicitReversedSeam = Seam::Power;
     other.implicitDeltaPower = 2;
     CHECK(samples::distance(Evaluator().evaluate(model, straight)->surface.points, Evaluator().evaluate(model, other)->surface.points) == 0);
   }
