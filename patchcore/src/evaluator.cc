@@ -141,6 +141,26 @@ std::vector<Evaluation::ImplicitEntry> Evaluation::implicitView(int loop, int si
   return source->implicitView(loop, side);
 }
 
+std::vector<double> Evaluation::distanceAt(const FieldId& id, const std::vector<af::Vec2>& points) const {
+  if (id.kind != FieldId::Distance && id.kind != FieldId::ViewDistance)
+    throw af::Error("only the distances are given at points of the plane");
+  if (!has(id.kind)) throw af::Error("this patch has no such field");
+  if (id.loop < 0 || id.loop >= loops() || id.side < 0 || id.side >= sides(id.loop)) throw af::Error("the patch has no such side");
+  return source->distanceAt(id, points);
+}
+
+std::vector<Evaluation::DistanceZone> Evaluation::distanceZones(int loop, int side, const std::vector<af::Vec2>& points) const {
+  if (!has(FieldId::Distance)) throw af::Error("the implicit parameters are not in effect");
+  if (loop < 0 || loop >= loops() || side < 0 || side >= sides(loop)) throw af::Error("the patch has no such side");
+  return source->distanceZones(loop, side, points);
+}
+
+std::vector<Evaluation::ZoneSeparator> Evaluation::zoneSeparators(int loop, int side) const {
+  if (!has(FieldId::Distance)) throw af::Error("the implicit parameters are not in effect");
+  if (loop < 0 || loop >= loops() || side < 0 || side >= sides(loop)) throw af::Error("the patch has no such side");
+  return source->zoneSeparators(loop, side);
+}
+
 std::vector<SideValues> Evaluation::sideValues(std::size_t vertex) const {
   if (!source || vertex >= surface.points.size()) throw af::Error("the patch has no such vertex");
   return source->sideValues(vertex);

@@ -925,6 +925,51 @@ struct Evaluation {
   /// with field() of S, H and SideBlend at that vertex.  Throws af::Error if
   /// there is no such vertex.
   std::vector<SideValues> sideValues(std::size_t vertex) const;
+  /// With implicit local parameters in effect (has(FieldId::Distance)):
+  /// FieldId::Distance or FieldId::ViewDistance at points of the plane of
+  /// the domain, in the domain or out of it - the distances are functions of
+  /// the whole plane, and how they go on beyond the domain tells much about
+  /// them.  One value per point; NaN where the distance is not defined (the
+  /// radial distance behind a parabola).  A point is not taken as one of the
+  /// boundary, so next to it the values may differ from field()'s by
+  /// rounding.  Throws af::Error as field() does, and for any other kind.
+  std::vector<double> distanceAt(const FieldId& id, const std::vector<af::Vec2>& points) const;
+  /// The sectors of the plane in which the distance from a curve of the
+  /// simplified domain is formed in one way (libcdgbs's
+  /// SimpleDomain::DistanceZone, which says more).
+  enum class DistanceZone {
+    Circle,       ///< a hole: one sector
+    Beside,       ///< a straight side: between the perpendiculars through its ends
+    BeyondStart,  ///< ... beyond its start
+    BeyondEnd,    ///< ... beyond its end
+    Arc,          ///< a parabola: where the distance is that of the arc as it is
+    StartCap,     ///< a parabola that bulges into the domain: the cap of its start
+    EndCap,       ///< ... of its end
+    Behind,       ///< ... behind its chord
+    StartInner,   ///< a reversed parabola: beyond its start, within a quarter turn of the normal
+    StartOuter,   ///< ... beyond that, behind the tangent
+    EndInner,     ///< ... the same at its end
+    EndOuter,
+    Overlap,      ///< ... beyond both ends
+    Uncapped      ///< ... one that passes behind its own normal: no sectors
+  };
+  static constexpr int kDistanceZones = 14;
+  /// The sector of each point for the distance from side `side` of loop
+  /// `loop` (FieldId::Distance of that side; all sides of a hole have its
+  /// circle).  Throws af::Error if there is no such side or the implicit
+  /// parameters are not in effect.
+  std::vector<DistanceZone> distanceZones(int loop, int side, const std::vector<af::Vec2>& points) const;
+  /// A line between two of those sectors (or, `within`, one along which the
+  /// distance changes its form inside a sector: the lines along the axis of
+  /// a reversed parabola through its ends, the line of a straight side
+  /// beyond its ends with the smooth line distance).
+  struct ZoneSeparator {
+    enum class Kind { Ray, Line, Segment } kind = Kind::Ray;  ///< from `from` along `direction`; through it, both ways; to `to`
+    af::Vec2 from = af::Vec2::Zero(), direction = af::Vec2::Zero(), to = af::Vec2::Zero();  ///< `direction` has unit length
+    bool within = false;
+  };
+  /// Those of a side (none for a hole).  Throws as distanceZones().
+  std::vector<ZoneSeparator> zoneSeparators(int loop, int side) const;
   /// With implicit local parameters in effect: the curves that the h of a
   /// side is formed from, in the order of the formula — for a side of the
   /// perimeter the side itself, then the other sides of the perimeter in

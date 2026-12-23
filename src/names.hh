@@ -268,6 +268,34 @@ inline constexpr std::array kFieldNames{
     Name{"w for h", "viewWeight"},
 };
 
+// The sectors of a distance of the implicit parameters, indexed by
+// patch::Evaluation::DistanceZone: what the legend says, the key of
+// patch.info, and the colour (the start of a side in blues, its end in
+// oranges and reds, where the curve's own distance holds in green).
+struct ZoneName {
+  const char* label;
+  const char* key;
+  float r, g, b;
+};
+inline constexpr std::array<ZoneName, patch::Evaluation::kDistanceZones> kZoneNames{{
+    {"the circle's distance", "circle", 0.30f, 0.72f, 0.42f},
+    {"beside the side: from its line", "beside", 0.30f, 0.72f, 0.42f},
+    {"beyond the start", "beyondStart", 0.25f, 0.52f, 0.95f},
+    {"beyond the end", "beyondEnd", 0.98f, 0.60f, 0.15f},
+    {"the arc's own distance", "arc", 0.30f, 0.72f, 0.42f},
+    {"cap of the start", "startCap", 0.25f, 0.52f, 0.95f},
+    {"cap of the end", "endCap", 0.98f, 0.60f, 0.15f},
+    {"behind the chord", "behind", 0.55f, 0.55f, 0.58f},
+    {"start, inner quarter: the cap", "startInner", 0.25f, 0.52f, 0.95f},
+    {"start, outer quarter: interpolated", "startOuter", 0.52f, 0.36f, 0.88f},
+    {"end, inner quarter: the cap", "endInner", 0.98f, 0.60f, 0.15f},
+    {"end, outer quarter: interpolated", "endOuter", 0.88f, 0.28f, 0.25f},
+    {"beyond both ends: the caps blended", "overlap", 0.92f, 0.36f, 0.76f},
+    {"no caps: behind its own normal", "uncapped", 0.20f, 0.68f, 0.68f},
+}};
+inline const af::Vec3 kSeparatorColor{0.04, 0.04, 0.07};       // between two sectors
+inline const af::Vec3 kInnerSeparatorColor{0.42, 0.42, 0.48};  // a change of form within one
+
 template <class E, std::size_t N>
 E parse(const af::Json& value, const std::array<Name, N>& names, const char* what) {
   const std::string key = value.get<std::string>();

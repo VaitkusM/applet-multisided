@@ -196,6 +196,7 @@ Returns:
   constrainedSides: integer - sides whose ribbon is scaled or sheared (patch.constraints)
   deficiency: [min, max] - of the weight deficiency while its iso-lines are shown, else nothing
   isolines: object - the number of iso-line segments drawn at the moment, for h, s, sideBlend, controlBlend, deficiency, distance, viewDistance and viewWeight
+  beyondDomain: object - what patch.show's distanceSectors and outsideIsolines draw: distanceSectors, outsideIsolines, outsideMargin as set; sectors: the sectors of the selected side's distance that there are in the region drawn ("beside", "beyondStart", "beyondEnd" of a straight side; "arc", "startCap", "endCap", "behind" of a parabola that bulges into the domain; "arc", "startInner", "startOuter", "endInner", "endOuter", "overlap" of a reversed one, or "uncapped"; "circle" of a hole); separators: the number of lines between and within them that cross the region; outsideSegments: the number of iso-line segments drawn out of the domain
   seconds: number - how long the last evaluation took
   warning: string - what the libraries noted on this patch, empty if nothing)",
       [this](const af::Json&, const af::Arrays&) {
@@ -371,6 +372,15 @@ Returns:
         r["deficiency"] = deficiencyRange_ ? af::Json{deficiencyRange_->first, deficiencyRange_->second} : af::Json();
         // Iso-line segments drawn at the moment, per kind of field.
         for (int i = 0; i < kFieldTypes; ++i) r["isolines"][kFieldNames[std::size_t(i)].key] = isoSegments_[std::size_t(i)];
+        // What is drawn of the distances as functions of the plane (patch.show).
+        {
+          af::Json zones = af::Json::array();
+          for (std::size_t zone = 0; zone < kZoneNames.size(); ++zone)
+            if (zonesShown_[zone]) zones.push_back(kZoneNames[zone].key);
+          r["beyondDomain"] = {{"distanceSectors", showSectors_},   {"outsideIsolines", showOutsideIso_},
+                               {"outsideMargin", outsideMargin_},   {"sectors", zones},
+                               {"separators", separatorsShown_},    {"outsideSegments", outsideSegments_}};
+        }
         r["seconds"] = evaluation_->seconds;
         r["warning"] = evaluation_->warning;
         return reply;
@@ -714,6 +724,9 @@ Arguments (all optional):
   domainWireframe: true or false - the mesh of the domain
   domainEdit: true or false - the handles of the simplified domain in the Domain window ("Edit" there), which Shift-drag moves; patch.info's domainEdit tells where they are
   domainIsolines, surfaceIsolines: true or false - where iso-lines are drawn (patch.inspect chooses them)
+  distanceSectors: true or false - with implicit local parameters, in the Domain window: the sectors of the plane in which the distance from the selected side's curve (patch.inspect's side) is formed in one way each, in colours, and the lines between them; patch.info's beyondDomain tells which there are
+  outsideIsolines: true or false - with implicit local parameters, in the Domain window: the iso-lines of the distances that are shown (patch.inspect's distance and viewDistance) carried on out of the domain, with the levels continued in the same steps
+  outsideMargin: number, 0.05 to 4 - how far around the domain those two reach, as a share of the domain's larger extent (0.5 by default)
   messages: true or false - the Messages window
   tab: "patch", "domain", "parameters", "ribbons", "inspect" or "view" - the tab of the sidebar ("domain", "parameters" and "ribbons" exist for the patches over the curved domain)
 Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5, "tab": "view"})",
@@ -780,6 +793,11 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         const bool domainEdit = args.value("domainEdit", editDomain_);
         const bool domainIso = args.value("domainIsolines", showDomainIso_);
         const bool surfaceIso = args.value("surfaceIsolines", showSurfaceIso_);
+        const bool sectors = args.value("distanceSectors", showSectors_);
+        const bool outsideIso = args.value("outsideIsolines", showOutsideIso_);
+        const double outsideMargin = args.value("outsideMargin", outsideMargin_);
+        if (!(outsideMargin >= kMinOutsideMargin && outsideMargin <= kMaxOutsideMargin))
+          throw af::Error("outsideMargin is a number from 0.05 to 4");
 
         // Everything has been read: nothing below fails but the evaluation
         // that a template asked for may need, and then all of it is undone.
@@ -825,6 +843,13 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
           showRibbons();
         }
         editDomain_ = domainEdit;
+        if (sectors != showSectors_ || outsideIso != showOutsideIso_ || outsideMargin != outsideMargin_) {
+          showSectors_ = sectors;
+          showOutsideIso_ = outsideIso;
+          outsideMargin_ = outsideMargin;
+          showFields();
+          fitDomain_ = true;
+        }
         if (tabWanted) wantedTab_ = tabWanted;
         if (wake || (levelGiven && level > 0)) style.handles = true;
         if (templateNet != showTemplateNet_) {

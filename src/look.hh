@@ -177,6 +177,52 @@ private:
   std::function<af::Vec3(int)> colorOf_;
 };
 
+// Flat regions of the plane of the domain, each in a colour of its own, laid
+// translucently over what has been drawn before them (the domain; the lines
+// are drawn after them, and stay as they are).
+class RegionsObject : public af::Object {
+public:
+  explicit RegionsObject(std::string name) : af::Object(std::move(name)) {}
+
+  float opacity = 0.5f;
+
+  void set(std::vector<af::TriMesh> regions, std::vector<af::Vec3> colors) {
+    regions_ = std::move(regions);
+    colors_ = std::move(colors);
+    colors_.resize(regions_.size(), af::Vec3(0.5, 0.5, 0.5));
+    dirty_ = true;
+    touch();
+  }
+  void clear() { set({}, {}); }
+
+  af::Box3 bounds() const override {
+    af::Box3 box;
+    for (const af::TriMesh& region : regions_) box.extend(region.bounds());
+    return box;
+  }
+
+  void draw(const af::DrawContext& context) override {
+    if (dirty_) {
+      buffers_.clear();
+      buffers_.resize(regions_.size());
+      for (std::size_t i = 0; i < regions_.size(); ++i) buffers_[i].set(regions_[i], af::vertexNormals(regions_[i]));
+      dirty_ = false;
+    }
+    af::Style style;  // plain, solid, in the region's colour
+    style.surfaceOpacity = opacity;
+    for (std::size_t i = 0; i < buffers_.size(); ++i) {
+      style.color = colors_[i];
+      context.renderer.drawMesh(buffers_[i], style);
+    }
+  }
+
+private:
+  std::vector<af::TriMesh> regions_;
+  std::vector<af::Vec3> colors_;
+  std::vector<af::MeshBuffers> buffers_;
+  bool dirty_ = true;
+};
+
 // The ribbons of the sides as translucent surfaces, each in its side's
 // colour.  It must be the last object of its scene: being translucent, it is
 // blended over what has been drawn before it.

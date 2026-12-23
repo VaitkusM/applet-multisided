@@ -221,4 +221,20 @@ struct Inspector {
     }
     return af::evenLevels(range, chosen.count);
   }
+  // The levels of a distance carried on beyond its largest value in the
+  // domain, in the same steps, up to `upTo`: for the iso-lines out of the
+  // domain.  (Levels given as a list stay as they are.)
+  std::vector<double> levelsUpTo(FieldType type, const std::vector<double>& values, double upTo) const {
+    std::vector<double> result = levelsFor(type, values);
+    if (result.empty() || !parseLevels(levels(type).list).empty()) return result;
+    const double step = result.size() > 1 ? result[1] - result[0] : result[0];
+    if (!(step > 0) || !std::isfinite(upTo)) return result;
+    constexpr std::size_t kMost = 240;  // (a small domain in a wide margin)
+    while (result.size() < kMost) {
+      const double level = result.back() + step;
+      if (!(level <= upTo)) break;
+      result.push_back(level);
+    }
+    return result;
+  }
 };

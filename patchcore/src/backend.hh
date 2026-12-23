@@ -20,6 +20,11 @@ public:
   virtual std::vector<double> field(const FieldId& id) const = 0;
   /// See Evaluation::implicitView(); `loop` and `side` are valid.
   virtual std::vector<Evaluation::ImplicitEntry> implicitView(int, int) const { return {}; }
+  /// See Evaluation::distanceAt(), distanceZones() and zoneSeparators(); has(FieldId::Distance)
+  /// holds, `loop` and `side` are valid, the kind is Distance or ViewDistance.
+  virtual std::vector<double> distanceAt(const FieldId&, const std::vector<af::Vec2>&) const { return {}; }
+  virtual std::vector<Evaluation::DistanceZone> distanceZones(int, int, const std::vector<af::Vec2>&) const { return {}; }
+  virtual std::vector<Evaluation::ZoneSeparator> zoneSeparators(int, int) const { return {}; }
   /// See Evaluation::sideValues(); `vertex` is valid.
   virtual std::vector<SideValues> sideValues(std::size_t vertex) const = 0;
   /// See Evaluation::ribbonSurfaces(); the arguments are valid.

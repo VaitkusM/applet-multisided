@@ -300,6 +300,20 @@ control point or control vector with its coordinates.
   the neighbour in the formula —, or all of them, the far pieces and the
   holes included. (The values are those before the
   deformation of the parameters, where that is switched on.)
+  The distances are functions of the whole plane, and two more switches show
+  them as such in the Domain window: *Sectors* colours the sectors of the
+  plane in which the distance from the selected side's curve is formed in
+  one way each — beside a straight side and beyond its two ends; for a
+  parabola the arc's own distance, the caps of its two ends and what is
+  behind its chord; for a reversed parabola the part between the normals at
+  its ends, the inner and the outer quarter beyond each end, and where both
+  ends are passed —, lists them with their colours, and draws the lines
+  between them (dark; grey lines mark a change within a sector: the two
+  lines along the axis of a reversed parabola, and the line of a straight
+  side beyond its ends). *Lines outside* carries the d-lines and the lines
+  of *d for h* that are shown on out of the domain and into its holes, at
+  levels continued in the same steps. *Margin* sets how far around the
+  domain both reach.
 - **Examines a point.** With *Pick & Examine* switched on, a click on the
   surface or in the Domain window picks the point there (a drag still moves
   the view), marks it in both in red, and a window lists what the patch is made of

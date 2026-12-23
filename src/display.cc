@@ -79,10 +79,15 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
 
   domainScene_.clear();
   domainMesh_ = domainScene_.add<af::MeshObject>("domain");
+  // (After the domain, which they tint; before every line.)
+  sectors_ = domainScene_.add<RegionsObject>("distance sectors");
+  innerSeparators_ = domainScene_.add<GroupedLinesObject>("lines within the sectors", [](int) { return kInnerSeparatorColor; });
+  separators_ = domainScene_.add<GroupedLinesObject>("lines between the sectors", [](int) { return kSeparatorColor; });
   outline_ = domainScene_.add<GroupedLinesObject>("outline", sideColor);
   sideMark_ = domainScene_.add<af::LinesObject>("side");
   sideMark_->color = kSideColor;
   sideMark_->width = 6.0f;
+  outsideIso_ = domainScene_.add<GroupedLinesObject>("iso-lines out of the domain", isoColor);
   domainIso_ = domainScene_.add<GroupedLinesObject>("iso-lines", isoColor);
   for (std::size_t i = 0; i < 3; ++i)
     domainOverlays_[i] = domainScene_.add<GroupedLinesObject>(kOverlayObjects[i], overlayColor(kDomainAxisColor));
@@ -369,13 +374,21 @@ void Multisided::showFields() {
     isoSegments_[std::size_t(f.request.type)] += int(ends.size() / 2);
   }
 
+  {
+    std::vector<std::pair<Inspector::Request, const std::vector<double>*>> distances;
+    for (const Shown& f : fields)
+      if (f.request.type == FieldType::Distance || f.request.type == FieldType::ViewDistance)
+        distances.emplace_back(f.request, &f.values);
+    showBeyondDomain(distances);
+  }
+
   if (e.surface.triangles == domainMesh_->mesh().triangles) domainMesh_->setPoints(std::move(domain));
   else domainMesh_->setMesh({std::move(domain), e.surface.triangles});
 
   // Mark the selected side while something is shown for it.
   sideMark_->clear();
   const bool perSide = inspector_.h.any() || inspector_.s.any() || inspector_.sideBlend.any() ||
-                       ((inspector_.distance.any() || inspector_.viewDistance.any() || inspector_.viewWeight.any()) &&
+                       ((inspector_.distance.any() || inspector_.viewDistance.any() || inspector_.viewWeight.any() || showSectors_) &&
                         e.has(patch::FieldId::Distance));
   if (perSide && inspector_.side < int(e.outline.size())) {
     sideMark_->color = selectedSideColor();
@@ -383,6 +396,151 @@ void Multisided::showFields() {
   }
   refreshExamination();  // (the picked point sits on the domain as it is drawn now)
   requestRedraw();
+}
+
+void Multisided::showBeyondDomain(const std::vector<std::pair<Inspector::Request, const std::vector<double>*>>& shown) {
+  sectors_->clear();
+  separators_->markers.clear();
+  innerSeparators_->markers.clear();
+  outsideIso_->markers.clear();
+  zonesShown_.fill(false);
+  separatorsShown_ = outsideSegments_ = 0;
+  if (!evaluation_ || !(showSectors_ || showOutsideIso_)) return;
+  const patch::Evaluation& e = *evaluation_;
+  if (!e.has(patch::FieldId::Distance) || sideCount(e) == 0) return;
+
+  // The region: the box of the domain and a margin around it.
+  af::Vec2 low(std::numeric_limits<double>::max(), std::numeric_limits<double>::max()), high = -low;
+  for (const auto& side : e.outline)
+    for (const af::Vec2& p : side) {
+      low = low.cwiseMin(p);
+      high = high.cwiseMax(p);
+    }
+  if (!(high.x() > low.x()) || !(high.y() > low.y())) return;
+  const double reach = outsideMargin_ * (high - low).maxCoeff();
+  low -= af::Vec2(reach, reach);
+  high += af::Vec2(reach, reach);
+  const af::Vec2 size = high - low;
+  // Just above the plane of the domain: two meshes in one plane would flicker.
+  const double lift = 1e-4 * size.norm();
+
+  try {
+    if (showSectors_) {
+      const SideRef chosen = sideRef(e, std::clamp(inspector_.side, 0, sideCount(e) - 1));
+      // The sector at the middle of every cell of a fine grid; a row of cells
+      // in one sector is one rectangle.
+      constexpr int kColumns = 400, kRows = 400;
+      std::vector<af::Vec2> middles;
+      middles.reserve(std::size_t(kColumns) * kRows);
+      for (int j = 0; j < kRows; ++j)
+        for (int i = 0; i < kColumns; ++i)
+          middles.emplace_back(low.x() + size.x() * (i + 0.5) / kColumns, low.y() + size.y() * (j + 0.5) / kRows);
+      const std::vector<patch::Evaluation::DistanceZone> zones = e.distanceZones(chosen.loop, chosen.side, middles);
+      if (zones.size() != middles.size()) throw af::Error("the sectors of the distance are not known");
+      std::vector<af::TriMesh> regions(kZoneNames.size());
+      for (int j = 0; j < kRows; ++j) {
+        const double y0 = low.y() + size.y() * j / kRows, y1 = low.y() + size.y() * (j + 1) / kRows;
+        int from = 0;
+        for (int i = 1; i <= kColumns; ++i) {
+          const auto zone = zones[std::size_t(j) * kColumns + std::size_t(from)];
+          if (i < kColumns && zones[std::size_t(j) * kColumns + std::size_t(i)] == zone) continue;
+          const double x0 = low.x() + size.x() * from / kColumns, x1 = low.x() + size.x() * i / kColumns;
+          af::TriMesh& region = regions[std::size_t(zone)];
+          const auto first = af::Index(region.points.size());
+          region.points.insert(region.points.end(), {{x0, y0, lift}, {x1, y0, lift}, {x1, y1, lift}, {x0, y1, lift}});
+          region.triangles.push_back({first, first + 1, first + 2});
+          region.triangles.push_back({first, first + 2, first + 3});
+          zonesShown_[std::size_t(zone)] = true;
+          from = i;
+        }
+      }
+      std::vector<af::Vec3> colors;
+      for (const ZoneName& name : kZoneNames) colors.emplace_back(name.r, name.g, name.b);
+      sectors_->set(std::move(regions), std::move(colors));
+
+      // The lines between them, as far as they cross the region.
+      for (const patch::Evaluation::ZoneSeparator& separator : e.zoneSeparators(chosen.loop, chosen.side)) {
+        using Kind = patch::Evaluation::ZoneSeparator::Kind;
+        af::Vec2 direction = separator.direction;
+        double from = 0, to = std::numeric_limits<double>::infinity();
+        if (separator.kind == Kind::Line) from = -to;
+        if (separator.kind == Kind::Segment) {
+          direction = separator.to - separator.from;
+          to = direction.norm();
+          if (!(to > 0)) continue;
+          direction /= to;
+        }
+        // (The part of from + t * direction in the box.)
+        bool crosses = true;
+        for (int axis = 0; axis < 2 && crosses; ++axis) {
+          const double p = separator.from[axis], d = direction[axis];
+          if (d == 0) {
+            crosses = p >= low[axis] && p <= high[axis];
+          } else {
+            const double a = (low[axis] - p) / d, b = (high[axis] - p) / d;
+            from = std::max(from, std::min(a, b));
+            to = std::min(to, std::max(a, b));
+          }
+        }
+        if (!crosses || !(to > from)) continue;
+        const af::Vec2 a = separator.from + from * direction, b = separator.from + to * direction;
+        (separator.within ? innerSeparators_ : separators_)->markers.addSegment(0, {a.x(), a.y(), lift}, {b.x(), b.y(), lift});
+        ++separatorsShown_;
+      }
+    }
+
+    if (showOutsideIso_ && !shown.empty()) {
+      // The distances at the nodes of a grid over the region, and their
+      // iso-lines there, of which the part out of the domain is drawn: in the
+      // domain the mesh has them.
+      constexpr int kGrid = 128;
+      std::vector<af::Vec2> nodes;
+      std::vector<af::Vec3> places;
+      nodes.reserve(std::size_t(kGrid + 1) * (kGrid + 1));
+      for (int j = 0; j <= kGrid; ++j)
+        for (int i = 0; i <= kGrid; ++i) {
+          nodes.emplace_back(low.x() + size.x() * i / kGrid, low.y() + size.y() * j / kGrid);
+          places.emplace_back(nodes.back().x(), nodes.back().y(), 0.0);
+        }
+      // (Even-odd over all loops: a hole is out of the domain.)
+      const auto inDomain = [&e](const af::Vec3& p) {
+        bool in = false;
+        for (const auto& side : e.outline)
+          for (std::size_t k = 0; k + 1 < side.size(); ++k) {
+            const af::Vec2 &a = side[k], &b = side[k + 1];
+            if ((a.y() > p.y()) != (b.y() > p.y()) && p.x() < a.x() + (b.x() - a.x()) * (p.y() - a.y()) / (b.y() - a.y())) in = !in;
+          }
+        return in;
+      };
+      for (const auto& [request, inside] : shown) {
+        const std::vector<double> values = e.distanceAt(request.id, nodes);
+        if (values.size() != nodes.size()) continue;
+        // (Where a distance is not defined - the radial one behind a parabola - there are no lines.)
+        std::vector<std::array<af::Index, 3>> triangles;
+        double most = 0;
+        const auto known = [&values](af::Index v) { return std::isfinite(values[std::size_t(v)]); };
+        for (int j = 0; j < kGrid; ++j)
+          for (int i = 0; i < kGrid; ++i) {
+            const auto a = af::Index(j * (kGrid + 1) + i), b = a + 1, c = a + kGrid + 2, d = a + kGrid + 1;
+            if (known(a) && known(b) && known(c)) triangles.push_back({a, b, c});
+            if (known(a) && known(c) && known(d)) triangles.push_back({a, c, d});
+          }
+        for (const double value : values)
+          if (std::isfinite(value)) most = std::max(most, value);
+        const std::vector<double> levels = inspector_.levelsUpTo(request.type, *inside, most);
+        const std::vector<af::EdgePoint> ends = af::isolines(triangles, values, levels);
+        const std::vector<af::Vec3> points = af::positions(ends, places);
+        const int group = 2 * int(request.type) + (request.emphasized ? 0 : 1);
+        for (std::size_t k = 0; k + 1 < points.size(); k += 2) {
+          if (inDomain(af::Vec3(0.5 * (points[k] + points[k + 1])))) continue;
+          outsideIso_->markers.addSegment(group, points[k], points[k + 1]);
+          ++outsideSegments_;
+        }
+      }
+    }
+  } catch (const af::Error& error) {
+    inspectNote_ = error.what();
+  }
 }
 
 void Multisided::setPick(const af::MeshPoint& at) {
@@ -525,6 +683,11 @@ void Multisided::update() {
   }
   surfaceIso_->width = domainIso_->width = look_.isoWidth;
   domainIso_->visible = showDomainIso_;
+  outsideIso_->width = look_.isoWidth;
+  outsideIso_->visible = showDomainIso_ && showOutsideIso_;
+  sectors_->visible = separators_->visible = innerSeparators_->visible = showSectors_;
+  separators_->width = 2.5f;
+  innerSeparators_->width = 1.5f;
   surfaceIso_->visible = showSurfaceIso_;
   ribbons_->visible = showRibbonSurfaces_;
   // The picked point, a little larger than the control points.

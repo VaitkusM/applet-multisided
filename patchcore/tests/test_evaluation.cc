@@ -1044,6 +1044,9 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
     CHECK_FALSE(harmonic->has(FieldId::ViewWeight));
     CHECK(harmonic->implicitView(0, 0).empty());
     CHECK_THROWS_AS(harmonic->field({FieldId::Distance, 0, 0}), af::Error);
+    CHECK_THROWS_AS(harmonic->distanceAt({FieldId::Distance, 0, 0}, {af::Vec2(0, 0)}), af::Error);
+    CHECK_THROWS_AS(harmonic->distanceZones(0, 0, {af::Vec2(0, 0)}), af::Error);
+    CHECK_THROWS_AS(harmonic->zoneSeparators(0, 0), af::Error);
     CHECK_FALSE(harmonic->sideValues(0).front().distance.has_value());
     settings.simpleDomain = true;
     const auto simple = fresh(model, settings);
@@ -1119,6 +1122,70 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
         for (int l = 1; l <= holes; ++l) {
           d.push_back(e->field({FieldId::Distance, l, 0}));
           for (int i = 1; i < e->sides(l); ++i) CHECK(e->field({FieldId::Distance, l, i}) == d.back());
+        }
+        // The same at points given: at the interior vertices what field() has, and beyond
+        // the domain too; the sectors of the distances and their separators.
+        {
+          std::vector<af::Vec2> at = e->domain;
+          af::Vec2 low = at.front(), high = at.front();
+          for (const af::Vec2& p : at) {
+            low = low.cwiseMin(p);
+            high = high.cwiseMax(p);
+          }
+          const std::size_t inside = at.size();
+          for (int k = 0; k < 8; ++k) {
+            const double angle = 2 * M_PI * (k + 0.5) / 8;
+            at.push_back((low + high) / 2 + 1.3 * af::Vec2((high - low).x() * std::cos(angle), (high - low).y() * std::sin(angle)));
+          }
+          std::vector<char> interior(vertices, 1);
+          for (const auto& values : d)
+            for (std::size_t v = 0; v < vertices; ++v) interior[v] = interior[v] && values[v] > 0;
+          std::size_t different = 0, compared = 0, missing = 0, strange = 0;
+          for (int l = 0; l <= holes; ++l)
+            for (int i = 0; i < (l == 0 ? n : 1); ++i) {
+              const std::vector<double> there = e->distanceAt({FieldId::Distance, l, i}, at);
+              REQUIRE(there.size() == at.size());
+              const auto& here = d[std::size_t(l == 0 ? i : n + l - 1)];
+              for (std::size_t v = 0; v < inside; ++v)
+                if (interior[v]) {
+                  ++compared;
+                  different += there[v] != here[v];
+                }
+              // (Lines and circles have a distance everywhere; so have the parabolas, but
+              // for the radial distance behind one.)
+              const bool parabola = l == 0 && e->simpleDomain->sides[std::size_t(i)].parabola;
+              for (std::size_t v = inside; v < at.size(); ++v) missing += !(parabola ? std::isnan(there[v]) || there[v] > 0 : there[v] > 0);
+              // The side's own curve is the first of those its h is formed from.
+              {
+                const std::vector<double> own = e->distanceAt({FieldId::ViewDistance, l, i, 0, l == 0 ? 0 : n + l - 1}, at);
+                REQUIRE(own.size() == there.size());
+                std::size_t other = 0;
+                for (std::size_t v = 0; v < own.size(); ++v) other += !(own[v] == there[v] || (std::isnan(own[v]) && std::isnan(there[v])));
+                CHECK(other == 0);
+              }
+              // Its sectors.
+              const auto zones = e->distanceZones(l, i, at);
+              REQUIRE(zones.size() == at.size());
+              using Zone = Evaluation::DistanceZone;
+              for (const Zone zone : zones) {
+                const bool ofLine = zone == Zone::Beside || zone == Zone::BeyondStart || zone == Zone::BeyondEnd;
+                strange += l > 0 ? zone != Zone::Circle : parabola ? (ofLine || zone == Zone::Circle) : !ofLine;
+              }
+              const auto separators = e->zoneSeparators(l, i);
+              CHECK((l > 0 ? separators.empty() : separators.size() >= 2));
+              for (const auto& separator : separators) CHECK(separator.direction.norm() == doctest::Approx(1.0));
+            }
+          CHECK(compared > 0);
+          CHECK(different == 0);
+          CHECK(missing == 0);
+          CHECK(strange == 0);
+          CHECK_THROWS_AS(e->distanceAt({FieldId::S, 0, 0}, at), af::Error);
+          CHECK_THROWS_AS(e->distanceAt({FieldId::ViewWeight, 0, 0}, at), af::Error);
+          CHECK_THROWS_AS(e->distanceAt({FieldId::Distance, 0, n}, at), af::Error);
+          CHECK_THROWS_AS(e->distanceAt({FieldId::ViewDistance, 0, 0, 0, -1}, at), af::Error);
+          CHECK_THROWS_AS(e->distanceZones(holes + 1, 0, at), af::Error);
+          CHECK_THROWS_AS(e->zoneSeparators(0, -1), af::Error);
+          CHECK(e->distanceAt({FieldId::Distance, 0, 0}, {}).empty());
         }
         std::size_t bad = 0, offSide = 0;
         double worst = 0;

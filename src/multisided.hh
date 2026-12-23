@@ -115,6 +115,10 @@ private:
   af::Style domainStyle_;
   std::shared_ptr<af::MeshObject> domainMesh_;
   std::shared_ptr<GroupedLinesObject> outline_, domainTemplate_, domainIso_;
+  // Beyond the domain (implicit parameters): the sectors of the selected side's distance
+  // with the lines between them, and the iso-lines of the distances carried on.
+  std::shared_ptr<RegionsObject> sectors_;
+  std::shared_ptr<GroupedLinesObject> separators_, innerSeparators_, outsideIso_;
   std::shared_ptr<af::LinesObject> sideMark_;
 
   // What the "Show" section switches.
@@ -161,6 +165,13 @@ private:
   std::optional<patch::Settings::SimpleDomainShape> domainShapeBeforeDrag_;
   bool showDomainIso_ = true;        // the iso-lines in the domain
   bool showSurfaceIso_ = true;       // the iso-lines on the surface
+  bool showSectors_ = false;         // the sectors of the selected side's distance, in the Domain window
+  bool showOutsideIso_ = false;      // the iso-lines of the distances out of the domain too
+  double outsideMargin_ = 0.5;       // how far around the domain both reach, in its larger extent
+  static constexpr double kMinOutsideMargin = 0.05, kMaxOutsideMargin = 4.0;
+  std::array<bool, patch::Evaluation::kDistanceZones> zonesShown_{};  // the sectors there are in that region
+  int separatorsShown_ = 0;          // lines between them (and within them) that cross the region
+  int outsideSegments_ = 0;          // segments of iso-lines drawn out of the domain
 
   // The inspector: which fields are drawn as iso-lines.
   Inspector inspector_;
@@ -1005,6 +1016,9 @@ private:
 
   // Look straight down at the flat domain, or from an angle at a level surface.
   void setDomainCamera();
+  // Draw (or clear) the sectors and the iso-lines out of the domain; `shown`: the distance
+  // fields that are drawn in the domain, with their values at its vertices.
+  void showBeyondDomain(const std::vector<std::pair<Inspector::Request, const std::vector<double>*>>& shown);
 
   // --- Script commands ---------------------------------------------------------------------------
 

@@ -1720,6 +1720,52 @@ void Multisided::inspectTab() {
       }
       ImGui::EndTable();
     }
+    // The distances as functions of the whole plane (in the Domain window).
+    if (e.has(patch::FieldId::Distance)) {
+      bool beyond = ImGui::Checkbox("Sectors", &showSectors_);
+      ImGui::SetItemTooltip("In the Domain window: the sectors of the plane in which the distance from the SELECTED\n"
+                            "side's curve is formed in one way each, in colours (listed below), and the lines\n"
+                            "between them. Dark lines separate two sectors; grey ones mark a change within one: the\n"
+                            "two lines along the axis of a reversed parabola through the ends of its arc (beyond\n"
+                            "them delta sets in, see Reversed seam), and the line of a straight side beyond its\n"
+                            "ends (the smooth line distance is blended there).\n"
+                            "The distance is smooth across every one of these lines, to the order chosen under\n"
+                            "Parameters; what changes is the formula. With the Euclidean distance a parabola has\n"
+                            "just the normals at its two ends.");
+      ImGui::SameLine();
+      beyond |= ImGui::Checkbox("Lines outside", &showOutsideIso_);
+      ImGui::SetItemTooltip("In the Domain window: the d-lines and the lines of d for h that are shown, carried on\n"
+                            "out of the domain (and into its holes), with the levels continued in the same steps.\n"
+                            "The distances are functions of the whole plane; a curve of the domain shapes the\n"
+                            "parameters by how its distance behaves over the domain, which is easier to judge\n"
+                            "with the whole picture.");
+      if (showSectors_ || showOutsideIso_) {
+        beyond |= ImGui::SliderScalar("Margin", ImGuiDataType_Double, &outsideMargin_, &kMinOutsideMargin, &kMaxOutsideMargin,
+                                      "%.2f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+        ImGui::SetItemTooltip("How far around the domain the sectors and the lines are drawn, as a share of the\n"
+                              "domain's larger extent");
+      }
+      if (beyond) {
+        changed = true;
+        fitDomain_ = true;  // the picture is a larger or a smaller one now
+      }
+      if (showSectors_) {
+        ImGui::Indent();
+        const float side = ImGui::GetTextLineHeight();
+        for (std::size_t zone = 0; zone < kZoneNames.size(); ++zone) {
+          if (!zonesShown_[zone]) continue;
+          const ZoneName& name = kZoneNames[zone];
+          ImGui::PushID(int(zone));
+          ImGui::ColorButton("##sector", ImVec4(name.r, name.g, name.b, 1.0f),
+                             ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop | ImGuiColorEditFlags_NoPicker,
+                             ImVec2(side, side));
+          ImGui::PopID();
+          ImGui::SameLine();
+          ImGui::TextUnformatted(name.label);
+        }
+        ImGui::Unindent();
+      }
+    }
     if (e.has(patch::FieldId::ControlBlend))
       changed |= ImGui::Checkbox(kFieldNames[int(FieldType::ControlBlend)].label, &inspector_.controlBlend);
     if (e.has(patch::FieldId::Deficiency))

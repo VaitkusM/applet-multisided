@@ -109,6 +109,73 @@ public:
     return entries;
   }
 
+  // The details at points of the plane.  Kept for the points last asked
+  // about: the distances of several curves are wanted at the same ones.
+  const std::vector<libcdgbs::SimpleDomain::ParameterDetails>& detailsAt(const std::vector<af::Vec2>& points) const {
+    if (!at_ || at_->first != points) {
+      std::vector<libcdgbs::SimpleDomain::Vec3> places;
+      places.reserve(points.size());
+      for (const af::Vec2& p : points) places.emplace_back(p.x(), p.y(), 0.0);
+      std::vector<libcdgbs::SimpleDomain::ParameterDetails> details;
+      std::string why;
+      if (!surf_->implicit_parameter_details_at(places, details, &why) || details.size() != points.size())
+        throw af::Error("the distances of the implicit parameters could not be computed" +
+                        (why.empty() ? std::string() : ": " + why));
+      at_ = std::make_shared<std::pair<std::vector<af::Vec2>, std::vector<libcdgbs::SimpleDomain::ParameterDetails>>>(
+          points, std::move(details));
+    }
+    return at_->second;
+  }
+
+  std::vector<double> distanceAt(const FieldId& id, const std::vector<af::Vec2>& points) const override {
+    const auto& all = detailsAt(points);
+    const auto loop = std::size_t(id.loop);
+    std::vector<double> values(points.size(), std::numeric_limits<double>::quiet_NaN());
+    for (std::size_t k = 0; k < values.size(); ++k) {
+      double d = values[k];
+      if (id.kind == FieldId::Distance) {
+        const std::size_t index = loop == 0 ? std::size_t(id.side) : frame_->loops[0].count + loop - 1;
+        if (index < all[k].distance.size()) d = all[k].distance[index];
+      } else if (loop < all[k].views.size() && viewOf(id) < all[k].views[loop].size()) {
+        const auto& view = all[k].views[loop][viewOf(id)];
+        // (As field(): a column there is not is an error, told once.)
+        if (id.column < 0 || std::size_t(id.column) >= view.size())
+          throw af::Error("the h of the side is not formed from that many curves");
+        d = view[std::size_t(id.column)].distance;
+      }
+      if (std::isfinite(d)) values[k] = d;
+    }
+    return values;
+  }
+
+  // (Evaluation::DistanceZone lists the library's sectors in the library's order.)
+  std::vector<Evaluation::DistanceZone> distanceZones(int loop, int side, const std::vector<af::Vec2>& points) const override {
+    const libcdgbs::SimpleDomain::ParameterOptions options = surf_->implicit_parameter_options();
+    std::vector<Evaluation::DistanceZone> zones;
+    zones.reserve(points.size());
+    for (const af::Vec2& p : points)
+      zones.push_back(Evaluation::DistanceZone(int(surf_->simple_domain_shape.distanceZone(
+          {p.x(), p.y(), 0.0}, std::size_t(loop), std::size_t(side), options))));
+    return zones;
+  }
+
+  std::vector<Evaluation::ZoneSeparator> zoneSeparators(int loop, int side) const override {
+    std::vector<Evaluation::ZoneSeparator> separators;
+    using Kind = libcdgbs::SimpleDomain::ZoneSeparator::Kind;
+    for (const auto& s : surf_->simple_domain_shape.zoneSeparators(std::size_t(loop), std::size_t(side),
+                                                                   surf_->implicit_parameter_options())) {
+      auto& copy = separators.emplace_back();
+      copy.kind = s.kind == Kind::Ray    ? Evaluation::ZoneSeparator::Kind::Ray
+                  : s.kind == Kind::Line ? Evaluation::ZoneSeparator::Kind::Line
+                                         : Evaluation::ZoneSeparator::Kind::Segment;
+      copy.from = {s.from[0], s.from[1]};
+      copy.direction = {s.direction[0], s.direction[1]};
+      copy.to = {s.to[0], s.to[1]};
+      copy.within = s.within;
+    }
+    return separators;
+  }
+
   std::vector<double> field(const FieldId& id) const override {
     const auto loop = std::size_t(id.loop);
     const auto& domain = frame_->domain;
@@ -306,7 +373,16 @@ private:
   // made of them — merged, elevated, constrained — and change with every update.)
   Ribbons ribbons_;
   ConstrainedSides constrained_;
+  // detailsAt(): the points last asked about and their details.  (Shared by the copies of the source.)
+  mutable std::shared_ptr<std::pair<std::vector<af::Vec2>, std::vector<libcdgbs::SimpleDomain::ParameterDetails>>> at_;
 };
+static_assert(int(libcdgbs::SimpleDomain::DistanceZone::Circle) == int(Evaluation::DistanceZone::Circle) &&
+              int(libcdgbs::SimpleDomain::DistanceZone::Arc) == int(Evaluation::DistanceZone::Arc) &&
+              int(libcdgbs::SimpleDomain::DistanceZone::Behind) == int(Evaluation::DistanceZone::Behind) &&
+              int(libcdgbs::SimpleDomain::DistanceZone::Overlap) == int(Evaluation::DistanceZone::Overlap) &&
+              int(libcdgbs::SimpleDomain::DistanceZone::Uncapped) == int(Evaluation::DistanceZone::Uncapped) &&
+              int(Evaluation::DistanceZone::Uncapped) + 1 == Evaluation::kDistanceZones,
+              "Evaluation::DistanceZone lists the sectors of libcdgbs in its order");
 
 // The template a TemplateGBS or HybridGBS patch is built on, with everything
 // about it that depends on the domain alone.  It is kept over interior
@@ -344,6 +420,15 @@ public:
   }
   std::vector<Evaluation::ImplicitEntry> implicitView(int loop, int side) const override {
     return gbs_.implicitView(loop, side);
+  }
+  std::vector<double> distanceAt(const FieldId& id, const std::vector<af::Vec2>& points) const override {
+    return gbs_.distanceAt(id, points);
+  }
+  std::vector<Evaluation::DistanceZone> distanceZones(int loop, int side, const std::vector<af::Vec2>& points) const override {
+    return gbs_.distanceZones(loop, side, points);
+  }
+  std::vector<Evaluation::ZoneSeparator> zoneSeparators(int loop, int side) const override {
+    return gbs_.zoneSeparators(loop, side);
   }
 
   std::vector<double> field(const FieldId& id) const override {
@@ -416,6 +501,15 @@ public:
   }
   std::vector<Evaluation::ImplicitEntry> implicitView(int loop, int side) const override {
     return gbs_.implicitView(loop, side);
+  }
+  std::vector<double> distanceAt(const FieldId& id, const std::vector<af::Vec2>& points) const override {
+    return gbs_.distanceAt(id, points);
+  }
+  std::vector<Evaluation::DistanceZone> distanceZones(int loop, int side, const std::vector<af::Vec2>& points) const override {
+    return gbs_.distanceZones(loop, side, points);
+  }
+  std::vector<Evaluation::ZoneSeparator> zoneSeparators(int loop, int side) const override {
+    return gbs_.zoneSeparators(loop, side);
   }
   std::vector<double> field(const FieldId& id) const override { return gbs_.field(id); }  // (see has())
   std::vector<SideValues> sideValues(std::size_t vertex) const override {
