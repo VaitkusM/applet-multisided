@@ -667,6 +667,11 @@ control point or control vector with its coordinates.
   visibly flatter along such sides with it.
 - **Analyses the surface** with the framework's display modes: mean and
   Gauss curvature, isophotes, slicing, environment map, wireframe.
+  *Smoothing* (View tab; `style.set {smoothing}`) runs that many Laplace
+  passes over the curvature computed from the mesh and over the normals of
+  the isophote and environment maps, which takes the noise of the
+  triangles out of them (and flattens sharp features with it; 0: off).
+  The border of the patch is left out of it.
 - **Colours the control structure the customary way.** Control points are
   small spheres, control nets and boundary curves thin cylinders (or flat dots
   and lines). Where every side has its own ribbon — side-based, generalized
