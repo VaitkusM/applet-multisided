@@ -2657,6 +2657,15 @@ TEST_CASE("implicit parameters: the reversed parabolas straightened") {
            p.implicit_reversed_distance = LibReversed::Straightened;
            p.implicit_reversed_reach = 0.3;
          }},
+        {"continued with the curvature faded",
+         [](Settings& s) {
+           s.implicitReversedDistance = Reversed::Straightened;
+           s.implicitReversedContinuation = Settings::ImplicitReversedContinuation::Faded;
+         },
+         [](SurfGBS::InputParams& p) {
+           p.implicit_reversed_distance = LibReversed::Straightened;
+           p.implicit_reversed_continuation = libcdgbs::SimpleDomain::ReversedContinuation::Faded;
+         }},
         // (Beyond the range: the nearer end of it.)
         {"a reach of 100, taken as 10",
          [](Settings& s) {
@@ -2692,6 +2701,11 @@ TEST_CASE("implicit parameters: the reversed parabolas straightened") {
     on.implicitReversedDistance = Reversed::Straightened;
     Settings near = on;
     near.implicitReversedReach = 0.3;
+    Settings faded = settings;
+    faded.implicitReversedDistance = Reversed::Straightened;
+    faded.implicitReversedContinuation = Settings::ImplicitReversedContinuation::Faded;
+    CHECK(Settings().implicitReversedContinuation == Settings::ImplicitReversedContinuation::Tangent);
+    CHECK(samples::distance(Evaluator().evaluate(model, faded)->surface.points, straightened->surface.points) > 1e-9 * size);
     CHECK(samples::distance(Evaluator().evaluate(model, near)->surface.points, straightened->surface.points) > 1e-7 * size);
     // With the capped distance the reach has nothing to say; nor have the options of the capped
     // distance with the straightened one (nor is the domain repaired for zone nodes then).

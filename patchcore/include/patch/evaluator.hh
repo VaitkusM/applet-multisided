@@ -286,6 +286,14 @@ struct Settings {
   ImplicitReversedDistance implicitReversedDistance = ImplicitReversedDistance::Capped;
   double implicitReversedReach = 0.75;
   static constexpr double kMinReversedReach = 0.05, kMaxReversedReach = 10.0;
+  /// Straightened: how the arc goes on beyond its ends in the picture
+  /// (libcdgbs::SimpleDomain::ReversedContinuation).  Tangent: into its
+  /// tangent at the end; it bends the other way before it gets there, and
+  /// the iso-lines of the distance on the outer side of the arc ripple.
+  /// Faded: its curvature goes to 0 without changing its sign, and it ends
+  /// up straight a few degrees off the tangent; no ripples.
+  enum class ImplicitReversedContinuation { Tangent, Faded };
+  ImplicitReversedContinuation implicitReversedContinuation = ImplicitReversedContinuation::Tangent;
   ImplicitReversedCap implicitReversedCap = ImplicitReversedCap::Blend;
   /// ... and where the caps of its two ends overlap, beyond the point where
   /// the normals at the two ends meet (libcdgbs::SimpleDomain::

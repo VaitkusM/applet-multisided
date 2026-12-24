@@ -416,6 +416,13 @@ control point or control vector with its coordinates.
     for arcs whose ends make up to about 45 degrees with their chord; of
     deeper ones it is still a valid distance, but not an even one. See
     `doc/local-parameters.md` of libcdgbs.
+    *Continuation* (`implicitReversedContinuation`) is how the arc goes on
+    beyond its two ends in that picture. *Into the tangent* (the default): it
+    joins its tangent at the end, bending the other way before it gets
+    there, which the iso-lines of the distance on the outer side of the arc
+    repeat as ripples (more for a skew arc). *Faded curvature*: its curvature
+    goes to 0 without changing its sign and it ends up straight, a few
+    degrees off the tangent; no ripples.
 
   With the capped distance, three choices:
   - *Reversed caps* (`implicitReversedCap`): beyond an end of the arc the

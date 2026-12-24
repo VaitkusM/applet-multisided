@@ -90,6 +90,8 @@ const char* const kUsage =
     "                       the four options after the next are for)\n"
     "  --reversed-reach <x> ... beyond this fraction of the length of the control polygon of the\n"
     "                       arc, the distance from its chord: 0.05 ... 10 (default 0.75)\n"
+    "  --faded-continuation ... and the arc goes on beyond its ends with its curvature faded out\n"
+    "                       (default: into its tangent there, which makes the distance ripple)\n"
     "  --sinus-caps         with --implicit alg or rad: beyond the ends of a parabola that bulges\n"
     "                       out of the domain, the caps of the note on such parabolas (default:\n"
     "                       blended into the distance from the end, as for the other sides)\n"
@@ -277,6 +279,10 @@ int run(int argc, char** argv) {
       domain.implicitReversedDistance = patch::Settings::ImplicitReversedDistance::Straightened;
       domain.implicitReversedReach = number(value(), arg, patch::Settings::kMinReversedReach, patch::Settings::kMaxReversedReach);
     }
+    else if (arg == "--faded-continuation") {
+      domain.implicitReversedDistance = patch::Settings::ImplicitReversedDistance::Straightened;
+      domain.implicitReversedContinuation = patch::Settings::ImplicitReversedContinuation::Faded;
+    }
     else if (arg == "--sinus-caps") domain.implicitReversedCap = patch::Settings::ImplicitReversedCap::Sinus;
     else if (arg == "--quarter-overlap") domain.implicitReversedOverlap = patch::Settings::ImplicitReversedOverlap::Quarters;
     else if (arg == "--seam-band") {
@@ -418,6 +424,7 @@ int run(int argc, char** argv) {
     settings.implicitReversedCap = domain.implicitReversedCap;
     settings.implicitReversedDistance = domain.implicitReversedDistance;
     settings.implicitReversedReach = domain.implicitReversedReach;
+    settings.implicitReversedContinuation = domain.implicitReversedContinuation;
     settings.implicitReversedSeam = domain.implicitReversedSeam;
     settings.implicitSeamBand = domain.implicitSeamBand;
     settings.implicitDeltaPower = domain.implicitDeltaPower;

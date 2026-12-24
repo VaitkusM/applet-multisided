@@ -199,6 +199,10 @@ inline constexpr std::array kReversedDistanceNames{
     Name{"Capped (note)", "capped"},
     Name{"Straightened", "straightened"},
 };
+inline constexpr std::array kReversedContinuationNames{
+    Name{"Into the tangent", "tangent"},
+    Name{"Faded curvature", "faded"},
+};
 inline constexpr std::array kReversedCapNames{
     Name{"Blended", "blend"},
     Name{"Sinus", "sinus"},

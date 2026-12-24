@@ -1186,6 +1186,16 @@ void Multisided::parametersTab() {
                             "picture would fold). Larger: the ridge of the capped distance comes back, from about\n"
                             "twice the distance at which the normals of the two ends meet. (By script: up to 10.)\n"
                             "Inspect > Sectors draws the line at the reach.");
+      static const std::vector<patch::Settings::ImplicitReversedContinuation> kContinuations{
+          patch::Settings::ImplicitReversedContinuation::Tangent, patch::Settings::ImplicitReversedContinuation::Faded};
+      changed |= combo("Continuation", settings_.implicitReversedContinuation, kContinuations, kReversedContinuationNames);
+      ImGui::SetItemTooltip("How a reversed parabola goes on beyond its two ends in the picture in which it is\n"
+                            "straight (Inspect > Sectors draws that line in grey).\n"
+                            "Into the tangent (the default): it joins its tangent at the end. On the way it bends\n"
+                            "the other way, more sharply than the arc is curved, and the iso-lines of the distance\n"
+                            "on the outer side of the arc ripple; more so for a skew arc.\n"
+                            "Faded curvature: its curvature goes to 0 without changing its sign, and it ends up\n"
+                            "straight a few degrees off the tangent. No ripples.");
     }
     if (capped) {
       static const std::vector<patch::Settings::ImplicitReversedCap> kCaps{patch::Settings::ImplicitReversedCap::Blend,

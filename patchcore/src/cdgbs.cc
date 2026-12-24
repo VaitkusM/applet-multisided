@@ -745,6 +745,9 @@ private:
                                          ? libcdgbs::SimpleDomain::ReversedSeam::Power
                                          : libcdgbs::SimpleDomain::ReversedSeam::Band;
       surf->implicit_reversed_reach = std::clamp(settings.implicitReversedReach, Settings::kMinReversedReach, Settings::kMaxReversedReach);
+      surf->implicit_reversed_continuation = settings.implicitReversedContinuation == Settings::ImplicitReversedContinuation::Faded
+                                                 ? libcdgbs::SimpleDomain::ReversedContinuation::Faded
+                                                 : libcdgbs::SimpleDomain::ReversedContinuation::Tangent;
       surf->implicit_reversed_band = std::clamp(settings.implicitSeamBand, Settings::kMinSeamBand, Settings::kMaxSeamBand);
       surf->implicit_reversed_delta_power = std::clamp(settings.implicitDeltaPower, Settings::kMinDeltaPower, Settings::kMaxDeltaPower);
       surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);
