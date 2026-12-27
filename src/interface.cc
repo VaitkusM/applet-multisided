@@ -1007,6 +1007,26 @@ void Multisided::domainTab() {
     // Implicit parameters are those of the simplified domain: it is used
     // then, whatever this switch says.
     const bool implied = settings_.localParameters == patch::Settings::LocalParameters::Implicit;
+    {
+      static const std::vector<patch::Settings::DomainShape> kShapes{patch::Settings::DomainShape::Curved,
+                                                                    patch::Settings::DomainShape::Polygonal,
+                                                                    patch::Settings::DomainShape::Regular};
+      const patch::Settings::DomainShape before = settings_.domainShape;
+      if (combo("Domain", settings_.domainShape, kShapes, kDomainShapeNames)) {
+        // (Curves set by hand were for the domain as it was.)
+        if (settings_.domainShape != before) settings_.simpleDomainShape.reset();
+        changed = true;
+      }
+      ImGui::SetItemTooltip("The shape of the domain.\n"
+                            "Curved: the boundary developed into the plane, its sides curved as the boundary is.\n"
+                            "Polygonal: straight sides, with the lengths and the corner angles of the boundary\n"
+                            "(it need not be convex).\n"
+                            "Regular: a regular polygon with one side per side of the perimeter.\n"
+                            "A polygon needs a perimeter of three sides or more and a patch without holes;\n"
+                            "otherwise the curved domain is used, with a note.");
+      if (evaluation_ && !evaluation_->domainShapeProblem.empty() && shown_.domainShape != patch::Settings::DomainShape::Curved)
+        ImGui::TextWrapped("Curved: %s.", evaluation_->domainShapeProblem.c_str());
+    }
     bool simplified = settings_.simpleDomain || implied;
     ImGui::BeginDisabled(implied);
     if (ImGui::Checkbox("Simplified domain", &simplified)) {

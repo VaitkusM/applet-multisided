@@ -58,6 +58,10 @@ const char* const kUsage =
     "  --no-merge           read every ribbon of the file as a side (default: sides that\n"
     "                       join smoothly are read as one, a hole without a corner as\n"
     "                       one closed side)\n"
+    "  --domain-shape <s>   the patches over the curved domain: curved (default), polygonal\n"
+    "                       (straight sides; lengths and corner angles of the boundary) or\n"
+    "                       regular (a regular polygon); a polygon needs three sides or\n"
+    "                       more and no holes\n"
     "  --simple-domain      the patches over the curved domain: the simplified domain, of\n"
     "                       straight lines, parabolas and circles\n"
 
@@ -201,6 +205,7 @@ int run(int argc, char** argv) {
   double alpha = 1.0, beta = 0.0;
   int pins = 0;  // of the placement: Evaluator::placeRibbons
   bool constant = false, simpleDomain = false, merge = true;
+  patch::Settings::DomainShape domainShape = patch::Settings::DomainShape::Curved;
   std::string implicit;  // --implicit
   double pullback = patch::Settings().implicitPullback, footSoftness = patch::Settings().implicitFootSoftness;
   double mergeAngle = patch::kMergeAngleDefault;
@@ -237,6 +242,13 @@ int run(int argc, char** argv) {
     else if (arg == "--guide-smooth") guideSmooth = value();
     else if (arg == "--hwidths") hWidths = value();
     else if (arg == "--simple-domain") simpleDomain = true;
+    else if (arg == "--domain-shape") {
+      const std::string shape = value();
+      if (shape != "curved" && shape != "polygonal" && shape != "regular") throw af::Error("--domain-shape takes curved, polygonal or regular");
+      domainShape = shape == "polygonal" ? patch::Settings::DomainShape::Polygonal
+                    : shape == "regular" ? patch::Settings::DomainShape::Regular
+                                         : patch::Settings::DomainShape::Curved;
+    }
     else if (arg == "--no-merge") merge = false;
     else if (arg == "--c0-merge") mergeContinuity = 0;
     else if (arg == "--c2-merge") mergeContinuity = 2;
@@ -387,6 +399,7 @@ int run(int argc, char** argv) {
                      : hWidths == "knots" ? patch::HWidths::KnotSpans
                                           : patch::HWidths::Automatic;
   settings.simpleDomain = simpleDomain;
+  settings.domainShape = domainShape;
   settings.simpleDomainMinBulge = domain.simpleDomainMinBulge;
   settings.simpleDomainMinReverseBulge = domain.simpleDomainMinReverseBulge;
   // (With the simplified domain alone as well: it says whether zone nodes are repaired.)
@@ -489,6 +502,11 @@ int run(int argc, char** argv) {
     else if (!c.exact) std::printf(", tangent plane off by at most %.4g degrees", c.maxAngle);
     std::printf("\n");
   }
+  if (evaluation->domainShape != patch::Settings::DomainShape::Curved)
+    std::printf("domain     %s polygon of %zu sides\n",
+                evaluation->domainShape == patch::Settings::DomainShape::Regular ? "regular" : "polygonal", evaluation->domainPolygon.size());
+  else if (!evaluation->domainShapeProblem.empty())
+    std::printf("domain     curved, no polygon: %s\n", evaluation->domainShapeProblem.c_str());
   if (const auto& simple = evaluation->simpleDomain) {
     if (simple->applied) {
       const auto parabolas = std::count_if(simple->sides.begin(), simple->sides.end(), [](const auto& side) { return side.parabola; });

@@ -336,6 +336,9 @@ struct Input {
     params.hole_fit.diameter_stride = std::size_t(std::clamp(fit.diameterStride, 0, Settings::HoleFit::kMaxStride));
     params.mesh_min_angle = std::clamp(settings.meshMinAngle, 0.0, Settings::kMaxMeshAngle);
     params.mesh_area_factor = std::clamp(settings.meshAreaFactor, Settings::kMinMeshArea, Settings::kMaxMeshArea);
+    params.domain_type = settings.domainShape == Settings::DomainShape::Polygonal ? SurfGBS::POLYGONAL
+                         : settings.domainShape == Settings::DomainShape::Regular ? SurfGBS::REGULAR
+                                                                                  : SurfGBS::CURVED;
     params.simple_domain_min_bulge = std::clamp(settings.simpleDomainMinBulge, 0.0, Settings::kMaxMinBulge);
     params.simple_domain_min_reverse_bulge = std::clamp(settings.simpleDomainMinReverseBulge, 0.0, Settings::kMaxMinBulge);
     params.simple_domain_fit = settings.simpleDomainFit == Settings::ParabolaFit::Distance
@@ -574,6 +577,11 @@ public:
     }
     result.hWidths = frame_->hWidths;
     result.deformValues = frame_->deformValues;
+    result.domainShape = frame_->domainShape;
+    result.domainShapeProblem = frame_->domainShapeProblem;
+    result.domainPolygon = frame_->domainPolygon;
+    if (!result.domainShapeProblem.empty())
+      notes << "The domain is not a polygon (" << result.domainShapeProblem << "): the curved domain is used.\n";
     result.simpleDomain = frame_->simpleDomain;
     if (result.simpleDomain && !result.simpleDomain->applied)
       notes << "The domain was not simplified (" << result.simpleDomain->problem << "): the curved domain is used.\n";
@@ -813,6 +821,12 @@ private:
     if (!computed) throw af::Error("the local parameters of the patch could not be computed");
     // (The blend functions follow in constrain(), once the ribbons are final.)
     Frame frame = makeFrame(*surf, model);
+    // (A polygon was made by compute_domain_boundary(), if one was asked for and there is one.)
+    frame.domainShape = surf->domain_type_applied == SurfGBS::POLYGONAL ? Settings::DomainShape::Polygonal
+                        : surf->domain_type_applied == SurfGBS::REGULAR ? Settings::DomainShape::Regular
+                                                                        : Settings::DomainShape::Curved;
+    frame.domainShapeProblem = surf->domain_type_problem;
+    for (const auto& corner : surf->domain_polygon) frame.domainPolygon.emplace_back(corner.x(), corner.y());
     frame.simpleDomain = std::move(simple);
     frame.implicitParameters = std::move(implicitParameters);
     frame_ = std::make_shared<Frame>(std::move(frame));
@@ -840,6 +854,9 @@ private:
     // (The blend functions follow in constrain(), as after rebuild().)
     surf->blend_functions.clear();
     Frame frame = makeFrame(*surf, model);
+    frame.domainShape = frame_->domainShape;
+    frame.domainShapeProblem = frame_->domainShapeProblem;
+    frame.domainPolygon = frame_->domainPolygon;
     frame.simpleDomain = frame_->simpleDomain;
     frame.implicitParameters = frame_->implicitParameters;
     frame_ = std::make_shared<Frame>(std::move(frame));

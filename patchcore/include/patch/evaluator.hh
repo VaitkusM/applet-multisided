@@ -123,6 +123,24 @@ struct Settings {
   // (The fields of libcdgbs::SurfGBS::InputParams of the same names.)
   bool baseRefinedMu = true;       ///< corner weights refined from the base patch (false: on the ribbon's own columns)
   bool displacement = false;       ///< Displacement GBS: base patch plus the displacements of the ribbons
+  /// The shape of the domain of the types overCurvedDomain()
+  /// (libcdgbs::SurfGBS::DomainType, `domain_type`).
+  ///  - Curved: the boundary developed into the plane, the sides curved as
+  ///    the boundary is.
+  ///  - Polygonal: a polygon with one straight side per side of the
+  ///    perimeter; the lengths of the sides and the corner angles follow the
+  ///    boundary (as transfinite's angular domain, DomainType::Angular; but
+  ///    it keeps the size of the boundary and need not be convex).
+  ///  - Regular: a regular polygon with one side per side of the perimeter
+  ///    and the perimeter's length.
+  /// A polygon needs a perimeter of three sides or more and, for now, a
+  /// patch without holes; Polygonal also that its polygon does not cross
+  /// itself.  Otherwise the curved domain is used: Evaluation::domainShape
+  /// tells, and Evaluation::domainShapeProblem why.  The h-widths, the mesh,
+  /// the local parameters (harmonic or implicit), the simplified domain and
+  /// the templates are those of the polygon.
+  enum class DomainShape { Curved, Polygonal, Regular };
+  DomainShape domainShape = DomainShape::Curved;
   /// The simplified domain of libcdgbs (SimpleDomain.hpp) in place of the
   /// curved one: every side of the perimeter becomes the straight line
   /// between its ends or, where it curves into the domain by enough, a
@@ -789,6 +807,15 @@ struct Evaluation {
   /// the order of `outline`; 1/2 for a side that is not deformed.  Empty for
   /// the other types.
   std::vector<double> deformValues;
+  /// The types overCurvedDomain(): the shape of the domain of this
+  /// evaluation (Settings::domainShape, or Curved where no polygon could be
+  /// made: domainShapeProblem then says why, and Evaluation::warning has a
+  /// note), and the corners of the polygon, one per side of the perimeter
+  /// in the order of `outline` (corner k is where side k begins); empty for
+  /// the curved domain.
+  Settings::DomainShape domainShape = Settings::DomainShape::Curved;
+  std::string domainShapeProblem;
+  std::vector<af::Vec2> domainPolygon;
   /// With Settings::simpleDomain (the types overCurvedDomain()): whether the
   /// domain of this evaluation is the simplified one, and its curves.
   struct SimpleDomain {

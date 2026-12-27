@@ -376,6 +376,22 @@ control point or control vector with its coordinates.
   parameters alike. *Manual* starts from the widths in effect, so
   switching to it from *Automatic* or *First knot span* shows their values
   (`patch.info` reports them as `hWidths`).
+- **Polygonal domains** (*Domain* at the top of the Domain tab;
+  `domainShape` of `patch.set`, `--domain-shape` of `patchcli`): the shape of
+  the domain of the patches over the curved domain. *Curved* (the default)
+  is the boundary developed into the plane. *Polygonal* is a polygon with
+  one straight side per side of the perimeter whose side lengths and corner
+  angles follow the boundary, as the angular domain of the transfinite
+  patches does; it keeps the size of the boundary and may be concave.
+  *Regular* is a regular polygon with one side per side. The h-widths, the
+  mesh, the harmonic and implicit parameters, the simplified domain (which
+  is then the polygon itself) and the templates all work on the polygon. A
+  polygon needs a perimeter of three sides or more and, for now, a patch
+  without holes; *Polygonal* also that its polygon does not cross itself.
+  Otherwise the curved domain is used, with a note under the combo and in
+  Messages (`patch.info`: `domainShapeApplied`, `domainShapeProblem`, and
+  `domainPolygon`, the corners). Changing the shape drops curves of the
+  simplified domain that were set by hand.
 - **Simplified domain** (*Simplified domain* in the Domain tab, off by
   default; `simpleDomain` of `patch.set`): the patches over the curved
   domain are built over a domain of straight lines and conic sections

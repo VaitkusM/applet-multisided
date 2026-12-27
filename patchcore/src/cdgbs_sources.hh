@@ -38,6 +38,10 @@ struct Frame {
   /// Evaluation::hWidths.
   std::vector<std::array<double, 2>> hWidths;
   std::vector<double> deformValues;  // Evaluation::deformValues
+  // Evaluation::domainShape, domainShapeProblem, domainPolygon
+  Settings::DomainShape domainShape = Settings::DomainShape::Curved;
+  std::string domainShapeProblem;
+  std::vector<af::Vec2> domainPolygon;
   std::optional<Evaluation::SimpleDomain> simpleDomain;  // Evaluation::simpleDomain
   std::optional<Evaluation::ImplicitParameters> implicitParameters;  // Evaluation::implicitParameters
   /// What the implicit parameters are formed from at every vertex of the

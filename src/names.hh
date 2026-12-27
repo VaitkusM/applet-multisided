@@ -237,6 +237,12 @@ inline constexpr std::array kParabolaFitNames{
 };
 inline constexpr double kMinBlendPower = patch::Settings::kMinBlendPower, kMaxBlendPower = patch::Settings::kMaxBlendPower;
 inline constexpr double kMinShepardPower = patch::Settings::kMinShepardPower, kMaxShepardPower = patch::Settings::kMaxShepardPower;
+// The shape of the domain of a patch over the curved domain.
+inline constexpr std::array kDomainShapeNames{
+    Name{"Curved", "curved"},
+    Name{"Polygonal", "polygonal"},
+    Name{"Regular", "regular"},
+};
 // Where the holes are put in the domain.
 inline constexpr std::array kHolePlacementNames{
     Name{"As projected", "projected"},

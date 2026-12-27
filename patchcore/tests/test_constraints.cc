@@ -1139,6 +1139,111 @@ TEST_CASE("the parameters of the domain are those of libcdgbs") {
   }
 }
 
+TEST_CASE("polygonal domains are those of libcdgbs") {
+  CHECK(Settings().domainShape == Settings::DomainShape::Curved);
+  CHECK(SurfGBS::InputParams().domain_type == SurfGBS::CURVED);
+  struct Shape {
+    const char* name;
+    Settings::DomainShape shape;
+    SurfGBS::DomainType type;
+  };
+  const Shape shapes[] = {{"polygonal", Settings::DomainShape::Polygonal, SurfGBS::POLYGONAL},
+                          {"regular", Settings::DomainShape::Regular, SurfGBS::REGULAR}};
+  for (const char* file : {"pd-pocket.mgbs", "VShape_hole.mgbs"}) {
+    INFO(std::string(file));
+    const PatchModel model = samples::load(file);
+    const bool holes = model.loops.size() > 1;
+    const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    const auto base = Evaluator().evaluate(model, settings);
+    const double size = sizeOf(*base);
+    CHECK(base->domainShape == Settings::DomainShape::Curved);
+    CHECK(base->domainShapeProblem.empty());
+    CHECK(base->domainPolygon.empty());
+    const auto same = [&](const Evaluation& a, const Evaluation& b) {
+      return a.surface.points.size() == b.surface.points.size() &&
+             samples::distance(a.surface.points, b.surface.points) < 1e-9 * size;
+    };
+    for (const Shape& shape : shapes) {
+      INFO(std::string(shape.name));
+      Settings changed = settings;
+      changed.domainShape = shape.shape;
+      CHECK(changed != settings);
+      const auto e = Evaluator().evaluate(model, changed);
+      // The patch is the one the library makes with its parameter.
+      SurfGBS::InputParams params;
+      params.domain_type = shape.type;
+      const Reference expected = reference(samples::path(file), settings.resolution, params, {});
+      REQUIRE(e->surface.points.size() == expected.points.size());
+      CHECK(samples::distance(e->surface.points, expected.points) < 1e-9 * size);
+      if (holes) {
+        // No polygon for a patch with holes: the curved domain, and why.
+        CHECK(e->domainShape == Settings::DomainShape::Curved);
+        CHECK(e->domainShapeProblem.find("holes") != std::string::npos);
+        CHECK(e->warning.find("not a polygon") != std::string::npos);
+        CHECK(e->domainPolygon.empty());
+        CHECK(same(*e, *base));
+        continue;
+      }
+      CHECK(e->domainShape == shape.shape);
+      CHECK(e->domainShapeProblem.empty());
+      CHECK(e->warning.find("not a polygon") == std::string::npos);
+      CHECK(!same(*e, *base));
+      // The outline is the polygon: every side straight, from corner to corner.
+      // (To the single precision of the domain mesh, whose vertices the outline has.)
+      const std::size_t n = model.loops[0].size();
+      REQUIRE(e->domainPolygon.size() == n);
+      REQUIRE(e->outline.size() == n);
+      for (std::size_t side = 0; side < n; ++side) {
+        const af::Vec2 a = e->domainPolygon[side], b = e->domainPolygon[(side + 1) % n];
+        REQUIRE(e->outline[side].size() >= 2);
+        CHECK((e->outline[side].front() - a).norm() < 1e-6 * size);
+        CHECK((e->outline[side].back() - b).norm() < 1e-6 * size);
+        double off = 0, last = 0;
+        bool ordered = true;
+        for (const af::Vec2& p : e->outline[side]) {
+          const af::Vec2 d = b - a, r = p - a;
+          off = std::max(off, std::abs(d.x() * r.y() - d.y() * r.x()) / d.norm());
+          const double along = r.dot(d) / d.squaredNorm();
+          ordered = ordered && along >= last - 1e-6;
+          last = along;
+        }
+        CHECK(off < 1e-6 * size);
+        CHECK(ordered);
+        if (shape.shape == Settings::DomainShape::Regular)
+          CHECK((b - a).norm() == doctest::Approx((e->domainPolygon[1] - e->domainPolygon[0]).norm()).epsilon(1e-9));
+      }
+      // The same evaluator, given the changed setting, makes the domain anew -- and back.
+      Evaluator again;
+      again.evaluate(model, settings);
+      CHECK(same(*again.evaluate(model, changed), *e));
+      CHECK(same(*again.evaluate(model, settings), *base));
+      // The simplified domain of a polygon is the polygon; the implicit parameters work over it.
+      Settings implicit = changed;
+      implicit.localParameters = Settings::LocalParameters::Implicit;
+      const auto i = Evaluator().evaluate(model, implicit);
+      CHECK(i->domainShape == shape.shape);
+      REQUIRE(i->simpleDomain.has_value());
+      CHECK(i->simpleDomain->applied);
+      REQUIRE(i->simpleDomain->sides.size() == n);
+      for (std::size_t side = 0; side < n; ++side) {
+        CHECK(!i->simpleDomain->sides[side].parabola);
+        CHECK((i->simpleDomain->sides[side].points[0] - i->domainPolygon[side]).norm() < 1e-9 * size);
+      }
+      REQUIRE(i->implicitParameters.has_value());
+      CHECK(i->implicitParameters->applied);
+      for (const af::Vec3& p : i->surface.points) REQUIRE(p.allFinite());
+      // The template patches are built over it like over any domain.
+      for (const PatchType type : {PatchType::TemplateGBS, PatchType::HybridGBS}) {
+        Settings templated = samples::settingsFor(type, 8);
+        templated.domainShape = shape.shape;
+        const auto t = Evaluator().evaluate(model, templated);
+        CHECK(t->domainShape == shape.shape);
+        for (const af::Vec3& p : t->surface.points) REQUIRE(p.allFinite());
+      }
+    }
+  }
+}
+
 TEST_CASE("the fit of the parabolas and the parameter along a side are those of libcdgbs") {
   using S = Settings::ImplicitS;
   using Fit = Settings::ParabolaFit;
