@@ -679,6 +679,16 @@ control point or control vector with its coordinates.
   the isophote and environment maps, which takes the noise of the
   triangles out of them (and flattens sharp features with it; 0: off).
   The border of the patch is left out of it.
+  *Scale* (View tab; `Q`; `style.set {banding, bands}`) shows a curvature —
+  or any field — in steps instead of a smooth colour map: *Quantized*, in
+  *Steps* colours of the map, each for an equal part of the range, or
+  *Striped*, white and blue in turn, that many pairs across the range and on
+  beyond it. Unevenness that a smooth map hides (of the third order: where
+  the curvature has a kink) shows as corners and steps in the bands
+  (P. Salvi, *On the visualization of curvature*, WAIT 2025; as in his
+  QDSViewer). The curvature is that estimated from the mesh, so a fine mesh
+  (*Resolution*) and some *Smoothing* are needed to tell the surface from
+  its triangles.
 - **Colours the control structure the customary way.** Control points are
   small spheres, control nets and boundary curves thin cylinders (or flat dots
   and lines). Where every side has its own ribbon — side-based, generalized
@@ -693,8 +703,9 @@ control point or control vector with its coordinates.
   the surface see-through.
 
 **Keys**, as in the other applets of the framework: `P` plain shading, `M`
-mean and `G` Gauss curvature, `L` slicing (`+` `-` denser and sparser, `*`
-along the view), `I` isophotes, `E` environment; `S` solid, `W` wireframe,
+mean and `G` Gauss curvature, `Q` their colours (continuous, quantized,
+striped; `+` `-` then double and halve the steps), `L` slicing (`+` `-`
+denser and sparser, `*` along the view), `I` isophotes, `E` environment; `S` solid, `W` wireframe,
 `C` control nets (hidden, boundary control polygons, full), `T` transparent
 surface (`+` `-` then change its opacity), `H` white background, `O`
 orthographic view, `X` `Y` `Z` look along an axis (with Shift from the other

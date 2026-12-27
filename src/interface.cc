@@ -186,11 +186,19 @@ void Multisided::onKey(ImGuiKey key) {
     fitView();
   };
   const double sign = io.KeyShift ? -1.0 : 1.0;  // Shift + X / Y / Z: from the other side
+  const bool stepped = style.shading == af::Shading::Field && style.banding != af::Banding::Continuous;
   applyTransparency();
   switch (key) {
     case ImGuiKey_P: style.shading = af::Shading::Plain; break;
     case ImGuiKey_M: field("mean"); break;
     case ImGuiKey_G: field("gauss"); break;
+    case ImGuiKey_Q: {
+      // The colours of the field: as the colour map has them, quantized, striped.
+      static constexpr const char* kBandings[] = {"Continuous colour map", "Quantized colour map", "Striped colour map"};
+      style.banding = af::Banding((int(style.banding) + 1) % 3);
+      status(kBandings[int(style.banding)]);
+      break;
+    }
     case ImGuiKey_L: style.shading = af::Shading::Slicing; break;
     case ImGuiKey_I: style.shading = af::Shading::Isophotes; break;
     case ImGuiKey_E: style.shading = af::Shading::Environment; break;
@@ -231,16 +239,19 @@ void Multisided::onKey(ImGuiKey key) {
     case ImGuiKey_Slash:
       if (io.KeyShift) showHelp_ = !showHelp_;
       break;
-    // + and - change the opacity while the surface is transparent, the
-    // density of the slices otherwise; the main-row keys act like the keypad.
+    // + and - change the opacity while the surface is transparent; else the number of
+    // steps of a quantized or striped field, or the density of the slices.  The main-row
+    // keys act like the keypad.
     case ImGuiKey_KeypadAdd:
     case ImGuiKey_Equal:
       if (transparent_) opacity_ = std::clamp(opacity_ - 0.1, 0.0, 1.0);
+      else if (stepped) style.bands = std::min(style.bands * 2, af::limits::kMaxBands);
       else style.slicingScale *= 2;
       break;
     case ImGuiKey_KeypadSubtract:
     case ImGuiKey_Minus:
       if (transparent_) opacity_ = std::clamp(opacity_ + 0.1, 0.0, 1.0);
+      else if (stepped) style.bands = std::max(style.bands / 2, af::limits::kMinBands);
       else style.slicingScale /= 2;
       break;
     case ImGuiKey_KeypadMultiply:

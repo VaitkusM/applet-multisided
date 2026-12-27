@@ -392,6 +392,8 @@ inline constexpr const char* kHelp =
     "turn on \"Tap selects\" (View tab).\n\n"
     "Keys, as in the other applets:\n"
     "  P  plain shading           M  mean curvature     G  Gauss curvature\n"
+    "  Q  the colours of a curvature or other field: continuous, quantized,\n"
+    "     striped (+ - twice / half as many steps)\n"
     "  L  slicing (+ - denser / sparser, * along the view)\n"
     "  I  isophotes               E  environment\n"
     "  S  solid                   W  wireframe\n"
