@@ -144,7 +144,8 @@ struct Settings {
   /// The simplified domain of libcdgbs (SimpleDomain.hpp) in place of the
   /// curved one: every side of the perimeter becomes the straight line
   /// between its ends or, where it curves into the domain by enough, a
-  /// parabolic arc; every hole becomes a circle.  The h-widths, the mesh, the
+  /// parabolic arc; every hole becomes a circle, or an ellipse
+  /// (simpleDomainMinEllipse).  The h-widths, the mesh, the
   /// local parameters and the templates are those of the simplified domain.
   /// If the simplified loops would cross or leave no area, the curved domain
   /// is kept: Evaluation::simpleDomain tells, and why.
@@ -284,7 +285,7 @@ struct Settings {
   /// The local parameters (s, h) of the types overCurvedDomain(): libcdgbs's
   /// harmonic ones, solved for on the mesh of the domain, or the implicit
   /// (side-based) ones, in closed form from the distances of a point to the
-  /// lines, parabolas and circles of the simplified domain.  Implicit
+  /// lines, parabolas, circles and ellipses of the simplified domain.  Implicit
   /// parameters need the simplified domain, which is then used whatever
   /// simpleDomain says, a perimeter of three sides or more and holes without
   /// corners; where they cannot be had the harmonic ones are used instead
@@ -311,7 +312,7 @@ struct Settings {
   /// (libcdgbs::SimpleDomain::HoleWeight).  Partner: 1 / (d (d + r)), with
   /// r = implicitHolePartner times the (mean) radius of the hole, and h of
   /// the hole 1 - its share: the hole has a partner as a side has its
-  /// neighbour, and its h starts linearly.  Square: 1 / d^2, and h of the
+  /// neighbour, and its h starts linearly (the note's "M6").  Square: 1 / d^2, and h of the
   /// hole the square root of 1 - its share (the former form).
   enum class ImplicitHoleWeight { Partner, Square };
   ImplicitHoleWeight implicitHoleWeight = ImplicitHoleWeight::Partner;
@@ -321,7 +322,7 @@ struct Settings {
   /// Implicit parameters: which sides count as nearer than they are in h of
   /// a side (libcdgbs::SimpleDomain::FarSides).  Pullback: only for a side
   /// with an h-width below 1, all sides but its two neighbours, by
-  /// implicitPullback.  Depth ("M8"): for every side, the sides more than
+  /// implicitPullback.  Depth (the repulsion of the sides in the note's "M8"): for every side, the sides more than
   /// two away around the perimeter, their distances divided by
   /// 1 + implicitRepulsion * d / L (d the distance from the side, L the mean
   /// chord of its two neighbours); nothing in a perimeter of five sides or
@@ -706,22 +707,26 @@ struct FieldId {
     ///
     /// The distance of the point from the side's curve in the simplified
     /// domain — its straight line or parabola, for a side of a hole the
-    /// hole's circle (one field for all the sides of the hole) —, measured
-    /// as Settings::implicitDistance says.  Zero on the curve.
+    /// hole's circle or ellipse (one field for all the sides of the hole) —,
+    /// measured as Settings::implicitDistance says, and from a hole as
+    /// Settings::implicitHoleDistance does.  Zero on the curve.
     Distance,
     /// The distance from entry `column` of the side's view
     /// (Evaluation::implicitView): as Distance, but from a piece of a
     /// neighbouring side where an h-width of the side has cut it, and
-    /// shortened by the pullback for the sides that it acts on.  These are
+    /// shortened by the pullback or the repulsion (Settings::implicitFarSides)
+    /// for the sides that it acts on.  These are
     /// the distances the side's h is formed from.
     ViewDistance,
     /// The weight of entry `column` of the side's view, as a share of the
     /// sum of the weights of all its entries: 1 / (distance of the entry
     /// before * distance of the entry) for a piece of the perimeter — the
-    /// weight of the corner the piece starts at —, 1 / distance^2 for a
-    /// hole, with the distances of ViewDistance.  The side's h is
-    /// 1 - (the weights of entries 0 and 1), for a hole
-    /// sqrt(1 - the weight of the hole's own entry).
+    /// weight of the corner the piece starts at —, and for a hole
+    /// 1 / (d (d + r)) or 1 / d^2 (Settings::implicitHoleWeight), with the
+    /// distances of ViewDistance.  The side's h is
+    /// 1 - (the weights of entries 0 and 1); for a hole
+    /// 1 - the weight of the hole's own entry, and with the weight 1 / d^2
+    /// the square root of that.
     ViewWeight,
   } kind = S;
   int loop = 0, side = 0, row = 0, column = 0;
@@ -1067,7 +1072,7 @@ struct Evaluation {
   static constexpr int kDistanceZones = 14;
   /// The sector of each point for the distance from side `side` of loop
   /// `loop` (FieldId::Distance of that side; all sides of a hole have its
-  /// circle).  Throws af::Error if there is no such side or the implicit
+  /// circle or ellipse).  Throws af::Error if there is no such side or the implicit
   /// parameters are not in effect.
   std::vector<DistanceZone> distanceZones(int loop, int side, const std::vector<af::Vec2>& points) const;
   /// A line between two of those sectors (or, `within`, one along which the

@@ -204,7 +204,7 @@ inline constexpr std::array kHoleDistanceNames{
     Name{"Simple radial", "radial"},
 };
 inline constexpr std::array kHoleWeightNames{
-    Name{"Partner (M8)", "partner"},
+    Name{"Partner (M6)", "partner"},
     Name{"Square, root", "square"},
 };
 inline constexpr std::array kFarSidesNames{
@@ -308,7 +308,7 @@ struct ZoneName {
   float r, g, b;
 };
 inline constexpr std::array<ZoneName, patch::Evaluation::kDistanceZones> kZoneNames{{
-    {"the circle's distance", "circle", 0.30f, 0.72f, 0.42f},
+    {"the hole's distance", "circle", 0.30f, 0.72f, 0.42f},
     {"beside the side: from its line", "beside", 0.30f, 0.72f, 0.42f},
     {"beyond the start", "beyondStart", 0.25f, 0.52f, 0.95f},
     {"beyond the end", "beyondEnd", 0.98f, 0.60f, 0.15f},
@@ -466,7 +466,7 @@ inline constexpr const char* kHelp =
     "constant; \"+d\" and \"+k\" in the list of sides give a side more control "
     "vectors (a higher degree, more knots). "
     "The simplified domain can be set by hand: \"Edit\" in the Domain window "
-    "gives its lines, parabolas and circles handles, which Shift-drag moves "
+    "gives its lines, parabolas, circles and ellipses handles, which Shift-drag moves "
     "(\"Reset\" fits them again). "
     "Exact (G1) ribbons have a raised degree, Approximate (NG1) ones keep "
     "degree and knots and deviate from the tangent plane by the angle shown.\n\n"

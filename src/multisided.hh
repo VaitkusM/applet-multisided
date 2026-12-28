@@ -266,6 +266,8 @@ private:
       holes.push_back({hole.center, hole.ellipse ? hole.major : hole.radius, hole.ellipse ? hole.minor : 0.0, hole.ellipse ? hole.axisAngle : 0.0});
     return holes;
   }
+  // (Axes of a hole that the hand left this near each other, as a fraction of the longer: a circle.)
+  static constexpr double kRoundHole = 0.02;
   // (A hole set as a circle: no other radius, or the same one.)
   static bool isCircle(const patch::Settings::SimpleDomainShape::Hole& hole) { return !(hole.otherRadius > 0) || hole.otherRadius == hole.radius; }
   // The handles of those curves: per side of the perimeter the corner it begins at and its
@@ -297,7 +299,8 @@ private:
   // parabola -- on the far side of the chord from the domain a reversed one -- and the
   // straight line where it is on the chord.  The first handle of the radius of a circle sets
   // its radius; the second one makes the hole an ellipse, with that semi-axis towards the
-  // handle.  The two of an ellipse each set the length of their axis, and turn the ellipse.
+  // handle.  The two of an ellipse each set the length of their axis, and turn the ellipse;
+  // axes left nearly equal when the drag ends make the circle again (finishDomainDrag()).
   // False, with the domain as it was and the reason in error_, if the curves would not bound
   // a domain.
   bool moveDomainHandle(DomainHandle::Kind kind, std::size_t index, const af::Vec2& to, bool quick) {
@@ -375,6 +378,22 @@ private:
   void finishDomainDrag() {
     draggedDomainHandle_.reset();
     if (!std::exchange(domainDragMoved_, false)) return;
+    // A hole whose two axes were left within a fiftieth of each other -- or within a pixel
+    // of the Domain window, where that is more -- is the circle (of their mean): how the
+    // hand makes a circle of an ellipse again, as it puts the middle point of a side back on
+    // its chord. (When the drag ends, not during it: an axis can be drawn past the length of
+    // the other.)
+    if (settings_.simpleDomainShape) {
+      const double pixels = (domainView_.project({1.0, 0.0, 0.0}) - domainView_.project({0.0, 0.0, 0.0})).head<2>().norm();
+      const double reach = pixels > 0 && std::isfinite(pixels) ? 1.0 / pixels : 0.0;
+      for (auto& hole : settings_.simpleDomainShape->holes)
+        if (!isCircle(hole) &&
+            std::abs(hole.radius - hole.otherRadius) <= std::max(kRoundHole * std::max(hole.radius, hole.otherRadius), reach)) {
+          hole.radius = (hole.radius + hole.otherRadius) / 2;
+          hole.otherRadius = 0.0;
+          hole.axisAngle = 0.0;
+        }
+    }
     if (evaluate(patch::Change::Everything)) return;
     const std::string why = error_;
     settings_.simpleDomainShape = domainShapeBeforeDrag_;

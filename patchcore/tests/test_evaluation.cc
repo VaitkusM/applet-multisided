@@ -123,7 +123,8 @@ void checkEvaluation(const PatchModel& model, const Settings& settings, const Ev
   // pullback of the implicit parameters changes the h of the other sides along
   // a side, and with it how near: measured up to 1.6% on pd-pocket.mgbs with
   // the default of 2, against 0.3% without.)
-  const bool pulledBack = settings.localParameters == Settings::LocalParameters::Implicit && settings.implicitPullback > 0;
+  const bool pulledBack = settings.localParameters == Settings::LocalParameters::Implicit &&
+                          (settings.implicitFarSides == Settings::ImplicitFarSides::Depth ? settings.implicitRepulsion > 0 : settings.implicitPullback > 0);
   CHECK(offCurve < (settings.type == PatchType::TemplateGBS ? (pulledBack ? 2e-2 : 1e-2) : 1e-4) * size);
   for (const auto& curve : curves)
     for (std::size_t i = 0; i < curve.size(); i += 8) {
@@ -1621,6 +1622,15 @@ TEST_CASE("elliptic holes, the distance from a hole, the weight with a partner a
       CHECK_THROWS_AS(evaluator.evaluate(model, bad), af::Error);
       bad.simpleDomainShape->holes[0].otherRadius = std::numeric_limits<double>::infinity();
       CHECK_THROWS_AS(evaluator.evaluate(model, bad), af::Error);
+      bad.simpleDomainShape->holes[0].otherRadius = std::nan("");
+      CHECK_THROWS_AS(evaluator.evaluate(model, bad), af::Error);
+      bad.simpleDomainShape->holes[0].otherRadius = 0.6 * radius;
+      bad.simpleDomainShape->holes[0].axisAngle = std::nan("");
+      CHECK_THROWS_AS(evaluator.evaluate(model, bad), af::Error);
+      bad.simpleDomainShape->holes[0].axisAngle = std::numeric_limits<double>::infinity();
+      CHECK_THROWS_AS(evaluator.evaluate(model, bad), af::Error);
+      // (The evaluator is good for the next patch.)
+      CHECK(samples::distance(evaluator.evaluate(model, byHand)->surface.points, oval->surface.points) == 0);
     }
   }
 

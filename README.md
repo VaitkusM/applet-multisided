@@ -295,7 +295,7 @@ control point or control vector with its coordinates.
   perimeter `1 / (d of the piece before it * its d)`, of a hole
   `1 / (d (d + r))` or `1 / d^2` (*Hole weight*)
   —, from which `h = 1 - (w of the side + w of the next piece)`, for a hole
-  `sqrt(1 - w of the hole)`. In these two rows the columns choose among the
+  `1 - w of the hole` (with the weight `1 / d^2`: the square root of that). In these two rows the columns choose among the
   curves: the side itself, the previous and the next side — where an
   h-width has cut one in two, its piece next to the selected side, which is
   the neighbour in the formula —, or all of them, the far pieces and the
@@ -420,8 +420,10 @@ control point or control vector with its coordinates.
   eccentric anomaly, and the `s` of the hole is the parameter of the
   hyperbola through the point that has the foci of the ellipse — these leave
   the ellipse at right angles, as the rays from the centre leave a circle.
-  Of the samples, the hole of `VShape_hole.mgbs` becomes an ellipse (semi-axes of
-  about 36 and 27 in the domain); the two of `threeloops.mlp` stay circles. For
+  Where the domain would not be valid with the ellipses -- the best ellipse
+  of a slot-shaped hole is longer than the slot --, the holes are circles.
+  Of the samples, the hole of `VShape_hole.mgbs` becomes an ellipse, a third
+  longer than wide; the two of `threeloops.mlp` stay circles. For
   the implicit local parameters (Parameters tab, shown for patches with
   holes):
   *Hole distance* (`implicitHoleDistance`) is *Euclidean*, *Algebraic*,
@@ -430,7 +432,7 @@ control point or control vector with its coordinates.
   meets it, in closed form and within a few percent of the Euclidean
   distance (exactly the distance from the circle for a circular hole).
   *Hole weight* (`implicitHoleWeight`) is what a hole counts for in `h`:
-  *Partner*, the default, gives it the weight `1 / (d (d + r))`, as if it
+  *Partner*, the default (the note's "M6"), gives it the weight `1 / (d (d + r))`, as if it
   had a neighbour at the distance `r` beyond it — `r` is *Hole partner*
   (`implicitHolePartner`, 1) times the radius of the hole —, and `h` of the
   hole then starts linearly at its edge without the square root that
@@ -442,7 +444,8 @@ control point or control vector with its coordinates.
   side's two neighbours (*Repulsion*, `implicitRepulsion`, 1; nothing
   changes in a perimeter of five sides or fewer), so that the far leg of a
   hairpin does not hold the lines of `h` back. The weight with a partner and
-  the far sides by depth together are the "M8" of the note. *By depth* is
+  the far sides by depth together are the "M8" of the note; the weight with
+  a partner alone is its "M6". *By depth* is
   not the default: where a long side lies between two short ones `L` is
   small, `h` of the side reaches 1 a short way into the domain, and the
   patch loses its shape in the middle — `DoubleVB.gbs` and `pd-pocket.mgbs`
@@ -528,7 +531,9 @@ control point or control vector with its coordinates.
   points of the sides, and a hole has its centre and the ends of its two
   axes: of a circle the point to its right, which sets the radius, and the
   point above it, which makes the hole an ellipse with that semi-axis; of an
-  ellipse each sets the length of its axis and turns the ellipse. The dot of a straight side is hollow and sits in
+  ellipse each sets the length of its axis and turns the ellipse, and axes
+  left within a fiftieth of each other (or a pixel) when the drag
+  ends make the circle again. The dot of a straight side is hollow and sits in
   the middle of the side: drawn into the domain it makes the side a
   parabola, drawn out of it a reversed parabola, and a parabola whose dot is
   put back on the chord (to within a hundredth of its length) is the
@@ -564,7 +569,8 @@ control point or control vector with its coordinates.
     a patch with holes: the holes are sampled evenly in the parameter of
     their curves, whatever the setting above, with as many samples on every
     side of a hole. With the implicit local parameters the `s` of a hole is
-    then the angle around it itself; without, that angle is mapped
+    then the angle around it itself (around an ellipse: its eccentric
+    anomaly); without, that angle is mapped
     piecewise linearly between the samples, which leaves a faint crease in
     the patch on the ray from the hole through each sample.
   - *Holes* (`holePlacement`), for a patch with holes: *Fitted*, the
@@ -595,7 +601,7 @@ control point or control vector with its coordinates.
 - **Implicit local parameters** (*Parameters* in the Parameters tab: *Harmonic*,
   the default, or *Implicit*; `localParameters` of `patch.set`): instead of
   solving for `s` and `h` on the mesh of the domain, they are computed in
-  closed form from the distances of a point to the straight lines, parabolas
+  closed form from the distances of a point to the straight lines, parabolas,
   circles and ellipses of the simplified domain, which is then always used. These are
   P. Salvi's side-based parameters, from the same branch of his fork.
   *Distance* chooses how the distance from a parabolic side is measured —

@@ -123,7 +123,8 @@ void Multisided::examinedValues(const Examined& x) {
         "w: the weight of the curve as a share of all weights - of a piece of the\n"
         "perimeter 1 / (d of the curve before it * its d), of a hole 1 / (d (d + r))\n"
         "or 1 / d^2 (Hole weight).\n"
-        "h = 1 - (w of the first two rows); of a hole sqrt(1 - w of the hole).\n"
+        "h = 1 - (w of the first two rows); of a hole 1 - w of the hole (with the\n"
+        "weight 1 / d^2: the square root of that).\n"
         "(Before the deformation of the parameters, if there is one.)");
     if (ImGui::BeginTable("view", 3, flags)) {
       ImGui::TableSetupColumn("curve");
@@ -995,7 +996,7 @@ void Multisided::cornerControls() {
 }
 
 // The domain of a patch over the curved domain: its shape -- as generated, or
-// simplified to lines, parabolas and circles, which can be set by hand -- and
+// simplified to lines, parabolas, circles and ellipses, which can be set by hand -- and
 // how it is generated: the samples of the boundary, the mesh, the place of the
 // holes.  (The last two folded: the values are the library's own and seldom
 // need a change.)
@@ -1035,17 +1036,18 @@ void Multisided::domainTab() {
       changed = true;
     }
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("The domain made of straight lines, parabolas and circles in place of the curved one:\n"
-                          "a side of the perimeter becomes the straight line between its ends or, where it curves\n"
-                          "into the domain by enough, a parabolic arc; a hole becomes a circle. If these would\n"
-                          "cross each other the curved domain is kept, with a note.\n"
+    ImGui::SetItemTooltip("The domain made of straight lines, parabolas, circles and ellipses in place of the\n"
+                          "curved one: a side of the perimeter becomes the straight line between its ends or, where\n"
+                          "it curves into the domain by enough, a parabolic arc; a hole becomes a circle, or an\n"
+                          "ellipse if it is clearly longer than wide. If these would cross each other the curved\n"
+                          "domain is kept, with a note.\n"
                           "Implicit local parameters always use it.");
     // The simplified domain set by hand: the switch of the Domain window, where it is done.
     ImGui::BeginDisabled(!domainEditable());
     if (ImGui::Checkbox("Edit by hand", &editDomain_) && editDomain_) showDomain_ = true;
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("%s", domainEditable()
-                                    ? "Set the lines, parabolas and circles of the simplified domain by hand, in the Domain\n"
+                                    ? "Set the lines, parabolas, circles and ellipses of the simplified domain by hand, in the Domain\n"
                                       "window (\"Edit\" there is this switch): Shift-drag a handle. The curves then stay as\n"
                                       "set while the patch is edited; Reset fits them again."
                                     : "The simplified domain can be set by hand: switch on Simplified domain,\n"
@@ -1188,8 +1190,8 @@ void Multisided::parametersTab() {
                                                                     patch::Settings::LocalParameters::Implicit};
   changed |= combo("Parameters", settings_.localParameters, kKinds, kLocalParameterNames);
   ImGui::SetItemTooltip("Harmonic: s and h of every side solved for on the mesh of the domain (libcdgbs's own).\n"
-                        "Implicit: in closed form from the distances of a point to the straight lines, parabolas\n"
-                        "and circles of the simplified domain (P. Salvi's side-based parameters). They need a\n"
+                        "Implicit: in closed form from the distances of a point to the straight lines, parabolas,\n"
+                        "circles and ellipses of the simplified domain (P. Salvi's side-based parameters). They need a\n"
                         "perimeter of three sides or more and holes without corners; otherwise the harmonic\n"
                         "ones are used, with a note.");
   if (implied && section("Distances")) {
@@ -1321,7 +1323,7 @@ void Multisided::parametersTab() {
                             "(the other leg of a hairpin) then does not hold the lines of h back.\n"
                             "Pullback (the default): only for a side with an h-width below 1, all sides but its two\n"
                             "neighbours.\n"
-                            "By depth (\"M8\"): for every side, the sides more than two away around the perimeter;\n"
+                            "By depth (the repulsion of the sides in \"M8\" of the note): for every side, the sides more than two away around the perimeter;\n"
                             "nothing in a perimeter of five sides or fewer. Not for a long side between two short\n"
                             "ones: its h then reaches 1 a short way into the domain, and the patch loses its shape\n"
                             "there (DoubleVB, pd-pocket).");
@@ -1329,7 +1331,7 @@ void Multisided::parametersTab() {
         changed |= slider("Repulsion", settings_.implicitRepulsion, 0.0, patch::Settings::kMaxRepulsion);
         ImGui::SetItemTooltip("Far sides by depth: their distances are divided by 1 + repulsion * d / L, with d the\n"
                               "distance from the side and L the mean chord of its two neighbours.\n"
-                              "1 by default, 0: off. (This is not the drawback of the blend functions.)");
+                              "1 by default, 0: off.");
       } else {
         changed |= slider("Pullback", settings_.implicitPullback, kMinImplicitPullback, kMaxImplicitPullback);
         ImGui::SetItemTooltip("For a side with an h-width below 1: the sides beyond its two neighbours are taken to be\n"
@@ -1342,7 +1344,7 @@ void Multisided::parametersTab() {
                                                                                    patch::Settings::ImplicitHoleWeight::Square};
         changed |= combo("Hole weight", settings_.implicitHoleWeight, kHoleWeights, kHoleWeightNames);
         ImGui::SetItemTooltip("What a hole counts for in h, with d its distance.\n"
-                              "Partner (the default; \"M8\"): 1 / (d (d + r)), as if the hole had a neighbour at the\n"
+                              "Partner (the default; \"M6\" of the note, which its \"M8\" keeps): 1 / (d (d + r)), as if the hole had a neighbour at the\n"
                               "distance r beyond it, the way a side has its neighbours; h of the hole is 1 - its share\n"
                               "and starts linearly at its edge.\n"
                               "Square, root: 1 / d^2, and h of the hole the square root of 1 - its share (the former form).");
@@ -1841,9 +1843,10 @@ void Multisided::inspectTab() {
         changed |= scopeRow(kFieldNames[int(FieldType::ViewWeight)].label, inspector_.viewWeight,
                             "Implicit parameters: the weights that the h of the SELECTED side is formed from,\n"
                             "as shares of their sum: of a piece of the perimeter 1 / (d of the piece before\n"
-                            "it * its d) - the weight of the corner it starts at -, of a hole 1 / d^2, with\n"
-                            "the distances of the row above.\n"
-                            "h = 1 - (w of the side + w of the next piece); of a hole sqrt(1 - w of the hole).\n"
+                            "it * its d) - the weight of the corner it starts at -, of a hole 1 / (d (d + r))\n"
+                            "or 1 / d^2 (Hole weight, Parameters tab), with the distances of the row above.\n"
+                            "h = 1 - (w of the side + w of the next piece); of a hole 1 - w of the hole (with the\n"
+                            "weight 1 / d^2: the square root of that).\n"
                             "side, -1, +1, all: the curves, as in the row above.");
       }
       ImGui::EndTable();
@@ -2090,11 +2093,14 @@ void Multisided::domainWindow() {
     ImGui::Checkbox("Edit", &editDomain_);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("%s", domainEditable()
-                                    ? "Set the lines, parabolas and circles of the simplified domain by hand: Shift-drag a\n"
-                                      "handle. Squares are the corners, dots the middle control points of the sides (hollow:\n"
-                                      "a straight side, which becomes a parabola when its dot is drawn into the domain, and\n"
-                                      "straight again when the dot is put back on the chord), and a hole has its centre and\n"
-                                      "a point of its circle. A position that would not bound a domain is not taken.\n"
+                                    ? "Set the lines, parabolas, circles and ellipses of the simplified domain by hand:\n"
+                                      "Shift-drag a handle. Squares are the corners, dots the middle control points of the\n"
+                                      "sides (hollow: a straight side, which becomes a parabola when its dot is drawn into the\n"
+                                      "domain, and straight again when the dot is put back on the chord), and a hole has its\n"
+                                      "centre and the ends of its two axes: of a circle the point to its right sets the radius\n"
+                                      "and the point above it makes it an ellipse; of an ellipse each sets the length of its\n"
+                                      "axis and turns it, and axes left nearly equal make the circle again.\n"
+                                      "A position that would not bound a domain is not taken.\n"
                                       "The curves then stay as set while the patch is edited; Reset fits them again."
                                     : "The simplified domain can be set by hand: switch on Simplified domain (Domain tab)\n"
                                       "or the implicit parameters (Parameters tab) first.");
