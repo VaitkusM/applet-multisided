@@ -761,9 +761,8 @@ private:
       surf->implicit_reversed_band = std::clamp(settings.implicitSeamBand, Settings::kMinSeamBand, Settings::kMaxSeamBand);
       surf->implicit_reversed_delta_power = std::clamp(settings.implicitDeltaPower, Settings::kMinDeltaPower, Settings::kMaxDeltaPower);
       surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);
-      surf->implicit_far_sides = settings.implicitFarSides == Settings::ImplicitFarSides::Depth ? libcdgbs::SimpleDomain::FarSides::Depth
-                                                                                              : libcdgbs::SimpleDomain::FarSides::Pullback;
-      surf->implicit_repulsion = std::clamp(settings.implicitRepulsion, 0.0, Settings::kMaxRepulsion);
+      surf->implicit_far_sides = settings.implicitFarSides == Settings::ImplicitFarSides::M8 ? libcdgbs::SimpleDomain::FarSides::M8
+                                                                                           : libcdgbs::SimpleDomain::FarSides::Pullback;
       surf->implicit_hole_distance = settings.implicitHoleDistance == Settings::ImplicitHoleDistance::Euclidean
                                          ? libcdgbs::SimpleDomain::HoleDistance::Euclidean
                                      : settings.implicitHoleDistance == Settings::ImplicitHoleDistance::Algebraic

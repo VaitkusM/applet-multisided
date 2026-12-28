@@ -123,8 +123,7 @@ void checkEvaluation(const PatchModel& model, const Settings& settings, const Ev
   // pullback of the implicit parameters changes the h of the other sides along
   // a side, and with it how near: measured up to 1.6% on pd-pocket.mgbs with
   // the default of 2, against 0.3% without.)
-  const bool pulledBack = settings.localParameters == Settings::LocalParameters::Implicit &&
-                          (settings.implicitFarSides == Settings::ImplicitFarSides::Depth ? settings.implicitRepulsion > 0 : settings.implicitPullback > 0);
+  const bool pulledBack = settings.localParameters == Settings::LocalParameters::Implicit && settings.implicitPullback > 0;
   CHECK(offCurve < (settings.type == PatchType::TemplateGBS ? (pulledBack ? 2e-2 : 1e-2) : 1e-4) * size);
   for (const auto& curve : curves)
     for (std::size_t i = 0; i < curve.size(); i += 8) {
@@ -1428,7 +1427,7 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
   CHECK_FALSE(fresh(samples::load("cagd86.lop"), polygonal)->has(FieldId::Distance));
 }
 
-TEST_CASE("elliptic holes, the distance from a hole, the weight with a partner and the far sides by depth") {
+TEST_CASE("elliptic holes, the distance from a hole, the weight with a partner and the far sides of M8") {
   using Local = Settings::LocalParameters;
   using HoleDistance = Settings::ImplicitHoleDistance;
   using HoleWeight = Settings::ImplicitHoleWeight;
@@ -1441,7 +1440,6 @@ TEST_CASE("elliptic holes, the distance from a hole, the weight with a partner a
     CHECK(defaults.implicitHoleWeight == HoleWeight::Partner);
     CHECK(defaults.implicitHolePartner == 1.0);
     CHECK(defaults.implicitFarSides == FarSides::Pullback);
-    CHECK(defaults.implicitRepulsion == 1.0);
     CHECK(defaults.implicitPullback == 2.0);
   }
 
@@ -1634,99 +1632,87 @@ TEST_CASE("elliptic holes, the distance from a hole, the weight with a partner a
     }
   }
 
-  // The far sides by depth. DoubleVB has eight sides: for every side the three sides more
-  // than two away are nearer in its view by g = 1 + c d / L; the rest as they are.
+  // The far sides of "M8": the pullback as it is -- for the sides with an h-width below 1, by
+  // the same factor --, but for the sides more than two places away only. DoubleVB has eight
+  // sides, four of them narrowed.
   {
     const PatchModel model = samples::load("DoubleVB.gbs");
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     settings.localParameters = Local::Implicit;
-    settings.implicitFarSides = FarSides::Depth;
-    for (const HWidths widths : {HWidths::Off, HWidths::Automatic})
-      for (const double repulsion : {1.0, 2.5}) {
-        CAPTURE(int(widths));
-        CAPTURE(repulsion);
-        settings.hWidths = widths;
-        settings.implicitRepulsion = repulsion;
-        const auto e = fresh(model, settings);
-        REQUIRE(e->implicitParameters);
-        REQUIRE(e->implicitParameters->applied);
-        REQUIRE(e->simpleDomain);
-        checkEvaluation(model, settings, *e);
-        const int n = e->sides(0);
-        REQUIRE(n == 8);
-        std::vector<double> chord;
-        for (const auto& side : e->simpleDomain->sides) chord.push_back((side.points[2] - side.points[0]).norm());
-        std::vector<std::vector<double>> d;
-        for (int i = 0; i < n; ++i) d.push_back(e->field({FieldId::Distance, 0, i}));
-        double worst = 0, formed = 0;
-        std::size_t far = 0, near = 0, wrong = 0;
-        for (int i = 0; i < n; ++i) {
-          const double L = (chord[std::size_t((i + n - 1) % n)] + chord[std::size_t((i + 1) % n)]) / 2;
-          const auto view = e->implicitView(0, i);
-          const auto h = e->field({FieldId::H, 0, i});
-          std::vector<std::vector<double>> shares;
-          for (std::size_t k = 0; k < view.size(); ++k) {
-            shares.push_back(e->field({FieldId::ViewWeight, 0, i, 0, int(k)}));
-            const auto dv = e->field({FieldId::ViewDistance, 0, i, 0, int(k)});
-            const int ahead = (view[k].side - i + n) % n;
-            const bool isFar = std::min(ahead, n - ahead) > 2;
-            const bool whole = view[k].from == 0 && view[k].to == 1;
-            const auto& plain = d[std::size_t(view[k].side)];
-            if (isFar) {
-              ++far;
-              wrong += !whole;
-              for (std::size_t v = 0; v < dv.size(); ++v) {
-                const double g = 1 + repulsion * d[std::size_t(i)][v] / L;
-                worst = std::max(worst, std::abs(dv[v] * g - plain[v]) / (1e-300 + plain[v]));
-              }
-            } else if (whole) {
-              ++near;
-              wrong += dv != plain;
-            }
-          }
-          for (std::size_t v = 0; v < h.size(); ++v) formed = std::max(formed, std::abs(1 - (shares[0][v] + shares[1][v]) - h[v]));
-        }
-        CHECK(far == 8 * 3);
-        CHECK(near > 0);
-        CHECK(wrong == 0);
-        CHECK(worst < 1e-9);
-        CHECK(formed < 1e-9);
-      }
-    // It counts; without it (0) the patch is that of the pullback at 0; and each strength
-    // is read only with its own choice.
     settings.hWidths = HWidths::Automatic;
-    settings.implicitRepulsion = 1.0;
-    const auto depth = fresh(model, settings);
-    Settings none = settings, cut = settings, pulled = settings, other = settings;
-    none.implicitRepulsion = 0.0;
-    cut.implicitFarSides = FarSides::Pullback;
-    cut.implicitPullback = 0.0;
-    pulled.implicitFarSides = FarSides::Pullback;
-    other.implicitPullback = 7.0;
-    const auto n0 = fresh(model, none), c0 = fresh(model, cut), p = fresh(model, pulled);
-    CHECK(samples::distance(n0->surface.points, depth->surface.points) > 0);
-    CHECK(samples::distance(n0->surface.points, c0->surface.points) == 0);
-    CHECK(samples::distance(p->surface.points, depth->surface.points) > 0);
-    CHECK(samples::distance(p->surface.points, c0->surface.points) > 0);
-    CHECK(samples::distance(fresh(model, other)->surface.points, depth->surface.points) == 0);
-    pulled.implicitRepulsion = 7.0;
-    CHECK(samples::distance(fresh(model, pulled)->surface.points, p->surface.points) == 0);
-    // A perimeter of five sides or fewer has no far sides.
+    Settings m8Settings = settings;
+    m8Settings.implicitFarSides = FarSides::M8;
+    const auto pullback = fresh(model, settings), m8 = fresh(model, m8Settings);
+    REQUIRE(pullback->implicitParameters);
+    REQUIRE(m8->implicitParameters);
+    REQUIRE(pullback->implicitParameters->applied);
+    REQUIRE(m8->implicitParameters->applied);
+    checkEvaluation(model, m8Settings, *m8);
+    const int n = pullback->sides(0);
+    REQUIRE(n == 8);
+    REQUIRE(m8->hWidths == pullback->hWidths);
+    std::size_t narrowed = 0, pulled = 0, kept = 0, wrong = 0;
+    double worst = 0;
+    for (int i = 0; i < n; ++i) {
+      const bool narrow = pullback->hWidths[std::size_t(i)][0] < 1 || pullback->hWidths[std::size_t(i)][1] < 1;
+      narrowed += narrow;
+      const auto view = pullback->implicitView(0, i);
+      REQUIRE(m8->implicitView(0, i).size() == view.size());
+      const auto own = pullback->field({FieldId::Distance, 0, i});
+      for (std::size_t k = 0; k < view.size(); ++k) {
+        if (view[k].loop != 0) continue;
+        const auto plain = pullback->field({FieldId::Distance, 0, view[k].side});
+        const auto p = pullback->field({FieldId::ViewDistance, 0, i, 0, int(k)}), m = m8->field({FieldId::ViewDistance, 0, i, 0, int(k)});
+        const int ahead = (view[k].side - i + n) % n, away = std::min(ahead, n - ahead);
+        const bool whole = view[k].from == 0 && view[k].to == 1;
+        for (std::size_t v = 0; v < p.size(); ++v) {
+          if (!(own[v] > 0) || !(plain[v] > 0)) continue;
+          // Pullback: all but the side and its neighbours are nearer; M8: those more than
+          // two away, by the very same factor; a side two away is as it is with M8.
+          if (narrow && whole && away > 2) {
+            ++pulled;
+            wrong += !(p[v] < plain[v]);
+            worst = std::max(worst, std::abs(m[v] - p[v]) / plain[v]);
+          } else if (narrow && whole && away == 2) {
+            ++kept;
+            wrong += !(p[v] < plain[v]) || m[v] != plain[v];
+          } else if (whole) {
+            wrong += p[v] != plain[v] || m[v] != plain[v];
+          } else {
+            wrong += m[v] != p[v];  // (the pieces of the neighbours: never pulled back)
+          }
+        }
+      }
+    }
+    CHECK(narrowed == 4);
+    CHECK(pulled > 0);
+    CHECK(kept > 0);
+    CHECK(wrong == 0);
+    CHECK(worst == 0);
+    // Another patch than with the pullback's own far sides; the same without h-widths, and
+    // without a pullback.
+    CHECK(samples::distance(m8->surface.points, pullback->surface.points) > 0);
+    for (const bool noWidths : {true, false}) {
+      Settings a = settings, b = m8Settings;
+      if (noWidths) a.hWidths = b.hWidths = HWidths::Off;
+      else a.implicitPullback = b.implicitPullback = 0.0;
+      CHECK(samples::distance(fresh(model, a)->surface.points, fresh(model, b)->surface.points) == 0);
+    }
+    // A perimeter of five sides or fewer has no side more than two away: no pullback at all.
     {
       const PatchModel small = samples::load("patch-1.mgbs");
       Settings s = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
       s.localParameters = Local::Implicit;
-      s.implicitFarSides = FarSides::Depth;
-      s.hWidths = HWidths::Off;
+      s.implicitFarSides = FarSides::M8;
       const auto with = fresh(small, s);
       REQUIRE(with->sides(0) <= 5);
-      s.implicitRepulsion = 0.0;
+      s.implicitPullback = 0.0;
       CHECK(samples::distance(fresh(small, s)->surface.points, with->surface.points) == 0);
     }
     // Settings that are not numbers are refused.
-    for (int which = 0; which < 3; ++which) {
+    for (int which = 0; which < 2; ++which) {
       Settings bad = settings;
-      (which == 0 ? bad.implicitRepulsion : which == 1 ? bad.implicitHolePartner : bad.simpleDomainMinEllipse) = std::nan("");
+      (which == 0 ? bad.implicitHolePartner : bad.simpleDomainMinEllipse) = std::nan("");
       CHECK_THROWS_AS(fresh(model, bad), af::Error);
     }
   }

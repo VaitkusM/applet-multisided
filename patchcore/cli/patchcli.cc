@@ -108,12 +108,10 @@ const char* const kUsage =
     "  --seam-band <deg>    ... its distance sqrt(q^2 + delta^2) blended into q in a band of this\n"
     "                       angle next to the strip of the arc, 1 ... 90 (default 6)\n"
     "  --delta-power <p>    ... or (q^p + delta^p)^(1/p) instead: 2 (the note's), 4, 6 or 8\n"
-    "  --far-sides pullback|depth  with --implicit: the sides that count as nearer than they\n"
-    "                       are in h of a side: all but the neighbours, for the sides with an\n"
-    "                       h-width below 1 (by --pullback), or those more than two away, for\n"
-    "                       every side (by --repulsion) (default pullback)\n"
-    "  --pullback <x>       --far-sides pullback: 0 ... 10 (default 2)\n"
-    "  --repulsion <x>      --far-sides depth: 0 ... 10 (default 1)\n"
+    "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
+    "  --far-sides pullback|m8  ... which sides it takes as far: all but the two neighbours\n"
+    "                       of the side, or all but the two sides on either side of it\n"
+    "                       (default pullback)\n"
     "  --hole-distance euc|alg|grad|rad  with --implicit: the distance from a hole: Euclidean,\n"
     "                       algebraic, algebraic over its gradient, or simple radial\n"
     "                       (default rad)\n"
@@ -277,9 +275,9 @@ int run(int argc, char** argv) {
     else if (arg == "--min-ellipse") domain.simpleDomainMinEllipse = number(value(), arg, 0.0, patch::Settings::kMaxMinEllipse);
     else if (arg == "--far-sides") {
       const std::string which = value();
-      if (which != "pullback" && which != "depth") throw af::Error("--far-sides takes pullback or depth");
-      domain.implicitFarSides = which == "depth" ? patch::Settings::ImplicitFarSides::Depth : patch::Settings::ImplicitFarSides::Pullback;
-    } else if (arg == "--repulsion") domain.implicitRepulsion = number(value(), arg, 0.0, patch::Settings::kMaxRepulsion);
+      if (which != "pullback" && which != "m8") throw af::Error("--far-sides takes pullback or m8");
+      domain.implicitFarSides = which == "m8" ? patch::Settings::ImplicitFarSides::M8 : patch::Settings::ImplicitFarSides::Pullback;
+    }
     else if (arg == "--hole-distance") {
       const std::string which = value();
       if (which != "euc" && which != "alg" && which != "grad" && which != "rad") throw af::Error("--hole-distance takes euc, alg, grad or rad");
@@ -456,7 +454,6 @@ int run(int argc, char** argv) {
                                                     : patch::Settings::ImplicitDistance::Radial;
     settings.implicitPullback = pullback;
     settings.implicitFarSides = domain.implicitFarSides;
-    settings.implicitRepulsion = domain.implicitRepulsion;
     settings.implicitHoleDistance = domain.implicitHoleDistance;
     settings.implicitHoleWeight = domain.implicitHoleWeight;
     settings.implicitHolePartner = domain.implicitHolePartner;

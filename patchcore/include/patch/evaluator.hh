@@ -319,22 +319,14 @@ struct Settings {
   /// From 0 (1 / d^2 without the root) to 10.
   double implicitHolePartner = 1.0;
   static constexpr double kMaxHolePartner = 10.0;
-  /// Implicit parameters: which sides count as nearer than they are in h of
-  /// a side (libcdgbs::SimpleDomain::FarSides).  Pullback: only for a side
-  /// with an h-width below 1, all sides but its two neighbours, by
-  /// implicitPullback.  Depth (the repulsion of the sides in the note's "M8"): for every side, the sides more than
-  /// two away around the perimeter, their distances divided by
-  /// 1 + implicitRepulsion * d / L (d the distance from the side, L the mean
-  /// chord of its two neighbours); nothing in a perimeter of five sides or
-  /// fewer.  Depth is not the default: a long side between two short ones
-  /// has an L that is short for the depth of the domain, its h rises too
-  /// soon, and the patch loses its shape in the middle (DoubleVB.gbs,
-  /// pd-pocket.mgbs).
-  enum class ImplicitFarSides { Pullback, Depth };
+  /// Implicit parameters: which sides the pullback (implicitPullback) takes
+  /// as far (libcdgbs::SimpleDomain::FarSides).  Pullback: all but the side
+  /// and its two neighbours.  M8: all but the side and the two sides on
+  /// either side of it -- those more than two places away, as in the note's
+  /// "M8"; none in a perimeter of five sides or fewer.  The two differ in
+  /// this alone.
+  enum class ImplicitFarSides { Pullback, M8 };
   ImplicitFarSides implicitFarSides = ImplicitFarSides::Pullback;
-  /// From 0 (no side counts as nearer) to 10.
-  double implicitRepulsion = 1.0;
-  static constexpr double kMaxRepulsion = 10.0;
   /// Implicit parameters, the algebraic and the radial distance: what the
   /// distance from a REVERSED parabola (one that bulges out of the domain,
   /// see simpleDomainMinReverseBulge) is beyond an end of its arc
@@ -405,7 +397,7 @@ struct Settings {
   /// distance from the segment, with which the curvature of the patch jumps
   /// along the perpendiculars through the ends of the side.
   bool implicitSmoothLines = true;
-  /// Implicit parameters with ImplicitFarSides::Pullback, for sides with an h-width below 1: how much nearer
+  /// Implicit parameters, for sides with an h-width below 1: how much nearer
   /// the sides beyond the two neighbours are taken to be with the distance
   /// from the side, which makes its h reach 1 sooner
   /// (libcdgbs::SimpleDomain::ParameterOptions::pullback); 0: not at all.
@@ -715,8 +707,8 @@ struct FieldId {
     /// The distance from entry `column` of the side's view
     /// (Evaluation::implicitView): as Distance, but from a piece of a
     /// neighbouring side where an h-width of the side has cut it, and
-    /// shortened by the pullback or the repulsion (Settings::implicitFarSides)
-    /// for the sides that it acts on.  These are
+    /// shortened by the pullback for the sides that it acts on
+    /// (Settings::implicitFarSides).  These are
     /// the distances the side's h is formed from.
     ViewDistance,
     /// The weight of entry `column` of the side's view, as a share of the

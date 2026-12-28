@@ -256,7 +256,6 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
                 std::isnan(settings.implicitDeviationThreshold) ||
                 std::isnan(settings.implicitPullback) || std::isnan(settings.implicitFootSoftness) ||
                 std::isnan(settings.simpleDomainMinEllipse) || std::isnan(settings.implicitHolePartner) ||
-                std::isnan(settings.implicitRepulsion) ||
                 std::isnan(settings.holeFit.damping) || std::isnan(settings.holeFit.stepTolerance) ||
                 std::isnan(settings.holeFit.costTolerance) || std::isnan(settings.meshMinAngle) ||
                 std::isnan(settings.meshAreaFactor)))

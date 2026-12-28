@@ -290,7 +290,7 @@ control point or control vector with its coordinates.
   mixed with a parameter along the side itself, and with *s along side*
   taken through a function of one variable; see below); *d for h* (brown), the distances as the `h` of the selected side
   takes them: from the pieces its neighbours are cut into at its h-widths,
-  and for the far sides shortened by the repulsion or the pullback; *w for h* (green), the
+  and for the far sides shortened by the pullback; *w for h* (green), the
   weights of those curves as shares of their sum — of a piece of the
   perimeter `1 / (d of the piece before it * its d)`, of a hole
   `1 / (d (d + r))` or `1 / d^2` (*Hole weight*)
@@ -437,21 +437,17 @@ control point or control vector with its coordinates.
   (`implicitHolePartner`, 1) times the radius of the hole —, and `h` of the
   hole then starts linearly at its edge without the square root that
   *Square, root*, the former form with `1 / d^2`, needs for it.
-  *Far sides* (`implicitFarSides`) is which sides count as nearer than they
-  are in `h` of a side: *Pullback*, the default, is described below; *By
-  depth* does it for every side, with those more than two sides away around
-  the perimeter, by `1 + repulsion * d / L`, `L` the mean chord of the
-  side's two neighbours (*Repulsion*, `implicitRepulsion`, 1; nothing
-  changes in a perimeter of five sides or fewer), so that the far leg of a
-  hairpin does not hold the lines of `h` back. The weight with a partner and
-  the far sides by depth together are the "M8" of the note; the weight with
-  a partner alone is its "M6". *By depth* is
-  not the default: where a long side lies between two short ones `L` is
-  short for the depth of the domain, `h` of the side rises sooner (on
-  `DoubleVB.gbs` it passes 0.9 at 0.6 of the way across instead of 0.8), and
-  the patch loses its shape in the middle — `DoubleVB.gbs` and
-  `pd-pocket.mgbs` among the samples. `patchcli` has `--min-ellipse`, `--hole-distance`,
-  `--hole-weight`, `--hole-partner`, `--far-sides` and `--repulsion`. See
+  *Far sides* (`implicitFarSides`) is which sides the *Pullback* (below)
+  takes as far from a side: *Beyond neighbours*, the default, all but the
+  side and its two neighbours; *Beyond two (M8)*, all but the side and the
+  two sides on either side of it, as in "M8" of the note (none in a
+  perimeter of five sides or fewer). The two differ in this alone. (M8 as
+  the note has it pulls back for every side, with or without an h-width, and
+  compares with the whole neighbours; that made `h` of a long side between
+  two short ones rise too soon -- `DoubleVB.gbs`, `pd-pocket.mgbs` -- and is
+  not offered.) The weight with a partner is the note's "M6".
+  `patchcli` has `--min-ellipse`, `--hole-distance`,
+  `--hole-weight`, `--hole-partner` and `--far-sides`. See
   `doc/domain.md` and `doc/local-parameters.md` of libcdgbs.
 - **Reversed parabolas** (after the note *Fordított parabola élek*, v1.3,
   2026). For the implicit local parameters a parabola that bulges out of
@@ -615,8 +611,8 @@ control point or control vector with its coordinates.
   continuously differentiable; off, it is the Euclidean distance from the
   segment (that of the fork), with which the curvature of the patch jumps
   along the perpendiculars through the ends of every straight side.
-  *Pullback* (*Far sides*: *Pullback*) acts on sides
-  with an h-width below 1 only: the sides beyond the two neighbours count as
+  *Pullback* acts on sides
+  with an h-width below 1 only: the far sides (*Far sides*; by default those beyond the two neighbours) count as
   nearer the farther a point is from the side, so that its `h` reaches 1
   sooner (2 by default; 0: off). It has nothing to do with the *drawback* of the blend
   functions in libcdgbs. *Width fade* (`implicitCutFade`, off by default)

@@ -120,7 +120,7 @@ void Multisided::examinedValues(const Examined& x) {
     ImGui::SetItemTooltip(
         "The curves of the simplified domain as the h of the side selected in the\n"
         "Inspect tab takes them: its neighbours cut in two at its h-widths, the\n"
-        "far sides nearer by the repulsion or the pullback (Far sides).\n"
+        "far sides nearer by the pullback.\n"
         "d: the distance from the curve.\n"
         "w: the weight of the curve as a share of all weights - of a piece of the\n"
         "perimeter 1 / (d of the curve before it * its d), of a hole 1 / (d (d + r))\n"
@@ -1330,30 +1330,20 @@ void Multisided::parametersTab() {
   if (section("h: across the side")) {
     hWidthControls();
     if (implied) {
+      changed |= slider("Pullback", settings_.implicitPullback, kMinImplicitPullback, kMaxImplicitPullback);
+      ImGui::SetItemTooltip("For a side with an h-width below 1: the far sides are taken to be nearer the farther\n"
+                            "a point is from the side, so that its h reaches 1 sooner.\n"
+                            "2 by default, 0: off. No effect on sides whose h-widths are both 1.\n"
+                            "(This is not the drawback of the blend functions.)");
       static const std::vector<patch::Settings::ImplicitFarSides> kFarSides{patch::Settings::ImplicitFarSides::Pullback,
-                                                                            patch::Settings::ImplicitFarSides::Depth};
+                                                                            patch::Settings::ImplicitFarSides::M8};
       changed |= combo("Far sides", settings_.implicitFarSides, kFarSides, kFarSidesNames);
-      ImGui::SetItemTooltip("Which sides count as nearer than they are in h of a side, the more so the farther the\n"
-                            "point is from the side: a side that is far around the perimeter but near in the plane\n"
-                            "(the other leg of a hairpin) then does not hold the lines of h back.\n"
-                            "Pullback (the default): only for a side with an h-width below 1, all sides but its two\n"
-                            "neighbours.\n"
-                            "By depth (the repulsion of the sides in \"M8\" of the note): for every side, the sides more than two away around the perimeter;\n"
-                            "nothing in a perimeter of five sides or fewer. Not for a long side between two short\n"
-                            "ones: its h then rises too soon, and the patch loses its shape in the middle\n"
-                            "(DoubleVB, pd-pocket).");
-      if (settings_.implicitFarSides == patch::Settings::ImplicitFarSides::Depth) {
-        changed |= slider("Repulsion", settings_.implicitRepulsion, 0.0, patch::Settings::kMaxRepulsion);
-        ImGui::SetItemTooltip("Far sides by depth: their distances are divided by 1 + repulsion * d / L, with d the\n"
-                              "distance from the side and L the mean chord of its two neighbours.\n"
-                              "1 by default, 0: off.");
-      } else {
-        changed |= slider("Pullback", settings_.implicitPullback, kMinImplicitPullback, kMaxImplicitPullback);
-        ImGui::SetItemTooltip("For a side with an h-width below 1: the sides beyond its two neighbours are taken to be\n"
-                              "nearer the farther a point is from the side, so that its h reaches 1 sooner.\n"
-                              "2 by default, 0: off. No effect on sides whose h-widths are both 1.\n"
-                              "(This is not the drawback of the blend functions.)");
-      }
+      ImGui::SetItemTooltip("Which sides the pullback takes as far from a side:\n"
+                            "Beyond neighbours (the default): all but the side and its two neighbours.\n"
+                            "Beyond two (M8): all but the side and the two sides on either side of it - those more\n"
+                            "than two places away around the perimeter, as in \"M8\" of the note. None in a\n"
+                            "perimeter of five sides or fewer.\n"
+                            "The two differ in this alone.");
       if (model_.loops.size() > 1) {
         static const std::vector<patch::Settings::ImplicitHoleWeight> kHoleWeights{patch::Settings::ImplicitHoleWeight::Partner,
                                                                                    patch::Settings::ImplicitHoleWeight::Square};
@@ -1850,7 +1840,7 @@ void Multisided::inspectTab() {
         changed |= scopeRow(kFieldNames[int(FieldType::ViewDistance)].label, inspector_.viewDistance,
                             "Implicit parameters: the distances that the h of the SELECTED side is formed\n"
                             "from - as d-lines, but its neighbours are cut in two at its h-widths, and the\n"
-                            "far sides are nearer by the repulsion or the pullback.\n"
+                            "far sides are nearer by the pullback.\n"
                             "side: from the side itself; -1, +1: from the previous and from the next side -\n"
                             "where an h-width has cut it, from the piece next to the selected side, which\n"
                             "is the neighbour in the formula; all: from every curve, the far pieces and\n"

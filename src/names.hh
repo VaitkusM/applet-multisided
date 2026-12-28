@@ -208,8 +208,8 @@ inline constexpr std::array kHoleWeightNames{
     Name{"Square, root", "square"},
 };
 inline constexpr std::array kFarSidesNames{
-    Name{"Pullback", "pullback"},
-    Name{"By depth (M8)", "depth"},
+    Name{"Beyond neighbours", "pullback"},
+    Name{"Beyond two (M8)", "m8"},
 };
 inline constexpr std::array kReversedDistanceNames{
     Name{"Capped (note)", "capped"},
