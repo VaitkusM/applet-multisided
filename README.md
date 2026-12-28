@@ -758,9 +758,10 @@ control point or control vector with its coordinates.
   parameters are flattened and the measures mean nothing. `patch.info`
   reports the map shown (`distortionField`); `patch.field` also returns the
   vertices in the domain.
-  A **colour bar** at the left edge of the view gives the values of the
-  colours of whatever field is shown (*Colour bar*, View tab;
-  `style.set {colorBar}`).
+  A **colour bar** in the lower right corner of the view gives the values
+  of the colours of whatever field is shown (*Colour bar* and *Bar at*, View
+  tab: at the left or right edge, top, middle or bottom;
+  `style.set {colorBar, colorBarPlace}`).
   *Scale* (View tab; `Q`; `style.set {banding, bands}`) shows a curvature —
   or any field — in steps instead of a smooth colour map: *Quantized*, in
   *Steps* colours of the map, each for an equal part of the range, or
