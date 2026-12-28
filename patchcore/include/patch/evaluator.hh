@@ -467,8 +467,18 @@ struct Settings {
   /// implicitDeviationThreshold; the others keep the blended s).  Where tau
   /// is beyond [0, 1] s is clamped to it.  With implicitArcLength
   /// tau is taken by arc length; implicitFootSoftness and implicitBlendPower
-  /// are not used.
-  enum class ImplicitS { Blended, Foot, Confocal, ConfocalBezier, ConfocalShepard };
+  /// are not used.  Calibrated: the blended s with one of its distances
+  /// scaled by a factor c that is a function along the side,
+  ///     s = c d previous / (c d previous + d next),  c = c(tau),
+  /// tau the confocal parameter of the point and c(t) what makes the blended
+  /// s equal to t at the point t of the side: the parameter of the side on
+  /// the side, 0 and 1 on the neighbours (each reached with a slope),
+  /// strictly between them elsewhere.  On the parabolas that bulge into the
+  /// domain; straight sides and reversed parabolas keep the blended s
+  /// (Evaluation::ImplicitParameters::sideCalibrations says which).  Twice
+  /// continuously differentiable.  None of the values below is used by it;
+  /// implicitReparameterization applies as to any s.
+  enum class ImplicitS { Blended, Foot, Confocal, ConfocalBezier, ConfocalShepard, Calibrated };
   ImplicitS implicitS = ImplicitS::Blended;
   /// Implicit parameters: the s of every side of the perimeter, whatever
   /// implicitS is, re-parameterized through a function of one variable
@@ -923,6 +933,16 @@ struct Evaluation {
     /// (delta, in [0, 1)).  Those above Settings::implicitDeviationThreshold
     /// have the confocal parameter mixed in.  Empty otherwise.
     std::vector<double> sideDeviations;
+    /// With Settings::ImplicitS::Calibrated, per side of the perimeter:
+    /// whether it takes the calibrated form (a parabola that bulges into the
+    /// domain), and how far, at worst, its s is from the parameter of the
+    /// side on the side (what the spline of the factor leaves).  Empty
+    /// otherwise.
+    struct SideCalibration {
+      bool applied = false;
+      double residual = 0.0;
+    };
+    std::vector<SideCalibration> sideCalibrations;
     /// With Settings::implicitReparameterization, per side of the perimeter:
     /// whether its s is re-parameterized (not if it does not rise all along
     /// the side, or if the fit is not close), and how far, at worst, the

@@ -2253,3 +2253,103 @@ TEST_CASE("transfinite types at smooth corners: a patch or an error") {
   CHECK(patches + errors > 0);
   MESSAGE("pd-pocket.mgbs as transfinite patches: " << patches << " evaluated, " << errors << " refused");
 }
+
+TEST_CASE("the calibrated s: on the parabolas that bulge into the domain, with its calibrations told") {
+  using Local = Settings::LocalParameters;
+  using S = Settings::ImplicitS;
+  CHECK(Settings().implicitS == S::Blended);  // (the default is as before)
+  struct Example {
+    const char* file;
+    int calibrated;  // how many sides take the form
+  };
+  for (const Example& example : {Example{"DoubleVB.gbs", 4}, Example{"pd-pocket.mgbs", 1}, Example{"patch-1.mgbs", 0}, Example{"VShape_hole.mgbs", 1}}) {
+    INFO(std::string(example.file));
+    const PatchModel model = samples::load(example.file);
+    Settings blended = samples::settingsFor(PatchType::CurvedDomainGBS, 10);
+    blended.localParameters = Local::Implicit;
+    Settings calibrated = blended;
+    calibrated.implicitS = S::Calibrated;
+    const auto b = Evaluator().evaluate(model, blended), c = Evaluator().evaluate(model, calibrated);
+    REQUIRE(b->implicitParameters);
+    REQUIRE(c->implicitParameters);
+    REQUIRE(c->implicitParameters->applied);
+    REQUIRE(c->simpleDomain);
+    // Told only with this s; one entry per side of the perimeter; the parabolas that bulge in.
+    CHECK(b->implicitParameters->sideCalibrations.empty());
+    const auto& told = c->implicitParameters->sideCalibrations;
+    const auto& sides = c->simpleDomain->sides;
+    REQUIRE(told.size() == sides.size());
+    int taken = 0;
+    for (std::size_t i = 0; i < sides.size(); ++i) {
+      CAPTURE(i);
+      CHECK(told[i].applied == (sides[i].parabola && !sides[i].reversed));
+      if (!told[i].applied) {
+        CHECK(told[i].residual == 0.0);
+        continue;
+      }
+      ++taken;
+      CHECK(told[i].residual < 5e-3);
+    }
+    CHECK(taken == example.calibrated);
+    // One mesh; h is not touched; s of the calibrated sides is another, of the others the same.
+    REQUIRE(c->domain == b->domain);
+    af::Vec3 lo = b->surface.points.front(), hi = lo;
+    for (const af::Vec3& q : b->surface.points) {
+      lo = lo.cwiseMin(q);
+      hi = hi.cwiseMax(q);
+    }
+    const double size = (hi - lo).norm();
+    for (std::size_t i = 0; i < sides.size(); ++i) {
+      CAPTURE(i);
+      const FieldId h{FieldId::H, 0, int(i), 0, 0}, s{FieldId::S, 0, int(i), 0, 0};
+      {
+        // (On a calibrated side to the last bit or two only -- measured: 4e-16 at most -- although
+        // the library's h is the same exactly: its own test checks that.)
+        const std::vector<double> mine = c->field(h), theirs = b->field(h);
+        REQUIRE(mine.size() == theirs.size());
+        double off = 0.0;
+        for (std::size_t v = 0; v < mine.size(); ++v) off = std::max(off, std::abs(mine[v] - theirs[v]));
+        CAPTURE(off);
+        CHECK(off <= (told[i].applied ? 1e-12 : 0.0));
+      }
+      const std::vector<double> mine = c->field(s), theirs = b->field(s);
+      CHECK((mine != theirs) == told[i].applied);
+      for (const double value : mine) {
+        CHECK(value >= 0.0);
+        CHECK(value <= 1.0);
+      }
+    }
+    // The patch is another one exactly when a side is calibrated.  On the calibrated sides s is the
+    // parameter of the side, as with the Confocal s: there the two patches have the same boundary
+    // vertices (with the blended s a vertex of the boundary is at another place of the curve).
+    const double apart = samples::distance(c->surface.points, b->surface.points);
+    CHECK((apart > 1e-9 * size) == (taken > 0));
+    Settings confocal = blended;
+    confocal.implicitS = S::Confocal;
+    const auto f = Evaluator().evaluate(model, confocal);
+    REQUIRE(f->domain == c->domain);
+    for (std::size_t i = 0; i < sides.size() && i < c->outline.size(); ++i) {
+      if (!told[i].applied) continue;
+      CAPTURE(i);
+      double boundary = 0.0;
+      int found = 0;
+      // (Not its two ends, which belong to the neighbours as well.)
+      for (std::size_t k = 1; k + 1 < c->outline[i].size(); ++k)
+        for (std::size_t v = 0; v < c->domain.size(); ++v)
+          if ((c->domain[v] - c->outline[i][k]).norm() <= 1e-9 * (1 + c->outline[i][k].norm())) {
+            boundary = std::max(boundary, (c->surface.points[v] - f->surface.points[v]).norm());
+            ++found;
+          }
+      CHECK(found > 2);
+      CHECK(boundary <= 1e-9 * size);
+    }
+    // With a re-parameterization on top: the calibrated sides have their functions.
+    Settings ribbon = calibrated;
+    ribbon.implicitReparameterization = Settings::ImplicitReparameterization::Ribbon;
+    const auto r = Evaluator().evaluate(model, ribbon);
+    REQUIRE(r->implicitParameters);
+    REQUIRE(r->implicitParameters->sideSplines.size() == sides.size());
+    for (std::size_t i = 0; i < sides.size(); ++i)
+      if (told[i].applied) CHECK(r->implicitParameters->sideSplines[i].applied);
+  }
+}

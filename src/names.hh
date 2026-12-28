@@ -241,6 +241,7 @@ inline constexpr std::array kImplicitSNames{
     Name{"Confocal", "confocal"},
     Name{"Confocal (B\u00e9zier)", "confocalBezier"},
     Name{"Confocal (Shepard)", "confocalShepard"},
+    Name{"Calibrated", "calibrated"},
 };
 // What the implicit s of a side is re-parameterized to on the side itself.
 inline constexpr std::array kReparameterizationNames{

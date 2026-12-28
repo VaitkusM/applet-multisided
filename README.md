@@ -695,6 +695,22 @@ control point or control vector with its coordinates.
   and gives way more abruptly; above 1 the s-lines leave the side at right
   angles. *s by arc length* takes `tau` by arc length (off by default);
   softness and blend power are not used.
+  *Calibrated* (`implicitS: "calibrated"`) is the blended `s` with one of
+  its two distances scaled: `s = c d_prev / (c d_prev + d_next)`. The factor
+  `c` is a function along the side, taken at the confocal parameter of the
+  point, and is exactly what makes `s` the side's own parameter on the
+  side. It is 0 and 1 on the two neighbours, reached with a slope as the
+  blended `s` reaches them, and strictly between them elsewhere, with no
+  clamp and nothing to set. It is meant for a side that turns far (a U),
+  where both neighbours lie across the hollow and the blended `s` stalls:
+  that defect is the same at the point and on the side, and cancels. The
+  s-lines do not, as a rule, leave the side at right angles. Only the
+  parabolas that bulge into the domain take the form (the panel says which,
+  and how close `s` is to the parameter on them; `patch.info` gives
+  `implicitParameters.sideCalibrations`); straight sides and reversed
+  parabolas keep the blended `s`. It is twice continuously differentiable.
+  *s along side* applies to it as to any other `s`, and then also works on
+  a side whose blended `s` cannot be re-parameterized.
   *s along side* (`implicitReparameterization`, none by default)
   re-parameterizes the `s` of every side, whatever kind it is: `s` becomes
   `g(s)`, with `g` a cubic spline of one variable per side, fitted once for

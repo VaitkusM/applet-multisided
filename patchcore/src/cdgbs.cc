@@ -787,6 +787,8 @@ private:
                                           ? libcdgbs::SimpleDomain::SideParameter::ConfocalBezier
                                       : settings.implicitS == Settings::ImplicitS::ConfocalShepard
                                           ? libcdgbs::SimpleDomain::SideParameter::ConfocalShepard
+                                      : settings.implicitS == Settings::ImplicitS::Calibrated
+                                          ? libcdgbs::SimpleDomain::SideParameter::Calibrated
                                           : libcdgbs::SimpleDomain::SideParameter::Blended;
       surf->implicit_reparameterization =
           settings.implicitReparameterization == Settings::ImplicitReparameterization::Parabola
@@ -824,8 +826,11 @@ private:
       const bool confocalForm = settings.implicitS == Settings::ImplicitS::ConfocalBezier ||
                                 settings.implicitS == Settings::ImplicitS::ConfocalShepard;
       const bool splines = settings.implicitReparameterization != Settings::ImplicitReparameterization::None;
-      if (implicitParameters->applied && (confocalForm || splines)) {
+      const bool calibrated = settings.implicitS == Settings::ImplicitS::Calibrated;
+      if (implicitParameters->applied && (confocalForm || splines || calibrated)) {
         const auto options = surf->implicit_parameter_options();
+        if (calibrated)
+          for (const auto& c : options.side_calibration) implicitParameters->sideCalibrations.push_back({c.applied, c.residual});
         if (confocalForm) implicitParameters->sideDeviations = options.side_deviation;
         if (splines)
           for (const auto& spline : options.side_spline) implicitParameters->sideSplines.push_back({spline.applied, spline.residual});

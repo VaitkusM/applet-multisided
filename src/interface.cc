@@ -1379,7 +1379,8 @@ void Multisided::parametersTab() {
                                                                       patch::Settings::ImplicitS::Foot,
                                                                       patch::Settings::ImplicitS::Confocal,
                                                                       patch::Settings::ImplicitS::ConfocalBezier,
-                                                                      patch::Settings::ImplicitS::ConfocalShepard};
+                                                                      patch::Settings::ImplicitS::ConfocalShepard,
+                                                                      patch::Settings::ImplicitS::Calibrated};
     changed |= combo("s parameter", settings_.implicitS, kSParameters, kImplicitSNames);
     ImGui::SetItemTooltip("What s of a side of the perimeter is:\n"
                           "Blended: d of the previous side / (that + d of the next side). 0 and 1 on the two\n"
@@ -1401,7 +1402,29 @@ void Multisided::parametersTab() {
                           "0 on the previous side, the confocal parameter tau (as it is) on the side and 1 on the\n"
                           "next, by the distances from the three sides to the power -p (the exponent below). On\n"
                           "the side itself s is its parameter exactly. Only on the sides above the limit below,\n"
-                          "as for Confocal (B\u00e9zier); the others keep the blended s.");
+                          "as for Confocal (B\u00e9zier); the others keep the blended s.\n"
+                          "Calibrated: the blended s with one distance scaled, s = c d previous / (c d previous + d next).\n"
+                          "The factor c is a function along the side, taken at the confocal parameter of the\n"
+                          "point, and is what makes s the side's parameter on the side. 0 and 1 on the neighbours,\n"
+                          "each reached with a slope; no clamp, and nothing to set. For a side that turns far (a U),\n"
+                          "where the blended s stalls. On the parabolas that bulge into the domain; straight sides\n"
+                          "and reversed parabolas keep the blended s. Twice continuously differentiable.");
+    if (settings_.implicitS == patch::Settings::ImplicitS::Calibrated && evaluation_ && evaluation_->implicitParameters &&
+        !evaluation_->implicitParameters->sideCalibrations.empty() && shown_.implicitS == settings_.implicitS) {
+      // Which sides, and how close s is to the parameter on them.
+      std::string taken;
+      double residual = 0.0;
+      const auto& calibrations = evaluation_->implicitParameters->sideCalibrations;
+      for (std::size_t side = 0; side < calibrations.size(); ++side) {
+        if (!calibrations[side].applied) continue;
+        taken += (taken.empty() ? "" : ", ") + std::to_string(side);
+        residual = std::max(residual, calibrations[side].residual);
+      }
+      if (taken.empty()) ImGui::TextWrapped("Calibrated on no side: none is a parabola that bulges into the domain.");
+      else ImGui::TextWrapped("Calibrated on side %s, within %.4f.", taken.c_str(), residual);
+      ImGui::SetItemTooltip("The sides that take the form, and how far their s is, at worst, from the parameter\n"
+                            "of the side on the side itself. The others keep the blended s.");
+    }
     const bool bezierS = settings_.implicitS == patch::Settings::ImplicitS::ConfocalBezier;
     const bool shepardS = settings_.implicitS == patch::Settings::ImplicitS::ConfocalShepard;
     if (bezierS || shepardS) {
@@ -1441,7 +1464,7 @@ void Multisided::parametersTab() {
                               "abruptly. Above 1 the s-lines leave the side at right angles; with 1 the neighbours\n"
                               "turn them.");
       }
-    } else if (settings_.implicitS != patch::Settings::ImplicitS::Blended) {
+    } else if (settings_.implicitS != patch::Settings::ImplicitS::Blended && settings_.implicitS != patch::Settings::ImplicitS::Calibrated) {
       changed |= slider("Softness", settings_.implicitFootSoftness, kMinFootSoftness, kMaxFootSoftness);
       ImGui::SetItemTooltip("How softly the parameter along the side is kept within the side beyond its ends -\n"
                             "over a width of this times the distance from the side. 0 clamps it, which leaves a\n"

@@ -141,6 +141,8 @@ const char* const kUsage =
     "                       than this from the side's own parameter, 0 ... 1 (default 0.2;\n"
     "                       0: every side)\n"
     "  --shepard-power <p>  with --confocal-shepard-s: 0.5 ... 8 (default 2)\n"
+    "  --calibrated-s       ... or the blended s with one distance scaled by a factor along the side\n"
+    "                       that makes it the side's parameter on the side (the parabolas that bulge in)\n"
     "  --reparameterize parabola|arc|ribbon\n"
     "                       with --implicit: s of every side through a spline of one variable\n"
     "                       fitted so that on the side it is the parameter of the side's own\n"
@@ -238,7 +240,7 @@ int run(int argc, char** argv) {
   };
   int mergeContinuity = 1;
   bool compatibleTwists = false, compatibleDerivatives = false;
-  bool footS = false, confocalS = false, bezierS = false, shepardS = false;
+  bool footS = false, confocalS = false, bezierS = false, shepardS = false, calibratedS = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto value = [&]() -> std::string {
@@ -342,6 +344,7 @@ int run(int argc, char** argv) {
     else if (arg == "--confocal-s") confocalS = true;
     else if (arg == "--confocal-bezier-s") bezierS = true;
     else if (arg == "--confocal-shepard-s") shepardS = true;
+    else if (arg == "--calibrated-s") calibratedS = true;
     else if (arg == "--deviation-threshold") domain.implicitDeviationThreshold = number(value(), arg, 0.0, 1.0);
     else if (arg == "--reparameterize") {
       const std::string kind = value();
@@ -460,7 +463,8 @@ int run(int argc, char** argv) {
     settings.implicitShepardPower = domain.implicitShepardPower;
     settings.implicitReparameterization = domain.implicitReparameterization;
     settings.implicitDeviationThreshold = domain.implicitDeviationThreshold;
-    settings.implicitS = shepardS    ? patch::Settings::ImplicitS::ConfocalShepard
+    settings.implicitS = calibratedS ? patch::Settings::ImplicitS::Calibrated
+                         : shepardS  ? patch::Settings::ImplicitS::ConfocalShepard
                          : bezierS   ? patch::Settings::ImplicitS::ConfocalBezier
                          : confocalS ? patch::Settings::ImplicitS::Confocal
                          : footS   ? patch::Settings::ImplicitS::Foot
