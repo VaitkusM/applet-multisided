@@ -327,8 +327,9 @@ struct Settings {
   /// 1 + implicitRepulsion * d / L (d the distance from the side, L the mean
   /// chord of its two neighbours); nothing in a perimeter of five sides or
   /// fewer.  Depth is not the default: a long side between two short ones
-  /// has a small L, and its h then reaches 1 a short way into the domain
-  /// (DoubleVB.gbs, pd-pocket.mgbs).
+  /// has an L that is short for the depth of the domain, its h rises too
+  /// soon, and the patch loses its shape in the middle (DoubleVB.gbs,
+  /// pd-pocket.mgbs).
   enum class ImplicitFarSides { Pullback, Depth };
   ImplicitFarSides implicitFarSides = ImplicitFarSides::Pullback;
   /// From 0 (no side counts as nearer) to 10.

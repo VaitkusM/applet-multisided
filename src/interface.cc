@@ -1325,8 +1325,8 @@ void Multisided::parametersTab() {
                             "neighbours.\n"
                             "By depth (the repulsion of the sides in \"M8\" of the note): for every side, the sides more than two away around the perimeter;\n"
                             "nothing in a perimeter of five sides or fewer. Not for a long side between two short\n"
-                            "ones: its h then reaches 1 a short way into the domain, and the patch loses its shape\n"
-                            "there (DoubleVB, pd-pocket).");
+                            "ones: its h then rises too soon, and the patch loses its shape in the middle\n"
+                            "(DoubleVB, pd-pocket).");
       if (settings_.implicitFarSides == patch::Settings::ImplicitFarSides::Depth) {
         changed |= slider("Repulsion", settings_.implicitRepulsion, 0.0, patch::Settings::kMaxRepulsion);
         ImGui::SetItemTooltip("Far sides by depth: their distances are divided by 1 + repulsion * d / L, with d the\n"

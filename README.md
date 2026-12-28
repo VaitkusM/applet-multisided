@@ -447,9 +447,10 @@ control point or control vector with its coordinates.
   the far sides by depth together are the "M8" of the note; the weight with
   a partner alone is its "M6". *By depth* is
   not the default: where a long side lies between two short ones `L` is
-  small, `h` of the side reaches 1 a short way into the domain, and the
-  patch loses its shape in the middle — `DoubleVB.gbs` and `pd-pocket.mgbs`
-  among the samples. `patchcli` has `--min-ellipse`, `--hole-distance`,
+  short for the depth of the domain, `h` of the side rises sooner (on
+  `DoubleVB.gbs` it passes 0.9 at 0.6 of the way across instead of 0.8), and
+  the patch loses its shape in the middle — `DoubleVB.gbs` and
+  `pd-pocket.mgbs` among the samples. `patchcli` has `--min-ellipse`, `--hole-distance`,
   `--hole-weight`, `--hole-partner`, `--far-sides` and `--repulsion`. See
   `doc/domain.md` and `doc/local-parameters.md` of libcdgbs.
 - **Reversed parabolas** (after the note *Fordított parabola élek*, v1.3,
