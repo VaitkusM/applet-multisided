@@ -281,18 +281,19 @@ control point or control vector with its coordinates.
   deficiency is shown, its minimum and maximum are printed too. *Level surf.*
   lifts the domain by one of the shown fields (a level surface).
   With the implicit local parameters three more rows show what `s` and `h`
-  are formed from, measured the way *Distance* in the Parameters tab says:
+  are formed from, measured the way *Distance* and *Hole distance* in the Parameters tab say:
   *d-lines* (orange), the distance of a point from a side's curve in the
-  simplified domain — its straight line or parabola, a hole's circle —, for
+  simplified domain — its straight line or parabola, a hole's circle or ellipse —, for
   the selected side, its neighbours or all sides (`s` is the distance from
   the previous side over the sum of those from the previous and the next
   one — with the *s parameter* *Foot point* or one of the *Confocal* ones,
   mixed with a parameter along the side itself, and with *s along side*
   taken through a function of one variable; see below); *d for h* (brown), the distances as the `h` of the selected side
   takes them: from the pieces its neighbours are cut into at its h-widths,
-  and for the far sides shortened by the pullback; *w for h* (green), the
+  and for the far sides shortened by the repulsion or the pullback; *w for h* (green), the
   weights of those curves as shares of their sum — of a piece of the
-  perimeter `1 / (d of the piece before it * its d)`, of a hole `1 / d^2`
+  perimeter `1 / (d of the piece before it * its d)`, of a hole
+  `1 / (d (d + r))` or `1 / d^2` (*Hole weight*)
   —, from which `h = 1 - (w of the side + w of the next piece)`, for a hole
   `sqrt(1 - w of the hole)`. In these two rows the columns choose among the
   curves: the side itself, the previous and the next side — where an
@@ -399,15 +400,51 @@ control point or control vector with its coordinates.
   corners or, where it curves into the domain by enough, a parabolic arc
   between them; a side that curves OUT of the domain becomes a *reversed*
   parabola, one that has the domain in its hollow, unless it is very nearly
-  straight; every hole becomes a circle. The h-widths, the mesh, the
+  straight; every hole becomes a circle, or an ellipse (below). The h-widths, the mesh, the
   local parameters and the medial templates are those of the simplified
   domain, which the domain view shows. Where the straightened sides and
-  the circles would cross each other the curved domain is kept, with a note.
+  the circles and ellipses would cross each other the curved domain is kept, with a note.
   The construction is P. Salvi's (the `side-params` branch of
   [his fork of libcdgbs](https://github.com/salvipeter/libcdgbs)); see
   `doc/domain.md` of libcdgbs for the rules and the two places
-  where they differ from his. `patch.info` reports the lines, parabolas and
-  circles (`simplifiedDomain`).
+  where they differ from his. `patch.info` reports the lines, parabolas,
+  circles and ellipses (`simplifiedDomain`).
+- **Elliptic holes** (after the notes *Ellipszis lyukak*, v1.3 and v1.4,
+  and *A simple radial távolság*, v1.0, 2026). A hole of the simplified
+  domain becomes an ellipse instead of a circle if the ellipse that fits its
+  samples best — Fitzgibbon's direct least-squares fit — is far enough from
+  the circle: if its major axis differs from the diameter of the circle by
+  more than *Ellipse from* (Domain tab, *Simplified domain fit*, shown for
+  patches with holes; `simpleDomainMinEllipse`, 0.05 by default; 0: every
+  hole, 10: none). The samples of an elliptic hole are spread evenly in its
+  eccentric anomaly, and the `s` of the hole is the parameter of the
+  hyperbola through the point that has the foci of the ellipse — these leave
+  the ellipse at right angles, as the rays from the centre leave a circle.
+  Of the samples, the hole of `VShape_hole.mgbs` becomes an ellipse (semi-axes of
+  about 36 and 27 in the domain); the two of `threeloops.mlp` stay circles. For
+  the implicit local parameters (Parameters tab, shown for patches with
+  holes):
+  *Hole distance* (`implicitHoleDistance`) is *Euclidean*, *Algebraic*,
+  *Algebraic / gradient* or *Simple radial*, the default: the distance from
+  the osculating circle of the ellipse at the point where that hyperbola
+  meets it, in closed form and within a few percent of the Euclidean
+  distance (exactly the distance from the circle for a circular hole).
+  *Hole weight* (`implicitHoleWeight`) is what a hole counts for in `h`:
+  *Partner*, the default, gives it the weight `1 / (d (d + r))`, as if it
+  had a neighbour at the distance `r` beyond it — `r` is *Hole partner*
+  (`implicitHolePartner`, 1) times the radius of the hole —, and `h` of the
+  hole then starts linearly at its edge without the square root that
+  *Square, root*, the former form with `1 / d^2`, needs for it.
+  *Far sides* (`implicitFarSides`) is which sides count as nearer than they
+  are in `h` of a side: *By depth*, the default, for every side those more
+  than two sides away around the perimeter, by `1 + repulsion * d / L`
+  (*Repulsion*, `implicitRepulsion`, 1; nothing changes in a perimeter of
+  five sides or fewer), so that the far leg of a hairpin does not hold the
+  lines of `h` back; *Of cut sides* is the former *Pullback*, below. The
+  weight with a partner and the far sides by depth together are the "M8" of
+  the note. `patchcli` has `--min-ellipse`, `--hole-distance`,
+  `--hole-weight`, `--hole-partner`, `--far-sides` and `--repulsion`. See
+  `doc/domain.md` and `doc/local-parameters.md` of libcdgbs.
 - **Reversed parabolas** (after the note *Fordított parabola élek*, v1.3,
   2026). For the implicit local parameters a parabola that bulges out of
   the domain has a distance of its own, since the usual ones are not made
@@ -480,12 +517,14 @@ control point or control vector with its coordinates.
   chord, to become a reversed parabola; at 2 none does, as before there were
   any. See `doc/domain.md` and `doc/local-parameters.md` of libcdgbs.
 - **The simplified domain set by hand** (*Edit* in the Domain window, or *Edit by hand* in the Domain tab, while
-  the domain is the simplified one). The lines, parabolas and circles get
+  the domain is the simplified one). The lines, parabolas, circles and ellipses get
   handles in the domain view, and **Shift-drag** moves one (a plain drag
   moves the view, as before): squares are the corners of the perimeter —
   a corner takes the ends of both its sides along —, dots the middle control
-  points of the sides, and a hole has its centre and a point of its circle,
-  which sets the radius. The dot of a straight side is hollow and sits in
+  points of the sides, and a hole has its centre and the ends of its two
+  axes: of a circle the point to its right, which sets the radius, and the
+  point above it, which makes the hole an ellipse with that semi-axis; of an
+  ellipse each sets the length of its axis and turns the ellipse. The dot of a straight side is hollow and sits in
   the middle of the side: drawn into the domain it makes the side a
   parabola, drawn out of it a reversed parabola, and a parabola whose dot is
   put back on the chord (to within a hundredth of its length) is the
@@ -553,19 +592,19 @@ control point or control vector with its coordinates.
   the default, or *Implicit*; `localParameters` of `patch.set`): instead of
   solving for `s` and `h` on the mesh of the domain, they are computed in
   closed form from the distances of a point to the straight lines, parabolas
-  and circles of the simplified domain, which is then always used. These are
+  circles and ellipses of the simplified domain, which is then always used. These are
   P. Salvi's side-based parameters, from the same branch of his fork.
   *Distance* chooses how the distance from a parabolic side is measured —
   *Euclidean* (to the nearest point of the arc), *Algebraic* (the implicit
   equation of the parabola, scaled) or *Radial* (along a line towards the
-  centre of the arc's osculating circle; the default); circles have their
-  Euclidean distance. *Smooth line distance* (`implicitSmoothLines`, on by
+  centre of the arc's osculating circle; the default); holes have a distance
+  of their own (*Hole distance*, above). *Smooth line distance* (`implicitSmoothLines`, on by
   default) is for straight sides: the distance from the side's line,
   blended into the distance from its end beyond the end, which is twice
   continuously differentiable; off, it is the Euclidean distance from the
   segment (that of the fork), with which the curvature of the patch jumps
   along the perpendiculars through the ends of every straight side.
-  *Pullback* acts on sides
+  *Pullback* (with *Far sides*: *Of cut sides*) acts on sides
   with an h-width below 1 only: the sides beyond the two neighbours count as
   nearer the farther a point is from the side, so that its `h` reaches 1
   sooner (2 by default; 0: off). It has nothing to do with the *drawback* of the blend

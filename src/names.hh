@@ -195,6 +195,22 @@ inline constexpr std::array kImplicitDistanceNames{
     Name{"Algebraic", "algebraic"},
     Name{"Radial", "radial"},
 };
+// The distance of the implicit parameters from a hole, what a hole counts for
+// in h, and which sides count as nearer than they are.
+inline constexpr std::array kHoleDistanceNames{
+    Name{"Euclidean", "euclidean"},
+    Name{"Algebraic", "algebraic"},
+    Name{"Algebraic / gradient", "algebraicGradient"},
+    Name{"Simple radial", "radial"},
+};
+inline constexpr std::array kHoleWeightNames{
+    Name{"Partner (M8)", "partner"},
+    Name{"Square, root", "square"},
+};
+inline constexpr std::array kFarSidesNames{
+    Name{"By depth (M8)", "depth"},
+    Name{"Of cut sides", "cut"},
+};
 inline constexpr std::array kReversedDistanceNames{
     Name{"Capped (note)", "capped"},
     Name{"Straightened", "straightened"},

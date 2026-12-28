@@ -165,6 +165,14 @@ struct Settings {
   /// would have a zone node in the domain is pulled towards its chord until
   /// it has none: Evaluation::SimpleDomain::repairs.)
   double simpleDomainMinReverseBulge = 0.01;
+  /// Simplified domain: a hole becomes an ellipse instead of a circle if the
+  /// major axis of the ellipse that fits its samples best differs from the
+  /// diameter of its circle by more than this fraction
+  /// (libcdgbs::SimpleDomain::Options::min_ellipse).  0: every hole that has
+  /// such an ellipse.  From 0 to 10 (at 10 no hole does: one would have to
+  /// be eleven times as long as its circle is wide).
+  double simpleDomainMinEllipse = 0.05;
+  static constexpr double kMaxMinEllipse = 10.0;
   /// Simplified domain: how the parabola of a side is fitted
   /// (libcdgbs::SimpleDomain::Options::Fit).  Parameter: by least squares
   /// with the samples of the side at parameters given in advance, which
@@ -177,7 +185,7 @@ struct Settings {
   /// along it instead of at uniform parameters (`arc_length_samples`):
   /// evenly spaced in the domain, as the samples of the boundary are in 3D.
   bool simpleDomainArcSamples = false;
-  /// Simplified domain: its lines, parabolas and circles as set by hand, in
+  /// Simplified domain: its lines, parabolas, circles and ellipses as set by hand, in
   /// place of the fitted ones (libcdgbs::SimpleDomainGiven) -- in the
   /// coordinates of the domain, as Evaluation::simpleDomain reports the
   /// fitted ones, which is where an edit starts from.  It counts while the
@@ -192,7 +200,8 @@ struct Settings {
   /// the order of Evaluation::outline, with every side ending exactly where
   /// the next begins; the middle control point of a parabola on the
   /// domain's side of its chord (a side that would curve away from the
-  /// domain is a straight line, as in a fitted domain); radii above 0; and
+  /// domain is a straight line, as in a fitted domain); radii above 0 (the
+  /// other radius of a hole 0, for a circle, or more); and
   /// the curves must bound a valid domain (no crossings, the holes inside
   /// and apart).  Otherwise the evaluation fails and says why: the curved
   /// domain is not shown in its place.
@@ -204,8 +213,16 @@ struct Settings {
     };
     struct Hole {
       af::Vec2 center = af::Vec2::Zero();
+      /// Of a circle its radius; of an ellipse one of its semi-axes.
       double radius = 0.0;
-      bool operator==(const Hole& other) const { return center == other.center && radius == other.radius; }
+      /// Above 0 (and not `radius`): an ellipse, this its other semi-axis,
+      /// with the axis of `radius` at the angle `axisAngle` from the x axis
+      /// of the domain, in radians.  0: a circle.
+      double otherRadius = 0.0;
+      double axisAngle = 0.0;
+      bool operator==(const Hole& other) const {
+        return center == other.center && radius == other.radius && otherRadius == other.otherRadius && axisAngle == other.axisAngle;
+      }
     };
     std::vector<Side> sides;
     std::vector<Hole> holes;
@@ -275,10 +292,44 @@ struct Settings {
   enum class LocalParameters { Harmonic, Implicit };
   LocalParameters localParameters = LocalParameters::Harmonic;
   /// Implicit parameters: how the distance from a parabolic side is measured
-  /// (libcdgbs::SimpleDomain::Distance).  Circles have their Euclidean
-  /// distance; straight sides what implicitSmoothLines says.
+  /// (libcdgbs::SimpleDomain::Distance).  Holes have what
+  /// implicitHoleDistance says; straight sides what implicitSmoothLines says.
   enum class ImplicitDistance { Euclidean, Algebraic, Radial };
   ImplicitDistance implicitDistance = ImplicitDistance::Radial;
+  /// Implicit parameters: how the distance from a hole -- a circle or an
+  /// ellipse -- is measured (libcdgbs::SimpleDomain::HoleDistance).
+  /// Euclidean: from its nearest point.  Algebraic: its implicit equation,
+  /// scaled to about 1 at unit distance.  AlgebraicGradient: that equation
+  /// over the length of its gradient.  Radial: the "simple radial" distance,
+  /// from the osculating circle of the ellipse where the hyperbola through
+  /// the point that has its foci meets it -- in closed form, within a few
+  /// percent of the Euclidean one.  For a circle the first and the last are
+  /// the distance from the circle.
+  enum class ImplicitHoleDistance { Euclidean, Algebraic, AlgebraicGradient, Radial };
+  ImplicitHoleDistance implicitHoleDistance = ImplicitHoleDistance::Radial;
+  /// Implicit parameters: what a hole counts for in h, with d its distance
+  /// (libcdgbs::SimpleDomain::HoleWeight).  Partner: 1 / (d (d + r)), with
+  /// r = implicitHolePartner times the (mean) radius of the hole, and h of
+  /// the hole 1 - its share: the hole has a partner as a side has its
+  /// neighbour, and its h starts linearly.  Square: 1 / d^2, and h of the
+  /// hole the square root of 1 - its share (the former form).
+  enum class ImplicitHoleWeight { Partner, Square };
+  ImplicitHoleWeight implicitHoleWeight = ImplicitHoleWeight::Partner;
+  /// From 0 (1 / d^2 without the root) to 10.
+  double implicitHolePartner = 1.0;
+  static constexpr double kMaxHolePartner = 10.0;
+  /// Implicit parameters: which sides count as nearer than they are in h of
+  /// a side (libcdgbs::SimpleDomain::FarSides).  Depth: for every side, the
+  /// sides more than two away around the perimeter, their distances divided
+  /// by 1 + implicitRepulsion * d / L (d the distance from the side, L the
+  /// mean chord of its two neighbours); nothing in a perimeter of five sides
+  /// or fewer.  Cut: only for a side with an h-width below 1, all sides but
+  /// its two neighbours, by implicitPullback (the former form).
+  enum class ImplicitFarSides { Depth, Cut };
+  ImplicitFarSides implicitFarSides = ImplicitFarSides::Depth;
+  /// From 0 (no side counts as nearer) to 10.
+  double implicitRepulsion = 1.0;
+  static constexpr double kMaxRepulsion = 10.0;
   /// Implicit parameters, the algebraic and the radial distance: what the
   /// distance from a REVERSED parabola (one that bulges out of the domain,
   /// see simpleDomainMinReverseBulge) is beyond an end of its arc
@@ -349,7 +400,7 @@ struct Settings {
   /// distance from the segment, with which the curvature of the patch jumps
   /// along the perpendiculars through the ends of the side.
   bool implicitSmoothLines = true;
-  /// Implicit parameters, for sides with an h-width below 1: how much nearer
+  /// Implicit parameters with ImplicitFarSides::Cut, for sides with an h-width below 1: how much nearer
   /// the sides beyond the two neighbours are taken to be with the distance
   /// from the side, which makes its h reach 1 sooner
   /// (libcdgbs::SimpleDomain::ParameterOptions::pullback); 0: not at all.
@@ -846,11 +897,16 @@ struct Evaluation {
     };
     std::vector<Repair> repairs;
     /// A hole, in the order of the loops; `clockwise`: the way its side(s)
-    /// run in the domain.
+    /// run in the domain.  A circle, or with `ellipse` an ellipse of the
+    /// semi-axes major >= minor, the major one at the angle axisAngle from
+    /// the x axis of the domain (radians); `radius` is then its mean radius.
+    /// For a circle major = minor = radius and axisAngle = 0.
     struct Circle {
       af::Vec2 center;
       double radius = 0;
       bool clockwise = false;
+      bool ellipse = false;
+      double major = 0, minor = 0, axisAngle = 0;
     };
     std::vector<Circle> holes;
   };

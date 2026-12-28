@@ -149,11 +149,12 @@ private:
   // What is drawn under the template, fainter, to compare it with.
   patch::Settings::TemplateOverlays overlays3d_, overlays2d_;  // on the surface, in the domain
   bool showDomainMesh_ = false;      // the triangles of the domain, as wireframe
-  // The simplified domain edited by hand ("Edit" in the Domain window): its lines, parabolas
-  // and circles have handles there, which Shift-drag moves (Settings::simpleDomainShape).
+  // The simplified domain edited by hand ("Edit" in the Domain window): its lines, parabolas,
+  // circles and ellipses have handles there, which Shift-drag moves (Settings::simpleDomainShape).
   bool editDomain_ = false;
   struct DomainHandle {
-    enum class Kind { Corner, Middle, Center, Radius } kind = Kind::Corner;
+    // (Radius, OtherRadius: the ends of the two axes of a hole.)
+    enum class Kind { Corner, Middle, Center, Radius, OtherRadius } kind = Kind::Corner;
     std::size_t index = 0;           // the side that begins at the corner; the side; the hole
     af::Vec2 at = af::Vec2::Zero();  // in the domain
     bool straight = false;           // Middle: of a side that is a straight line
@@ -250,12 +251,26 @@ private:
   patch::Settings::SimpleDomainShape domainShape() const {
     patch::Settings::SimpleDomainShape shape;
     for (const auto& side : evaluation_->simpleDomain->sides) shape.sides.push_back({side.parabola, side.points});
-    for (const auto& hole : evaluation_->simpleDomain->holes) shape.holes.push_back({hole.center, hole.radius});
+    shape.holes = domainHoles();
     return shape;
   }
+  // The holes of that: as they were set by hand, if they were -- an ellipse then keeps the
+  // axis that `radius` is of, which need not be its major one, so that a handle that is
+  // dragged past the length of the other axis stays the handle of its own --, else the
+  // fitted ones.
+  std::vector<patch::Settings::SimpleDomainShape::Hole> domainHoles() const {
+    const auto& fitted = evaluation_->simpleDomain->holes;
+    if (shown_.simpleDomainShape && shown_.simpleDomainShape->holes.size() == fitted.size()) return shown_.simpleDomainShape->holes;
+    std::vector<patch::Settings::SimpleDomainShape::Hole> holes;
+    for (const auto& hole : fitted)
+      holes.push_back({hole.center, hole.ellipse ? hole.major : hole.radius, hole.ellipse ? hole.minor : 0.0, hole.ellipse ? hole.axisAngle : 0.0});
+    return holes;
+  }
+  // (A hole set as a circle: no other radius, or the same one.)
+  static bool isCircle(const patch::Settings::SimpleDomainShape::Hole& hole) { return !(hole.otherRadius > 0) || hole.otherRadius == hole.radius; }
   // The handles of those curves: per side of the perimeter the corner it begins at and its
   // middle control point (of a straight side: the middle of the side), per hole the centre
-  // and a point of the circle.
+  // and the ends of its two axes (of a circle: the points to its right and above it).
   std::vector<DomainHandle> domainHandles() const {
     std::vector<DomainHandle> handles;
     if (!domainEditable()) return handles;
@@ -268,14 +283,21 @@ private:
     }
     for (std::size_t k = 0; k < shape.holes.size(); ++k) {
       handles.push_back({DomainHandle::Kind::Center, k, shape.holes[k].center, false});
-      handles.push_back({DomainHandle::Kind::Radius, k, af::Vec2(shape.holes[k].center + af::Vec2(shape.holes[k].radius, 0.0)), false});
+      const auto& hole = shape.holes[k];
+      const bool circle = isCircle(hole);
+      const double angle = circle ? 0.0 : hole.axisAngle, other = circle ? hole.radius : hole.otherRadius;
+      const af::Vec2 axis(std::cos(angle), std::sin(angle));
+      handles.push_back({DomainHandle::Kind::Radius, k, af::Vec2(hole.center + hole.radius * axis), false});
+      handles.push_back({DomainHandle::Kind::OtherRadius, k, af::Vec2(hole.center + other * af::Vec2(-axis.y(), axis.x())), false});
     }
     return handles;
   }
   // Move one of them to `to` and evaluate the patch (`quick`: coarsely, as a step of a drag).
   // A corner takes the ends of its two sides along.  The middle point of a side makes it a
   // parabola -- on the far side of the chord from the domain a reversed one -- and the
-  // straight line where it is on the chord.
+  // straight line where it is on the chord.  The first handle of the radius of a circle sets
+  // its radius; the second one makes the hole an ellipse, with that semi-axis towards the
+  // handle.  The two of an ellipse each set the length of their axis, and turn the ellipse.
   // False, with the domain as it was and the reason in error_, if the curves would not bound
   // a domain.
   bool moveDomainHandle(DomainHandle::Kind kind, std::size_t index, const af::Vec2& to, bool quick) {
@@ -317,9 +339,29 @@ private:
         break;
       case DomainHandle::Kind::Radius: {
         if (index >= shape.holes.size()) return false;
-        const double radius = (to - shape.holes[index].center).norm();
+        auto& hole = shape.holes[index];
+        const af::Vec2 arm = to - hole.center;
+        const double radius = arm.norm();
         if (!(radius > 0)) return false;
-        shape.holes[index].radius = radius;
+        if (isCircle(hole)) {
+          // (A circle stays one, whatever it was given as.)
+          hole.otherRadius = 0.0;
+          hole.axisAngle = 0.0;
+        } else {
+          hole.axisAngle = std::atan2(arm.y(), arm.x());
+        }
+        hole.radius = radius;
+        break;
+      }
+      case DomainHandle::Kind::OtherRadius: {
+        if (index >= shape.holes.size()) return false;
+        auto& hole = shape.holes[index];
+        const af::Vec2 arm = to - hole.center;
+        const double radius = arm.norm();
+        if (!(radius > 0)) return false;
+        // (The axis of `radius` is a quarter turn before this one.)
+        hole.axisAngle = std::atan2(-arm.x(), arm.y());
+        hole.otherRadius = radius;
         break;
       }
     }
@@ -549,7 +591,8 @@ private:
         !evaluation_->simpleDomain->repairs.empty()) {
       patch::Settings::SimpleDomainShape repaired;
       for (const auto& side : evaluation_->simpleDomain->sides) repaired.sides.push_back({side.parabola, side.points});
-      for (const auto& hole : evaluation_->simpleDomain->holes) repaired.holes.push_back({hole.center, hole.radius});
+      // (The holes are never repaired: as they were set.)
+      repaired.holes = settings_.simpleDomainShape->holes;
       settings_.simpleDomainShape = std::move(repaired);
     }
     shown_ = settings_;

@@ -247,7 +247,7 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
     bool finite = true;
     for (const auto& side : settings.simpleDomainShape->sides)
       for (const af::Vec2& point : side.points) finite = finite && point.allFinite();
-    for (const auto& hole : settings.simpleDomainShape->holes) finite = finite && hole.center.allFinite() && std::isfinite(hole.radius);
+    for (const auto& hole : settings.simpleDomainShape->holes) finite = finite && hole.center.allFinite() && std::isfinite(hole.radius) && std::isfinite(hole.otherRadius) && std::isfinite(hole.axisAngle);
     if (!finite) throw af::Error("the simplified domain given is not finite");
   }
   if (cdgbs && (std::isnan(settings.simpleDomainMinBulge) || std::isnan(settings.simpleDomainMinReverseBulge) || std::isnan(settings.implicitSeamBand) || std::isnan(settings.implicitReversedReach) || std::isnan(settings.holeScale) ||
@@ -255,6 +255,8 @@ std::shared_ptr<const Evaluation> Evaluator::evaluate(const PatchModel& model, c
                 std::isnan(settings.implicitCutFade) ||
                 std::isnan(settings.implicitDeviationThreshold) ||
                 std::isnan(settings.implicitPullback) || std::isnan(settings.implicitFootSoftness) ||
+                std::isnan(settings.simpleDomainMinEllipse) || std::isnan(settings.implicitHolePartner) ||
+                std::isnan(settings.implicitRepulsion) ||
                 std::isnan(settings.holeFit.damping) || std::isnan(settings.holeFit.stepTolerance) ||
                 std::isnan(settings.holeFit.costTolerance) || std::isnan(settings.meshMinAngle) ||
                 std::isnan(settings.meshAreaFactor)))

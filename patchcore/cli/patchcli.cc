@@ -63,12 +63,15 @@ const char* const kUsage =
     "                       regular (a regular polygon); a polygon needs three sides or\n"
     "                       more and no holes\n"
     "  --simple-domain      the patches over the curved domain: the simplified domain, of\n"
-    "                       straight lines, parabolas and circles\n"
+    "                       straight lines, parabolas and circles or ellipses\n"
 
     "  --min-bulge <x>      with --simple-domain or --implicit: a side becomes a parabola if\n"
     "                       it curves in by this fraction of its chord, 0 ... 2 (default 0.1)\n"
     "  --min-reverse-bulge <x>  ... and a reversed parabola if it curves out of the domain\n"
     "                       by this fraction, 0 ... 2 (default 0.01)\n"
+    "  --min-ellipse <x>    ... and a hole an ellipse instead of a circle if the major axis of\n"
+    "                       its best ellipse differs from the diameter of its circle by more\n"
+    "                       than this fraction, 0 ... 10 (default 0.05)\n"
     "  --no-arclength       the patches over the curved domain: the samples of the boundary\n"
     "                       by the parameter of the curves (default: by arc length)\n"
     "  --uniform-holes      ... the holes sampled by the parameter of their curves, as many\n"
@@ -105,7 +108,20 @@ const char* const kUsage =
     "  --seam-band <deg>    ... its distance sqrt(q^2 + delta^2) blended into q in a band of this\n"
     "                       angle next to the strip of the arc, 1 ... 90 (default 6)\n"
     "  --delta-power <p>    ... or (q^p + delta^p)^(1/p) instead: 2 (the note's), 4, 6 or 8\n"
-    "  --pullback <x>       with --implicit and h-widths: 0 ... 10 (default 2)\n"
+    "  --far-sides depth|cut  with --implicit: the sides that count as nearer than they are\n"
+    "                       in h of a side: those more than two away, for every side (by\n"
+    "                       --repulsion), or all but the neighbours, for the sides with an\n"
+    "                       h-width below 1 (by --pullback) (default depth)\n"
+    "  --repulsion <x>      --far-sides depth: 0 ... 10 (default 1)\n"
+    "  --pullback <x>       --far-sides cut: 0 ... 10 (default 2)\n"
+    "  --hole-distance euc|alg|grad|rad  with --implicit: the distance from a hole: Euclidean,\n"
+    "                       algebraic, algebraic over its gradient, or simple radial\n"
+    "                       (default rad)\n"
+    "  --hole-weight partner|square  with --implicit: what a hole counts for in h:\n"
+    "                       1 / (d (d + r)), or 1 / d^2 with the root of h of the hole\n"
+    "                       (default partner)\n"
+    "  --hole-partner <x>   that r as a multiple of the radius of the hole, 0 ... 10\n"
+    "                       (default 1)\n"
     "  --cut-fade <x>       with --implicit: the h-widths taken up gradually between 1 and\n"
     "                       1 - x, 0 ... 1 (default 0: off)\n"
     "  --angle-corners      with --implicit: in h, a corner of the perimeter counts by the angle\n"
@@ -258,6 +274,24 @@ int run(int argc, char** argv) {
     else if (arg == "--implicit") implicit = value();
     else if (arg == "--min-bulge") domain.simpleDomainMinBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
     else if (arg == "--min-reverse-bulge") domain.simpleDomainMinReverseBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
+    else if (arg == "--min-ellipse") domain.simpleDomainMinEllipse = number(value(), arg, 0.0, patch::Settings::kMaxMinEllipse);
+    else if (arg == "--far-sides") {
+      const std::string which = value();
+      if (which != "depth" && which != "cut") throw af::Error("--far-sides takes depth or cut");
+      domain.implicitFarSides = which == "cut" ? patch::Settings::ImplicitFarSides::Cut : patch::Settings::ImplicitFarSides::Depth;
+    } else if (arg == "--repulsion") domain.implicitRepulsion = number(value(), arg, 0.0, patch::Settings::kMaxRepulsion);
+    else if (arg == "--hole-distance") {
+      const std::string which = value();
+      if (which != "euc" && which != "alg" && which != "grad" && which != "rad") throw af::Error("--hole-distance takes euc, alg, grad or rad");
+      domain.implicitHoleDistance = which == "euc"    ? patch::Settings::ImplicitHoleDistance::Euclidean
+                                    : which == "alg"  ? patch::Settings::ImplicitHoleDistance::Algebraic
+                                    : which == "grad" ? patch::Settings::ImplicitHoleDistance::AlgebraicGradient
+                                                      : patch::Settings::ImplicitHoleDistance::Radial;
+    } else if (arg == "--hole-weight") {
+      const std::string which = value();
+      if (which != "partner" && which != "square") throw af::Error("--hole-weight takes partner or square");
+      domain.implicitHoleWeight = which == "square" ? patch::Settings::ImplicitHoleWeight::Square : patch::Settings::ImplicitHoleWeight::Partner;
+    } else if (arg == "--hole-partner") domain.implicitHolePartner = number(value(), arg, 0.0, patch::Settings::kMaxHolePartner);
     else if (arg == "--no-arclength") domain.arcLengthSampling = false;
     else if (arg == "--uniform-holes") domain.uniformHoleSampling = true;
     else if (arg == "--holes") {
@@ -402,6 +436,7 @@ int run(int argc, char** argv) {
   settings.domainShape = domainShape;
   settings.simpleDomainMinBulge = domain.simpleDomainMinBulge;
   settings.simpleDomainMinReverseBulge = domain.simpleDomainMinReverseBulge;
+  settings.simpleDomainMinEllipse = domain.simpleDomainMinEllipse;
   // (With the simplified domain alone as well: it says whether zone nodes are repaired.)
   settings.implicitReversedOverlap = domain.implicitReversedOverlap;
   settings.simpleDomainFit = domain.simpleDomainFit;
@@ -420,6 +455,11 @@ int run(int argc, char** argv) {
                                 : implicit == "alg" ? patch::Settings::ImplicitDistance::Algebraic
                                                     : patch::Settings::ImplicitDistance::Radial;
     settings.implicitPullback = pullback;
+    settings.implicitFarSides = domain.implicitFarSides;
+    settings.implicitRepulsion = domain.implicitRepulsion;
+    settings.implicitHoleDistance = domain.implicitHoleDistance;
+    settings.implicitHoleWeight = domain.implicitHoleWeight;
+    settings.implicitHolePartner = domain.implicitHolePartner;
     settings.implicitShepardPower = domain.implicitShepardPower;
     settings.implicitReparameterization = domain.implicitReparameterization;
     settings.implicitDeviationThreshold = domain.implicitDeviationThreshold;
@@ -510,8 +550,11 @@ int run(int argc, char** argv) {
   if (const auto& simple = evaluation->simpleDomain) {
     if (simple->applied) {
       const auto parabolas = std::count_if(simple->sides.begin(), simple->sides.end(), [](const auto& side) { return side.parabola; });
-      std::printf("simplified %zu lines, %zu parabolas, %zu circles\n", simple->sides.size() - std::size_t(parabolas),
-                  std::size_t(parabolas), simple->holes.size());
+      const auto ellipses = std::count_if(simple->holes.begin(), simple->holes.end(), [](const auto& hole) { return hole.ellipse; });
+      std::printf("simplified %zu lines, %zu parabolas, %zu circles", simple->sides.size() - std::size_t(parabolas),
+                  std::size_t(parabolas), simple->holes.size() - std::size_t(ellipses));
+      if (ellipses > 0) std::printf(", %zu ellipses", std::size_t(ellipses));
+      std::printf("\n");
     } else {
       std::printf("simplified no\n");
     }

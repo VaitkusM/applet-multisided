@@ -341,6 +341,7 @@ struct Input {
                                                                                   : SurfGBS::CURVED;
     params.simple_domain_min_bulge = std::clamp(settings.simpleDomainMinBulge, 0.0, Settings::kMaxMinBulge);
     params.simple_domain_min_reverse_bulge = std::clamp(settings.simpleDomainMinReverseBulge, 0.0, Settings::kMaxMinBulge);
+    params.simple_domain_min_ellipse = std::clamp(settings.simpleDomainMinEllipse, 0.0, Settings::kMaxMinEllipse);
     params.simple_domain_fit = settings.simpleDomainFit == Settings::ParabolaFit::Distance
                                    ? libcdgbs::SimpleDomain::Options::Fit::Distance
                                    : libcdgbs::SimpleDomain::Options::Fit::Parameter;
@@ -693,7 +694,7 @@ private:
           for (std::size_t k = 0; k < 3; ++k) copy.points[k] = Eigen::Vector3d(side.points[k].x(), side.points[k].y(), 0.0);
         }
         for (const auto& hole : settings.simpleDomainShape->holes)
-          given.holes.push_back({Eigen::Vector3d(hole.center.x(), hole.center.y(), 0.0), hole.radius});
+          given.holes.push_back({Eigen::Vector3d(hole.center.x(), hole.center.y(), 0.0), hole.radius, hole.otherRadius, hole.axisAngle});
         surf->simple_domain_given = std::move(given);
       }
       // (Before the domain is simplified: with the overlap of the note, zone nodes are repaired
@@ -717,7 +718,8 @@ private:
           copy.reversed = side.reversed(surf->simple_domain_shape.perimeter_inward);
         }
         for (const auto& hole : surf->simple_domain_shape.holes)
-          simple->holes.push_back({af::Vec2(hole.center.x(), hole.center.y()), hole.radius, hole.turn < 0});
+          simple->holes.push_back({af::Vec2(hole.center.x(), hole.center.y()), hole.radius, hole.turn < 0, hole.ellipse, hole.semiMajor(),
+                                   hole.semiMinor(), hole.axisAngle()});
         for (const auto& repair : surf->simple_domain_shape.repairs)
           simple->repairs.push_back({repair.side, repair.lambda, repair.behind_normal, repair.zone_node});
       }
@@ -759,6 +761,20 @@ private:
       surf->implicit_reversed_band = std::clamp(settings.implicitSeamBand, Settings::kMinSeamBand, Settings::kMaxSeamBand);
       surf->implicit_reversed_delta_power = std::clamp(settings.implicitDeltaPower, Settings::kMinDeltaPower, Settings::kMaxDeltaPower);
       surf->implicit_pullback = std::clamp(settings.implicitPullback, 0.0, 10.0);
+      surf->implicit_far_sides = settings.implicitFarSides == Settings::ImplicitFarSides::Cut ? libcdgbs::SimpleDomain::FarSides::Cut
+                                                                                            : libcdgbs::SimpleDomain::FarSides::Depth;
+      surf->implicit_repulsion = std::clamp(settings.implicitRepulsion, 0.0, Settings::kMaxRepulsion);
+      surf->implicit_hole_distance = settings.implicitHoleDistance == Settings::ImplicitHoleDistance::Euclidean
+                                         ? libcdgbs::SimpleDomain::HoleDistance::Euclidean
+                                     : settings.implicitHoleDistance == Settings::ImplicitHoleDistance::Algebraic
+                                         ? libcdgbs::SimpleDomain::HoleDistance::Algebraic
+                                     : settings.implicitHoleDistance == Settings::ImplicitHoleDistance::AlgebraicGradient
+                                         ? libcdgbs::SimpleDomain::HoleDistance::AlgebraicGradient
+                                         : libcdgbs::SimpleDomain::HoleDistance::Radial;
+      surf->implicit_hole_weight = settings.implicitHoleWeight == Settings::ImplicitHoleWeight::Square
+                                       ? libcdgbs::SimpleDomain::HoleWeight::Square
+                                       : libcdgbs::SimpleDomain::HoleWeight::Partner;
+      surf->implicit_hole_partner = std::clamp(settings.implicitHolePartner, 0.0, Settings::kMaxHolePartner);
       surf->implicit_cut_fade = std::clamp(settings.implicitCutFade, 0.0, 1.0);
       surf->implicit_angle_weighted_corners = settings.implicitCornerAngles;
       surf->implicit_line_blend_order = std::clamp(settings.implicitLineOrder, 1, Settings::kMaxBlendOrder);

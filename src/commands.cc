@@ -180,12 +180,12 @@ Returns:
   hWidthAngle, hWidthRatio, baseRefinedMu, displacement: as patch.set takes them
   deformParameters, deformValue, deformPerSide: as patch.set takes them
   deformValues: list of numbers - the deformation in effect, per side; 0.5 is none
-  simpleDomain, localParameters, implicitDistance, implicitReversedDistance, implicitReversedReach, implicitReversedContinuation, implicitReversedCap, implicitReversedOverlap, implicitReversedSeam, implicitSeamBand, implicitDeltaPower, implicitSmoothLines, implicitPullback, implicitCutFade, implicitCornerAngles, implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, implicitShepardPower, implicitReparameterization, implicitDeviationThreshold, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
+  simpleDomain, localParameters, implicitDistance, implicitReversedDistance, implicitReversedReach, implicitReversedContinuation, implicitReversedCap, implicitReversedOverlap, implicitReversedSeam, implicitSeamBand, implicitDeltaPower, implicitSmoothLines, implicitFarSides, implicitRepulsion, implicitPullback, implicitHoleDistance, implicitHoleWeight, implicitHolePartner, implicitCutFade, implicitCornerAngles, implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder, implicitS, implicitFootSoftness, implicitArcLength, implicitBlendPower, implicitShepardPower, implicitReparameterization, implicitDeviationThreshold, simpleDomainFit, simpleDomainArcSamples: as patch.set takes them
   implicitParameters: object - with localParameters "implicit" on a curved domain, else nothing: applied (true: the parameters are the implicit ones; false: the harmonic ones), problem (why, if they are the harmonic ones) and sideDeviations (with implicitS "confocalBezier" or "confocalShepard": per side of the perimeter, how far its blended s is from the side's own parameter on the side; the sides above implicitDeviationThreshold have the confocal parameter mixed in; empty otherwise) and sideSplines (with implicitReparameterization: per side of the perimeter, applied - whether its s is re-parameterized - and residual - how far the result is, at worst, from the parameter wanted at the samples of the side; empty otherwise)
-  simpleDomainMinBulge, simpleDomainMinReverseBulge, arcLengthSampling, uniformHoleSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
+  simpleDomainMinBulge, simpleDomainMinReverseBulge, simpleDomainMinEllipse, arcLengthSampling, uniformHoleSampling, holePlacement, holeScale, holeFit, meshMinAngle, meshAreaFactor: as patch.set takes them (how the curved domain is generated)
   domainShape: "curved", "polygonal" or "regular" - as patch.set takes it; domainShapeApplied: the shape the domain has ("curved" where no polygon could be made, domainShapeProblem then says why); domainPolygon: the corners of the polygon, [x, y] per side of the perimeter (corner k is where side k begins), empty for the curved domain
-  simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), given (true: its curves were set by hand, see patch.set's simpleDomainShape), sides (per side of the perimeter its type, "line" or "parabola", points: the two ends of the line or the three Bezier control points of the parabola, in the domain, and reversed: true for a parabola that bulges out of the domain), repairs (the reversed parabolas that were pulled towards their chords: side; lambda, the factor by which the arc's middle point keeps its distance from the middle of the chord; and the reason, behindNormal - the arc passed behind the normal at one of its own ends - or zoneNode - with implicitReversedOverlap "quarters", a zone node of its distance was in the domain; sides has them as repaired) and holes (per hole the center, the radius and whether it runs clockwise)
-  domainEdit: object - on (the simplified domain is being edited in the Domain window, patch.show) and handles: while it is, for each handle its kind ("corner": where a side of the perimeter begins; "middle": the middle control point of a side, or the middle of a straight one; "center" and "radius": the centre of a hole and a point of its circle), index (the side, or the hole), position ([x, y] in the domain) and pixel ([x, y] in the window, where Shift-drag takes it)
+  simplifiedDomain: object - with simpleDomain or implicit parameters on a curved domain, else nothing: applied (true: the domain is the simplified one; false: the curved one was kept), problem (why, if it was kept), given (true: its curves were set by hand, see patch.set's simpleDomainShape), sides (per side of the perimeter its type, "line" or "parabola", points: the two ends of the line or the three Bezier control points of the parabola, in the domain, and reversed: true for a parabola that bulges out of the domain), repairs (the reversed parabolas that were pulled towards their chords: side; lambda, the factor by which the arc's middle point keeps its distance from the middle of the chord; and the reason, behindNormal - the arc passed behind the normal at one of its own ends - or zoneNode - with implicitReversedOverlap "quarters", a zone node of its distance was in the domain; sides has them as repaired) and holes (per hole the center; ellipse: true if it is an ellipse, false for a circle; radius: of a circle its radius, of an ellipse its major semi-axis; otherRadius: the minor semi-axis, of a circle the radius again; axisAngle: the angle of the major axis from the x axis of the domain, in radians, 0 for a circle; meanRadius: the mean distance of its points from the centre; and clockwise: whether it runs clockwise)
+  domainEdit: object - on (the simplified domain is being edited in the Domain window, patch.show) and handles: while it is, for each handle its kind ("corner": where a side of the perimeter begins; "middle": the middle control point of a side, or the middle of a straight one; "center", "radius" and "otherRadius": the centre of a hole and the ends of its two axes - of a circle the points to its right and above it), index (the side, or the hole), position ([x, y] in the domain) and pixel ([x, y] in the window, where Shift-drag takes it)
   spatchNet: object with depth and points - the S-patch net of a biharmonic S-patch (that type only)
   medialTemplate: object with depth, ofPatch, views, vertices and segments - the medial template that is shown (patch.show), if one is: its depth, whether it is the one the patch is built on, where it is drawn (a list of "3d", "2d"), and how much is drawn
   templateOverlays: object - what is drawn to compare the template with: for each of "mat", "previousDepth", "base", "maxima", "domainFit" and "nodes" that is, the list of views ("3d", "2d") it is drawn in
@@ -252,6 +252,7 @@ Returns:
         r["simpleDomain"] = settings_.simpleDomain;
         r["simpleDomainMinBulge"] = settings_.simpleDomainMinBulge;
         r["simpleDomainMinReverseBulge"] = settings_.simpleDomainMinReverseBulge;
+        r["simpleDomainMinEllipse"] = settings_.simpleDomainMinEllipse;
         r["arcLengthSampling"] = settings_.arcLengthSampling;
         r["uniformHoleSampling"] = settings_.uniformHoleSampling;
         r["holePlacement"] = kHolePlacementNames[std::size_t(settings_.holePlacement)].key;
@@ -277,6 +278,11 @@ Returns:
         r["implicitDeltaPower"] = settings_.implicitDeltaPower;
         r["implicitSmoothLines"] = settings_.implicitSmoothLines;
         r["implicitPullback"] = settings_.implicitPullback;
+        r["implicitFarSides"] = kFarSidesNames[std::size_t(settings_.implicitFarSides)].key;
+        r["implicitRepulsion"] = settings_.implicitRepulsion;
+        r["implicitHoleDistance"] = kHoleDistanceNames[std::size_t(settings_.implicitHoleDistance)].key;
+        r["implicitHoleWeight"] = kHoleWeightNames[std::size_t(settings_.implicitHoleWeight)].key;
+        r["implicitHolePartner"] = settings_.implicitHolePartner;
         r["implicitS"] = kImplicitSNames[std::size_t(settings_.implicitS)].key;
         r["implicitCutFade"] = settings_.implicitCutFade;
         r["implicitCornerAngles"] = settings_.implicitCornerAngles;
@@ -317,12 +323,16 @@ Returns:
           s["holes"] = af::Json::array();
           for (const auto& hole : simple->holes)
             s["holes"].push_back({{"center", {hole.center.x(), hole.center.y()}},
-                                  {"radius", hole.radius},
+                                  {"radius", hole.ellipse ? hole.major : hole.radius},
+                                  {"otherRadius", hole.ellipse ? hole.minor : hole.radius},
+                                  {"axisAngle", hole.axisAngle},
+                                  {"ellipse", hole.ellipse},
+                                  {"meanRadius", hole.radius},
                                   {"clockwise", hole.clockwise}});
         }
         // The handles of the simplified domain in the Domain window, while it is edited there.
         {
-          static constexpr const char* kKinds[] = {"corner", "middle", "center", "radius"};
+          static constexpr const char* kKinds[] = {"corner", "middle", "center", "radius", "otherRadius"};
           af::Json handles = af::Json::array();
           if (editDomain_ && domainEditable() && !lifted_)
             for (const DomainHandle& handle : domainHandles()) {
@@ -415,6 +425,7 @@ Arguments (all optional):
   simpleDomain: true or false - curved domain: use the simplified domain, of straight lines, parabolas and circles (default false); see patch.info's simplifiedDomain
   simpleDomainMinBulge: number from 0 to 2 - simplified domain: a side becomes a parabola if it curves into the domain by at least this fraction of its chord, else the straight line between its ends (default 0.1). The measure is the distance of the parabola's middle control point from the chord, twice as far as the arc itself departs: a side as round as a half circle has about 1
   simpleDomainMinReverseBulge: number from 0 to 2 - simplified domain: a side that curves out of the domain by at least this fraction of its chord becomes a reversed parabola, else the straight line (default 0.01); such a parabola is pulled towards its chord if it passes behind the normal at one of its own ends, and with implicitReversedOverlap "quarters" also if it has a zone node in the domain (patch.info's simplifiedDomain.repairs)
+  simpleDomainMinEllipse: number from 0 to 10 - simplified domain: a hole becomes an ellipse instead of a circle if the major axis of the ellipse that fits its samples best differs from the diameter of its circle by more than this fraction (default 0.05; 0: every hole; 10: none in effect)
   arcLengthSampling: true or false - curved domain: the samples of a side of the boundary evenly by arc length (default true), or by the parameter of its curve
   uniformHoleSampling: true or false - curved domain with holes: the holes sampled evenly in the parameter of their curves, whatever arcLengthSampling is, with as many samples on every side of a hole (default false). With the implicit local parameters the s of a hole is then the angle around it itself; without, that angle is mapped piecewise linearly between the samples, which leaves a faint crease in the patch on the ray through each
   holePlacement: "projected", "scaled" or "fitted" - curved domain with holes: the holes where they project onto the patch of the perimeter (libcdgbs's own default), that shrunk about their centres by holeScale, or each shifted and scaled by a fit that brings the distances in the domain between the hole and the other loops, and across the hole, near those measured in space (the default here)
@@ -433,7 +444,12 @@ Arguments (all optional):
   implicitSeamBand: number from 1 to 90 - with "band": the angle of the band in degrees (default 6; a wide band does what a power does, see implicitDeltaPower)
   implicitDeltaPower: 2, 4, 6 or 8 - with "power": p (default 4; 2 is the note's distance; a higher one removes the jump but makes the distance less sensitive everywhere, which can stall the s of neighbouring sides); another value counts as the nearest of these, an odd one as the even one above
   implicitSmoothLines: true or false - for "implicit": the distance from a straight side. true (default): the distance from its line, blended into the distance from its end beyond the end, twice continuously differentiable. false: the Euclidean distance from the segment, with which the curvature of the patch jumps along the perpendiculars through the ends of the side
-  implicitPullback: number from 0 to 10 - for "implicit", on sides with an h-width below 1: how much nearer the sides beyond the two neighbours count with the distance from the side (default 2; 0: not at all); not the drawback of the blend functions
+  implicitPullback: number from 0 to 10 - for "implicit" with implicitFarSides "cut", on sides with an h-width below 1: how much nearer the sides beyond the two neighbours count with the distance from the side (default 2; 0: not at all); not the drawback of the blend functions
+  implicitFarSides: "depth" or "cut" - for "implicit": which sides count as nearer than they are in h of a side, so that a side far around the perimeter but near in the plane (the other leg of a hairpin) does not hold the lines of h back. "depth" (default): for every side, the sides more than two away around the perimeter, their distances divided by 1 + implicitRepulsion * d / L, with d the distance from the side and L the mean chord of its two neighbours; nothing in a perimeter of five sides or fewer. "cut": only for a side with an h-width below 1, all sides but its two neighbours, by implicitPullback (the former form)
+  implicitRepulsion: number from 0 to 10 - for implicitFarSides "depth": its strength (default 1; 0: no side counts as nearer)
+  implicitHoleDistance: "euclidean", "algebraic", "algebraicGradient" or "radial" - for "implicit": how the distance from a hole (a circle or an ellipse) is measured. "euclidean": from its nearest point. "algebraic": its implicit equation, scaled to about 1 at unit distance. "algebraicGradient": that equation over the length of its gradient. "radial" (default): the simple radial distance - from the osculating circle of the ellipse where the hyperbola through the point that has its foci meets it; in closed form, within a few percent of the Euclidean one. For a circle "euclidean" and "radial" are the distance from the circle
+  implicitHoleWeight: "partner" or "square" - for "implicit": what a hole counts for in h, with d its distance. "partner" (default): 1 / (d (d + r)), r = implicitHolePartner times the radius of the hole (of an ellipse its mean radius), and h of the hole 1 - its share: h of the hole starts linearly at its edge. "square": 1 / d^2, and h of the hole the square root of 1 - its share (the former form)
+  implicitHolePartner: number from 0 to 10 - for implicitHoleWeight "partner": r as a multiple of the radius of the hole (default 1); smaller: h of the hole starts more level (0: 1 / d^2 without the root), larger: more steeply
   implicitCutFade: number from 0 to 1 - for "implicit": the h-widths taken up gradually, so that h does not jump when a width drops just below 1 (where the neighbour is cut, the piece cut off counts as a side of its own, and the pullback sets in): both come in smoothly over the widths from 1 down to 1 - implicitCutFade, and widths below that are as without (default 0: off)
   implicitCornerAngles: true or false - for "implicit": in h, a corner of the perimeter counts by the angle under which the point sees the corner's two sides (the angle between the gradients of their distances at the point), so that a side seen from beyond its end or from across the domain has less of a share than one that faces the point; h on the boundary, and s, are as without; h has in effect one continuous derivative less, which implicitLineOrder and implicitParabolaOrder higher by one make up for (default false)
   implicitLineOrder, implicitParabolaOrder, implicitCutFadeOrder: whole numbers from 1 to 6 - for "implicit": the smoothness orders of the three blends (defaults 2, 2, 1): at the end of a straight side with implicitSmoothLines, at the end of a parabola with the algebraic or the radial distance, and of implicitCutFade. A blend of order k uses the step polynomial of degree 2k + 1 and is k times continuously differentiable where it starts and ends; a higher order is smoother there and steeper in between
@@ -446,7 +462,7 @@ Arguments (all optional):
   implicitReparameterization: "none", "parabola", "arcLength" or "ribbon" - for "implicit": the s of every side of the perimeter, whatever implicitS is, put through a function of one variable, s -> g(s), g a cubic spline per side fitted so that on the side itself s is the parameter of the side's own curve ("parabola"), its arc length ("arcLength") or the parameter of the boundary curve of the ribbon ("ribbon": what the harmonic s has there); 0 and 1 on the two neighbours stay; a side whose s does not rise all along it, or whose fit is not within 0.02 of the parameter wanted, keeps its s (patch.info: implicitParameters.sideSplines) (default "none")
   simpleDomainFit: "parameter" or "distance" - simplified domain: the parabola of a side fitted to its samples at parameters given in advance (default), or to the shape of the side, which keeps it on a side that turns far (a U)
   simpleDomainArcSamples: true or false - simplified domain: the samples of a parabolic side at equal arc lengths along it (default false: at uniform parameters of the parabola)
-  simpleDomainShape: object or null - simplified domain: its lines, parabolas and circles set by hand in place of the fitted ones, in the form of patch.info's simplifiedDomain: sides, a list in the order of the sides of the perimeter of {type: "line", points: [[x, y], [x, y]]} or {type: "parabola", points: [[x, y], [x, y], [x, y]]} (the control points; every side ends exactly where the next begins; the middle one of a parabola on the domain's side of the chord), and holes, a list of {center: [x, y], radius} if the patch has holes. They must bound a domain, or it is an error. They stay as given while the patch is edited, and are dropped when the sides change (mergeSmoothCorners). null (default): fitted
+  simpleDomainShape: object or null - simplified domain: its lines, parabolas, circles and ellipses set by hand in place of the fitted ones, in the form of patch.info's simplifiedDomain: sides, a list in the order of the sides of the perimeter of {type: "line", points: [[x, y], [x, y]]} or {type: "parabola", points: [[x, y], [x, y], [x, y]]} (the control points; every side ends exactly where the next begins; the middle one of a parabola on the domain's side of the chord), and holes, a list of {center: [x, y], radius} if the patch has holes - a circle; or an ellipse: {center, radius, otherRadius, axisAngle} with its two semi-axes and the angle, in radians, of the axis of radius from the x axis of the domain (otherRadius 0, or equal to radius: the circle). They must bound a domain, or it is an error. They stay as given while the patch is edited, and are dropped when the sides change (mergeSmoothCorners). null (default): fitted
   hWidths: "off", "automatic", "knotSpans" or "manual" - curved domain: how far a side's h reaches along its neighbours. "knotSpans": towards each neighbour, the neighbour's knot span at the shared corner - its first span of non-zero length from there: the ribbon at the corner of a side merged of several, the first or last span of another B-spline side, all of a Bezier side (libcdgbs's restrict_params)
   hWidthAngle: number, 15 to 90 - for "automatic": the turning angle in degrees (default 30)
   hWidthRatio: number, 0.25 to 3 - for "automatic": the length ratio (default 2)
@@ -511,6 +527,8 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           next.simpleDomainMinBulge = std::clamp(args.value("simpleDomainMinBulge", next.simpleDomainMinBulge), 0.0, kMaxMinBulge);
           next.simpleDomainMinReverseBulge =
               std::clamp(args.value("simpleDomainMinReverseBulge", next.simpleDomainMinReverseBulge), 0.0, kMaxMinBulge);
+          next.simpleDomainMinEllipse =
+              std::clamp(args.value("simpleDomainMinEllipse", next.simpleDomainMinEllipse), 0.0, patch::Settings::kMaxMinEllipse);
           next.arcLengthSampling = args.value("arcLengthSampling", next.arcLengthSampling);
           next.uniformHoleSampling = args.value("uniformHoleSampling", next.uniformHoleSampling);
           if (args.contains("holePlacement"))
@@ -571,6 +589,15 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           next.implicitSmoothLines = args.value("implicitSmoothLines", next.implicitSmoothLines);
           next.implicitPullback =
               std::clamp(args.value("implicitPullback", next.implicitPullback), kMinImplicitPullback, kMaxImplicitPullback);
+          if (args.contains("implicitFarSides"))
+            next.implicitFarSides = parse<patch::Settings::ImplicitFarSides>(args["implicitFarSides"], kFarSidesNames, "choice of the far sides");
+          next.implicitRepulsion = std::clamp(args.value("implicitRepulsion", next.implicitRepulsion), 0.0, patch::Settings::kMaxRepulsion);
+          if (args.contains("implicitHoleDistance"))
+            next.implicitHoleDistance =
+                parse<patch::Settings::ImplicitHoleDistance>(args["implicitHoleDistance"], kHoleDistanceNames, "distance from a hole");
+          if (args.contains("implicitHoleWeight"))
+            next.implicitHoleWeight = parse<patch::Settings::ImplicitHoleWeight>(args["implicitHoleWeight"], kHoleWeightNames, "weight of a hole");
+          next.implicitHolePartner = std::clamp(args.value("implicitHolePartner", next.implicitHolePartner), 0.0, patch::Settings::kMaxHolePartner);
           if (args.contains("implicitS"))
             next.implicitS = parse<patch::Settings::ImplicitS>(args["implicitS"], kImplicitSNames, "s parameter");
           next.implicitCutFade = std::clamp(args.value("implicitCutFade", next.implicitCutFade), 0.0, 1.0);
@@ -625,9 +652,11 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
               if (given.contains("holes")) {
                 if (!given["holes"].is_array()) throw af::Error(kForm);
                 for (const af::Json& hole : given["holes"]) {
-                  if (!hole.is_object() || !hole.contains("center") || !hole.contains("radius") || !hole["radius"].is_number())
-                    throw af::Error("simpleDomainShape: a hole has a center, [x, y], and a radius");
-                  shape.holes.push_back({point(hole["center"]), hole["radius"].get<double>()});
+                  if (!hole.is_object() || !hole.contains("center") || !hole.contains("radius") || !hole["radius"].is_number() ||
+                      (hole.contains("otherRadius") && !hole["otherRadius"].is_number()) ||
+                      (hole.contains("axisAngle") && !hole["axisAngle"].is_number()))
+                    throw af::Error("simpleDomainShape: a hole has a center, [x, y], and a radius; an ellipse an otherRadius and an axisAngle as well");
+                  shape.holes.push_back({point(hole["center"]), hole["radius"].get<double>(), hole.value("otherRadius", 0.0), hole.value("axisAngle", 0.0)});
                 }
               }
               next.simpleDomainShape = std::move(shape);

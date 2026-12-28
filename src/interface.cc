@@ -118,10 +118,11 @@ void Multisided::examinedValues(const Examined& x) {
     ImGui::SetItemTooltip(
         "The curves of the simplified domain as the h of the side selected in the\n"
         "Inspect tab takes them: its neighbours cut in two at its h-widths, the\n"
-        "far sides nearer by the pullback.\n"
+        "far sides nearer by the repulsion or the pullback (Far sides).\n"
         "d: the distance from the curve.\n"
         "w: the weight of the curve as a share of all weights - of a piece of the\n"
-        "perimeter 1 / (d of the curve before it * its d), of a hole 1 / d^2.\n"
+        "perimeter 1 / (d of the curve before it * its d), of a hole 1 / (d (d + r))\n"
+        "or 1 / d^2 (Hole weight).\n"
         "h = 1 - (w of the first two rows); of a hole sqrt(1 - w of the hole).\n"
         "(Before the deformation of the parameters, if there is one.)");
     if (ImGui::BeginTable("view", 3, flags)) {
@@ -1052,7 +1053,7 @@ void Multisided::domainTab() {
     if (settings_.simpleDomainShape) {
       ImGui::SameLine();
       if (ImGui::SmallButton("Reset")) resetDomainShape();
-      ImGui::SetItemTooltip("Back to the fitted lines, parabolas and circles");
+      ImGui::SetItemTooltip("Back to the fitted lines, parabolas, circles and ellipses");
       ImGui::SameLine();
       ImGui::TextDisabled("set by hand");
     }
@@ -1076,6 +1077,15 @@ void Multisided::domainTab() {
                           "straight. For the implicit parameters a reversed parabola has a distance of its own,\n"
                           "and keeps the blended s; where that distance would have a zone node in the domain the\n"
                           "parabola is pulled towards its chord, with a note (Messages).");
+    if (model_.loops.size() > 1) {
+      const double least = 0.0, most = patch::Settings::kMaxMinEllipse;
+      changed |= ImGui::SliderScalar("Ellipse from", ImGuiDataType_Double, &settings_.simpleDomainMinEllipse, &least, &most, "%.3f",
+                                     ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+      ImGui::SetItemTooltip("Simplified domain: a hole becomes an ellipse instead of a circle if the major axis of\n"
+                            "the ellipse that fits its samples best differs from the diameter of its circle (centre:\n"
+                            "the mean of the samples, radius: their mean distance from it) by more than this\n"
+                            "fraction. 0.05 by default. 0: every hole is an ellipse; 10: none is.");
+    }
     bool byDistance = settings_.simpleDomainFit == patch::Settings::ParabolaFit::Distance;
     if (ImGui::Checkbox("Fit parabolas by distance", &byDistance)) {
       settings_.simpleDomainFit = byDistance ? patch::Settings::ParabolaFit::Distance : patch::Settings::ParabolaFit::Parameter;
@@ -1154,6 +1164,7 @@ void Multisided::domainTab() {
     settings_.meshAreaFactor = defaults.meshAreaFactor;
     settings_.simpleDomainMinBulge = defaults.simpleDomainMinBulge;
     settings_.simpleDomainMinReverseBulge = defaults.simpleDomainMinReverseBulge;
+    settings_.simpleDomainMinEllipse = defaults.simpleDomainMinEllipse;
     settings_.simpleDomainFit = defaults.simpleDomainFit;
     settings_.simpleDomainArcSamples = defaults.simpleDomainArcSamples;
     settings_.holePlacement = defaults.holePlacement;
@@ -1186,13 +1197,27 @@ void Multisided::parametersTab() {
         patch::Settings::ImplicitDistance::Euclidean, patch::Settings::ImplicitDistance::Algebraic,
         patch::Settings::ImplicitDistance::Radial};
     changed |= combo("Distance", settings_.implicitDistance, kDistances, kImplicitDistanceNames);
-    ImGui::SetItemTooltip("How the distance from a parabolic side is measured (circles have their Euclidean\n"
-                          "distance, straight sides the one of the checkbox below):\n"
+    ImGui::SetItemTooltip("How the distance from a parabolic side is measured (holes have a distance of their\n"
+                          "own, straight sides the one of the checkbox below):\n"
                           "Euclidean: to the nearest point of the arc\n"
                           "Algebraic: the implicit equation of the parabola, scaled to about 1 at unit distance\n"
                           "Radial: along the line towards the centre of the arc's osculating circle\n"
                           "A reversed parabola (one that bulges out of the domain) has a distance of its own\n"
                           "with the last two: its implicit equation over the length of its gradient.");
+    if (model_.loops.size() > 1) {
+      static const std::vector<patch::Settings::ImplicitHoleDistance> kHoleDistances{
+          patch::Settings::ImplicitHoleDistance::Euclidean, patch::Settings::ImplicitHoleDistance::Algebraic,
+          patch::Settings::ImplicitHoleDistance::AlgebraicGradient, patch::Settings::ImplicitHoleDistance::Radial};
+      changed |= combo("Hole distance", settings_.implicitHoleDistance, kHoleDistances, kHoleDistanceNames);
+      ImGui::SetItemTooltip("How the distance from a hole (a circle or an ellipse) is measured:\n"
+                            "Euclidean: to the nearest point of its edge (for an ellipse by iteration)\n"
+                            "Algebraic: its implicit equation, scaled to about 1 at unit distance\n"
+                            "Algebraic / gradient: that equation over the length of its gradient\n"
+                            "Simple radial (the default): from the osculating circle of the ellipse where the\n"
+                            "hyperbola through the point that has the foci of the ellipse meets it -- in closed\n"
+                            "form, within a few percent of the Euclidean distance.\n"
+                            "For a circle the first and the last are the distance from the circle.");
+    }
     static const std::vector<patch::Settings::ImplicitReversedDistance> kReversedDistances{
         patch::Settings::ImplicitReversedDistance::Capped, patch::Settings::ImplicitReversedDistance::Straightened};
     changed |= combo("Reversed distance", settings_.implicitReversedDistance, kReversedDistances, kReversedDistanceNames);
@@ -1288,11 +1313,44 @@ void Multisided::parametersTab() {
   if (section("h: across the side")) {
     hWidthControls();
     if (implied) {
-      changed |= slider("Pullback", settings_.implicitPullback, kMinImplicitPullback, kMaxImplicitPullback);
-      ImGui::SetItemTooltip("For a side with an h-width below 1: the sides beyond its two neighbours are taken to be\n"
-                            "nearer the farther a point is from the side, so that its h reaches 1 sooner.\n"
-                            "2 by default, 0: off. No effect on sides whose h-widths are both 1.\n"
-                            "(This is not the drawback of the blend functions.)");
+      static const std::vector<patch::Settings::ImplicitFarSides> kFarSides{patch::Settings::ImplicitFarSides::Depth,
+                                                                            patch::Settings::ImplicitFarSides::Cut};
+      changed |= combo("Far sides", settings_.implicitFarSides, kFarSides, kFarSidesNames);
+      ImGui::SetItemTooltip("Which sides count as nearer than they are in h of a side, the more so the farther the\n"
+                            "point is from the side: a side that is far around the perimeter but near in the plane\n"
+                            "(the other leg of a hairpin) then does not hold the lines of h back.\n"
+                            "By depth (the default; \"M8\"): for every side, the sides more than two away around the\n"
+                            "perimeter. Nothing in a perimeter of five sides or fewer.\n"
+                            "Of cut sides: only for a side with an h-width below 1, all sides but its two neighbours\n"
+                            "(the former form, with the pullback).");
+      if (settings_.implicitFarSides == patch::Settings::ImplicitFarSides::Depth) {
+        changed |= slider("Repulsion", settings_.implicitRepulsion, 0.0, patch::Settings::kMaxRepulsion);
+        ImGui::SetItemTooltip("Far sides by depth: their distances are divided by 1 + repulsion * d / L, with d the\n"
+                              "distance from the side and L the mean chord of its two neighbours.\n"
+                              "1 by default, 0: off. (This is not the drawback of the blend functions.)");
+      } else {
+        changed |= slider("Pullback", settings_.implicitPullback, kMinImplicitPullback, kMaxImplicitPullback);
+        ImGui::SetItemTooltip("For a side with an h-width below 1: the sides beyond its two neighbours are taken to be\n"
+                              "nearer the farther a point is from the side, so that its h reaches 1 sooner.\n"
+                              "2 by default, 0: off. No effect on sides whose h-widths are both 1.\n"
+                              "(This is not the drawback of the blend functions.)");
+      }
+      if (model_.loops.size() > 1) {
+        static const std::vector<patch::Settings::ImplicitHoleWeight> kHoleWeights{patch::Settings::ImplicitHoleWeight::Partner,
+                                                                                   patch::Settings::ImplicitHoleWeight::Square};
+        changed |= combo("Hole weight", settings_.implicitHoleWeight, kHoleWeights, kHoleWeightNames);
+        ImGui::SetItemTooltip("What a hole counts for in h, with d its distance.\n"
+                              "Partner (the default; \"M8\"): 1 / (d (d + r)), as if the hole had a neighbour at the\n"
+                              "distance r beyond it, the way a side has its neighbours; h of the hole is 1 - its share\n"
+                              "and starts linearly at its edge.\n"
+                              "Square, root: 1 / d^2, and h of the hole the square root of 1 - its share (the former form).");
+        if (settings_.implicitHoleWeight == patch::Settings::ImplicitHoleWeight::Partner) {
+          changed |= slider("Hole partner", settings_.implicitHolePartner, 0.0, patch::Settings::kMaxHolePartner);
+          ImGui::SetItemTooltip("r as a multiple of the radius of the hole (of an ellipse: its mean radius). 1 by default.\n"
+                                "Smaller: h of the hole starts more level at its edge (0: 1 / d^2 without the root);\n"
+                                "larger: more steeply, and its lines crowd there.");
+        }
+      }
       changed |= slider("Width fade", settings_.implicitCutFade, 0.0, 1.0);
       ImGui::SetItemTooltip("The h-widths taken up gradually. Just below a width of 1 the neighbour is cut, the\n"
                             "piece cut off counts as a side of its own however short it is, and the pullback sets\n"
@@ -1765,15 +1823,15 @@ void Multisided::inspectTab() {
       if (e.has(patch::FieldId::Distance)) {
         changed |= scopeRow(kFieldNames[int(FieldType::Distance)].label, inspector_.distance,
                             "Implicit parameters: the distance of a point from the side's curve in the\n"
-                            "simplified domain - its straight line or parabola, a hole's circle -,\n"
-                            "measured as Distance in the Parameters tab says. s is formed from the\n"
+                            "simplified domain - its straight line or parabola, a hole's circle or ellipse -,\n"
+                            "measured as Distance and Hole distance in the Parameters tab say. s is formed from the\n"
                             "distances of the two neighbours: d of the previous / (that + d of the next);\n"
                             "with the s parameter Foot point, mixed with the parameter of the nearest\n"
                             "point of the side, the more the smaller the side's own d is.");
         changed |= scopeRow(kFieldNames[int(FieldType::ViewDistance)].label, inspector_.viewDistance,
                             "Implicit parameters: the distances that the h of the SELECTED side is formed\n"
                             "from - as d-lines, but its neighbours are cut in two at its h-widths, and the\n"
-                            "far sides are nearer by the pullback.\n"
+                            "far sides are nearer by the repulsion or the pullback.\n"
                             "side: from the side itself; -1, +1: from the previous and from the next side -\n"
                             "where an h-width has cut it, from the piece next to the selected side, which\n"
                             "is the neighbour in the formula; all: from every curve, the far pieces and\n"
@@ -2043,7 +2101,7 @@ void Multisided::domainWindow() {
       ImGui::BeginDisabled(!settings_.simpleDomainShape);
       if (ImGui::SmallButton("Reset")) resetDomainShape();
       ImGui::EndDisabled();
-      ImGui::SetItemTooltip("Back to the fitted lines, parabolas and circles");
+      ImGui::SetItemTooltip("Back to the fitted lines, parabolas, circles and ellipses");
       ImGui::SameLine();
       ImGui::TextDisabled("%s", !settings_.simpleDomainShape ? "fitted; Shift-drag a handle"
                                 : editDomain_             ? "set by hand; Shift-drag a handle"
@@ -2151,8 +2209,10 @@ void Multisided::domainEditing() {
         const ImVec2 points[3] = {pixelOf(side.points[0]), pixelOf(side.points[1]), pixelOf(side.points[2])};
         drawList->AddPolyline(points, 3, polygon, ImDrawFlags_None, 1.0f);
       }
-    for (const auto& hole : shape.holes)
-      drawList->AddLine(pixelOf(hole.center), pixelOf(af::Vec2(hole.center + af::Vec2(hole.radius, 0.0))), polygon, 1.0f);
+    // (The two half axes of a hole, to their handles.)
+    for (const DomainHandle& handle : handles)
+      if ((handle.kind == DomainHandle::Kind::Radius || handle.kind == DomainHandle::Kind::OtherRadius) && handle.index < shape.holes.size())
+        drawList->AddLine(pixelOf(shape.holes[handle.index].center), pixelOf(handle.at), polygon, 1.0f);
   }
   for (std::size_t i = 0; i < handles.size(); ++i) {
     const DomainHandle& handle = handles[i];

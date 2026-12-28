@@ -800,13 +800,27 @@ TEST_CASE("the simplified domain: straight lines, parabolas and circles in place
         } else {
           const auto& circle = simple.holes[std::size_t(loop - 1)];
           CHECK(circle.radius > 0);
-          for (const af::Vec2& q : polyline) off = std::max(off, std::abs((q - circle.center).norm() - circle.radius));
-          // Equal steps along the circle, the way the loop ran.
+          CHECK(circle.major >= circle.minor);
+          CHECK(circle.minor > 0);
+          if (!circle.ellipse) {
+            CHECK(circle.major == circle.radius);
+            CHECK(circle.minor == circle.radius);
+            CHECK(circle.axisAngle == 0);
+          }
+          // The samples in the frame of the axes, the semi-axes scaled to 1: on the unit
+          // circle, at equal steps (of the angle around a circle, of the eccentric anomaly
+          // around an ellipse), the way the loop ran.
+          const double ca = std::cos(circle.axisAngle), sa = std::sin(circle.axisAngle);
+          const auto scaled = [&](const af::Vec2& q) {
+            const af::Vec2 r = q - circle.center;
+            return af::Vec2((ca * r.x() + sa * r.y()) / circle.major, (-sa * r.x() + ca * r.y()) / circle.minor);
+          };
+          for (const af::Vec2& q : polyline) off = std::max(off, std::abs(scaled(q).norm() - 1) * circle.major);
           double cross = 0;
           for (std::size_t k = 0; k + 1 < polyline.size(); ++k) {
             const af::Vec2 a = polyline[k] - circle.center, b = polyline[k + 1] - circle.center;
             cross += a.x() * b.y() - a.y() * b.x();
-            CHECK((polyline[k + 1] - polyline[k]).norm() == doctest::Approx((polyline[1] - polyline[0]).norm()).epsilon(1e-3));
+            CHECK((scaled(polyline[k + 1]) - scaled(polyline[k])).norm() == doctest::Approx((scaled(polyline[1]) - scaled(polyline[0])).norm()).epsilon(1e-3));
           }
           CHECK((cross < 0) == circle.clockwise);
           double before = 0;
@@ -870,7 +884,8 @@ TEST_CASE("the simplified domain set by hand: Settings::simpleDomainShape") {
   const auto shapeOf = [](const Evaluation& e) {
     Settings::SimpleDomainShape shape;
     for (const auto& side : e.simpleDomain->sides) shape.sides.push_back({side.parabola, side.points});
-    for (const auto& hole : e.simpleDomain->holes) shape.holes.push_back({hole.center, hole.radius});
+    for (const auto& hole : e.simpleDomain->holes)
+      shape.holes.push_back({hole.center, hole.ellipse ? hole.major : hole.radius, hole.ellipse ? hole.minor : 0.0, hole.ellipse ? hole.axisAngle : 0.0});
     return shape;
   };
   for (const char* file : {"DoubleVB.gbs", "VShape_hole.mgbs"})
@@ -924,8 +939,67 @@ TEST_CASE("the simplified domain set by hand: Settings::simpleDomainShape") {
       CHECK(e->simpleDomain->sides[side].points[0] == corner);
       CHECK(e->simpleDomain->sides[before].points[2] == corner);
       if (!shape.holes.empty()) {
-        CHECK(e->simpleDomain->holes[0].center == shape.holes[0].center);
-        CHECK(e->simpleDomain->holes[0].radius == shape.holes[0].radius);
+        // (VShape_hole.mgbs has an ellipse for its hole.)
+        const auto& hole = e->simpleDomain->holes[0];
+        CHECK(hole.center == shape.holes[0].center);
+        CHECK(hole.ellipse == (shape.holes[0].otherRadius > 0));
+        CHECK(hole.ellipse == fitted->simpleDomain->holes[0].ellipse);
+        CHECK(hole.ellipse);
+        if (hole.ellipse) {
+          CHECK(hole.major == shape.holes[0].radius);
+          CHECK(hole.minor == shape.holes[0].otherRadius);
+          CHECK(hole.axisAngle == shape.holes[0].axisAngle);
+          CHECK(hole.radius < hole.major);  // the mean radius
+          CHECK(hole.radius > hole.minor);
+        } else {
+          CHECK(hole.radius == shape.holes[0].radius);
+        }
+        // A circle made an ellipse and an ellipse made a circle, by hand; an ellipse given
+        // by its shorter axis.
+        Settings turned = edited;
+        auto& first = turned.simpleDomainShape->holes[0];
+        const double radius = first.radius;
+        if (hole.ellipse) {
+          first.otherRadius = 0.0;
+          first.radius = hole.minor;
+        } else {
+          first.otherRadius = 0.6 * radius;
+          first.axisAngle = 0.4;
+        }
+        const auto t = evaluator.evaluate(model, turned);
+        REQUIRE(t->simpleDomain);
+        REQUIRE(t->simpleDomain->applied);
+        checkEvaluation(model, turned, *t);
+        CHECK(t->simpleDomain->holes[0].ellipse == !hole.ellipse);
+        if (!hole.ellipse) {
+          CHECK(t->simpleDomain->holes[0].major == radius);
+          CHECK(t->simpleDomain->holes[0].minor == 0.6 * radius);
+          CHECK(t->simpleDomain->holes[0].axisAngle == doctest::Approx(0.4));
+          Settings swapped = turned;
+          auto& again = swapped.simpleDomainShape->holes[0];
+          again.radius = 0.6 * radius;
+          again.otherRadius = radius;
+          again.axisAngle = 0.4 - std::acos(-1.0) / 2;
+          const auto w = evaluator.evaluate(model, swapped);
+          REQUIRE(w->simpleDomain);
+          CHECK(w->simpleDomain->holes[0].major == radius);
+          CHECK(w->simpleDomain->holes[0].minor == 0.6 * radius);
+          CHECK(w->simpleDomain->holes[0].axisAngle == doctest::Approx(0.4));
+          CHECK(samples::distance(w->surface.points, t->surface.points) < 1e-9);
+        } else {
+          CHECK(t->simpleDomain->holes[0].radius == hole.minor);
+        }
+        if (implicit) {
+          REQUIRE(t->implicitParameters);
+          CHECK(t->implicitParameters->applied);
+        }
+        Settings bad = edited;
+        bad.simpleDomainShape->holes[0].otherRadius = -1.0;
+        CHECK_THROWS_AS(evaluator.evaluate(model, bad), af::Error);
+        bad.simpleDomainShape->holes[0].otherRadius = std::numeric_limits<double>::quiet_NaN();
+        CHECK_THROWS_AS(evaluator.evaluate(model, bad), af::Error);
+        // (The evaluator is good for the next patch.)
+        CHECK(samples::distance(evaluator.evaluate(model, edited)->surface.points, e->surface.points) == 0);
       }
       CHECK(e->domain != fitted->domain);
       // (The outline of the domain is on the curves given: its corner, to the rounding of the mesh.)
@@ -1056,6 +1130,13 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
     CHECK(settings.implicitDistance == Distance::Radial);  // the defaults
     CHECK(settings.implicitPullback == 2.0);
     settings.implicitPullback = 0.0;
+    // (This test is of the former forms of h -- the far sides those of a cut side, with the
+    // pullback, and the weight 1 / d^2 of a hole with the root in its h --, which are no
+    // longer the defaults. Those are tested below: "elliptic holes, ...".)
+    CHECK(settings.implicitFarSides == Settings::ImplicitFarSides::Depth);
+    CHECK(settings.implicitHoleWeight == Settings::ImplicitHoleWeight::Partner);
+    settings.implicitFarSides = Settings::ImplicitFarSides::Cut;
+    settings.implicitHoleWeight = Settings::ImplicitHoleWeight::Square;
     std::vector<std::vector<af::Vec3>> surfaces;
     for (Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
       CAPTURE(int(distance));
@@ -1336,6 +1417,7 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
     const PatchModel model = samples::load("DoubleVB.gbs");
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     settings.localParameters = Local::Implicit;
+    settings.implicitFarSides = Settings::ImplicitFarSides::Cut;
     settings.implicitPullback = 0.0;
     const auto plain = fresh(model, settings);
     settings.implicitPullback = 2.0;
@@ -1346,6 +1428,299 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
   polygonal.localParameters = Local::Implicit;
   CHECK_FALSE(fresh(samples::load("cagd86.lop"), polygonal)->implicitParameters.has_value());
   CHECK_FALSE(fresh(samples::load("cagd86.lop"), polygonal)->has(FieldId::Distance));
+}
+
+TEST_CASE("elliptic holes, the distance from a hole, the weight with a partner and the far sides by depth") {
+  using Local = Settings::LocalParameters;
+  using HoleDistance = Settings::ImplicitHoleDistance;
+  using HoleWeight = Settings::ImplicitHoleWeight;
+  using FarSides = Settings::ImplicitFarSides;
+  const auto fresh = [](const PatchModel& model, const Settings& settings) { return Evaluator().evaluate(model, settings); };
+  {
+    const Settings defaults;
+    CHECK(defaults.simpleDomainMinEllipse == 0.05);
+    CHECK(defaults.implicitHoleDistance == HoleDistance::Radial);
+    CHECK(defaults.implicitHoleWeight == HoleWeight::Partner);
+    CHECK(defaults.implicitHolePartner == 1.0);
+    CHECK(defaults.implicitFarSides == FarSides::Depth);
+    CHECK(defaults.implicitRepulsion == 1.0);
+    CHECK(defaults.implicitPullback == 2.0);
+  }
+
+  // The holes of the examples: which are ellipses, and that the threshold decides.
+  struct Example {
+    const char* file;
+    std::vector<bool> ellipse;  // per hole, with the defaults
+  };
+  for (const Example& example : {Example{"VShape_hole.mgbs", {true}}, Example{"threeloops.mlp", {false, false}}}) {
+    INFO(std::string(example.file));
+    const PatchModel model = samples::load(example.file);
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Local::Implicit;
+    Evaluator evaluator;
+    const auto e = evaluator.evaluate(model, settings);
+    REQUIRE(e->simpleDomain);
+    CHECK(e->simpleDomain->applied);
+    REQUIRE(e->implicitParameters);
+    CHECK(e->implicitParameters->applied);
+    checkEvaluation(model, settings, *e);
+    REQUIRE(e->simpleDomain->holes.size() == example.ellipse.size());
+    for (std::size_t k = 0; k < example.ellipse.size(); ++k) {
+      const auto& hole = e->simpleDomain->holes[k];
+      CAPTURE(k);
+      CHECK(hole.ellipse == example.ellipse[k]);
+      CHECK(hole.major >= hole.minor);
+      CHECK(hole.minor > 0);
+      // (The mean radius of an ellipse is between its semi-axes.)
+      CHECK(hole.radius <= hole.major);
+      CHECK(hole.radius >= hole.minor);
+      if (hole.ellipse) CHECK(std::abs(hole.axisAngle) <= std::acos(-1.0) / 2 + 1e-12);
+    }
+    // No ellipses: circles, as before.
+    Settings circles = settings;
+    circles.simpleDomainMinEllipse = Settings::kMaxMinEllipse;
+    const auto c = evaluator.evaluate(model, circles);
+    REQUIRE(c->simpleDomain);
+    CHECK(c->simpleDomain->applied);
+    for (const auto& hole : c->simpleDomain->holes) {
+      CHECK_FALSE(hole.ellipse);
+      CHECK(hole.major == hole.radius);
+      CHECK(hole.minor == hole.radius);
+    }
+    const bool anyEllipse = std::find(example.ellipse.begin(), example.ellipse.end(), true) != example.ellipse.end();
+    CHECK((c->domain != e->domain) == anyEllipse);
+    if (!anyEllipse) CHECK(samples::distance(c->surface.points, e->surface.points) == 0);
+    // Every hole an ellipse.
+    Settings all = settings;
+    all.simpleDomainMinEllipse = 0.0;
+    const auto a = evaluator.evaluate(model, all);
+    REQUIRE(a->simpleDomain);
+    CHECK(a->simpleDomain->applied);
+    REQUIRE(a->simpleDomain->holes.size() == c->simpleDomain->holes.size());
+    for (std::size_t k = 0; k < a->simpleDomain->holes.size(); ++k) {
+      const auto& hole = a->simpleDomain->holes[k];
+      CHECK(hole.ellipse);
+      // What the threshold compares: the major axis of the ellipse with the diameter of the circle.
+      CHECK((std::abs(1 - hole.major / c->simpleDomain->holes[k].radius) > 0.05) == example.ellipse[k]);
+    }
+    checkEvaluation(model, all, *a);
+    // The harmonic parameters on the simplified domain have the ellipses too.
+    Settings harmonic = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    harmonic.simpleDomain = true;
+    const auto h = evaluator.evaluate(model, harmonic);
+    REQUIRE(h->simpleDomain);
+    CHECK(h->simpleDomain->applied);
+    CHECK(h->domain == e->domain);
+    checkEvaluation(model, harmonic, *h);
+
+    // h from the weights of the view, with either weight of a hole; and the four distances.
+    const int n = e->sides(0), holes = e->loops() - 1;
+    for (const HoleWeight weight : {HoleWeight::Partner, HoleWeight::Square})
+      for (const HoleDistance distance : {HoleDistance::Euclidean, HoleDistance::Algebraic, HoleDistance::AlgebraicGradient, HoleDistance::Radial}) {
+        CAPTURE(int(weight));
+        CAPTURE(int(distance));
+        Settings with = settings;
+        with.implicitHoleWeight = weight;
+        with.implicitHoleDistance = distance;
+        const auto w = evaluator.evaluate(model, with);
+        REQUIRE(w->implicitParameters);
+        CHECK(w->implicitParameters->applied);
+        CHECK(w->domain == e->domain);
+        checkEvaluation(model, with, *w);
+        double worst = 0;
+        std::size_t bad = 0;
+        for (int l = 1; l <= holes; ++l) {
+          const auto hOfHole = w->field({FieldId::H, l, 0});
+          const auto view = w->implicitView(l, 0);
+          REQUIRE(int(view.size()) == n + holes);
+          const auto share = w->field({FieldId::ViewWeight, l, 0, 0, n + l - 1});
+          const auto d = w->field({FieldId::Distance, l, 0});
+          for (std::size_t v = 0; v < hOfHole.size(); ++v) {
+            const double formed = weight == HoleWeight::Partner ? 1 - share[v] : std::sqrt(1 - share[v]);
+            worst = std::max(worst, std::abs(formed - hOfHole[v]));
+            bad += !(d[v] >= 0 && std::isfinite(d[v])) || (d[v] == 0) != (hOfHole[v] == 0);
+          }
+        }
+        CHECK(worst < 1e-9);
+        CHECK(bad == 0);
+      }
+    // The distances differ from each other on an ellipse; on a circle the radial one is the
+    // Euclidean one.
+    const auto surfaceWith = [&](HoleDistance distance) {
+      Settings with = settings;
+      with.implicitHoleDistance = distance;
+      return evaluator.evaluate(model, with)->surface.points;
+    };
+    const auto euclidean = surfaceWith(HoleDistance::Euclidean), radial = surfaceWith(HoleDistance::Radial),
+               algebraic = surfaceWith(HoleDistance::Algebraic), gradient = surfaceWith(HoleDistance::AlgebraicGradient);
+    CHECK((samples::distance(euclidean, radial) > 0) == anyEllipse);
+    CHECK(samples::distance(euclidean, algebraic) > 0);
+    CHECK(samples::distance(euclidean, gradient) > 0);
+    CHECK(samples::distance(algebraic, gradient) > 0);
+    // (The radial distance is near the Euclidean one: so are the patches, next to the others.)
+    if (anyEllipse) CHECK(samples::distance(euclidean, radial) < 0.2 * samples::distance(euclidean, algebraic));
+    // The partner: another patch than the former weight; its size counts, and at 0 it is
+    // 1 / d^2 without the root.
+    Settings square = settings, wide = settings, none = settings;
+    square.implicitHoleWeight = HoleWeight::Square;
+    wide.implicitHolePartner = 3.0;
+    none.implicitHolePartner = 0.0;
+    const auto sq = evaluator.evaluate(model, square), wd = evaluator.evaluate(model, wide), nn = evaluator.evaluate(model, none);
+    CHECK(samples::distance(sq->surface.points, e->surface.points) > 0);
+    CHECK(samples::distance(wd->surface.points, e->surface.points) > 0);
+    CHECK(samples::distance(nn->surface.points, e->surface.points) > 0);
+    {
+      const auto rooted = sq->field({FieldId::H, 1, 0}), plain = nn->field({FieldId::H, 1, 0});
+      double worst = 0;
+      for (std::size_t v = 0; v < rooted.size(); ++v) worst = std::max(worst, std::abs(rooted[v] * rooted[v] - plain[v]));
+      CHECK(worst < 1e-9);
+      // (With the weight 1 / d^2 the partner has no say.)
+      Settings other = square;
+      other.implicitHolePartner = 3.0;
+      CHECK(samples::distance(evaluator.evaluate(model, other)->surface.points, sq->surface.points) == 0);
+    }
+
+    // A circle made an ellipse by hand, and back.
+    if (!anyEllipse) {
+      Settings byHand = settings;
+      Settings::SimpleDomainShape shape;
+      for (const auto& side : e->simpleDomain->sides) shape.sides.push_back({side.parabola, side.points});
+      for (const auto& hole : e->simpleDomain->holes) shape.holes.push_back({hole.center, hole.radius});
+      const double radius = shape.holes[0].radius;
+      byHand.simpleDomainShape = shape;
+      const auto same = evaluator.evaluate(model, byHand);
+      CHECK(same->domain == e->domain);
+      CHECK(samples::distance(same->surface.points, e->surface.points) == 0);
+      byHand.simpleDomainShape->holes[0].otherRadius = 0.6 * radius;
+      byHand.simpleDomainShape->holes[0].axisAngle = 0.4;
+      const auto oval = evaluator.evaluate(model, byHand);
+      REQUIRE(oval->simpleDomain);
+      REQUIRE(oval->simpleDomain->applied);
+      checkEvaluation(model, byHand, *oval);
+      CHECK(oval->simpleDomain->holes[0].ellipse);
+      CHECK(oval->simpleDomain->holes[0].major == radius);
+      CHECK(oval->simpleDomain->holes[0].minor == 0.6 * radius);
+      CHECK(oval->simpleDomain->holes[0].axisAngle == doctest::Approx(0.4));
+      CHECK_FALSE(oval->simpleDomain->holes[1].ellipse);
+      CHECK(oval->implicitParameters->applied);
+      // Given by its shorter axis: the same ellipse.
+      Settings swapped = byHand;
+      swapped.simpleDomainShape->holes[0].radius = 0.6 * radius;
+      swapped.simpleDomainShape->holes[0].otherRadius = radius;
+      swapped.simpleDomainShape->holes[0].axisAngle = 0.4 - std::acos(-1.0) / 2;
+      const auto w = evaluator.evaluate(model, swapped);
+      REQUIRE(w->simpleDomain);
+      CHECK(w->simpleDomain->holes[0].major == radius);
+      CHECK(w->simpleDomain->holes[0].minor == 0.6 * radius);
+      CHECK(samples::distance(w->surface.points, oval->surface.points) < 1e-9);
+      // Two equal radii: the circle again.
+      Settings round = byHand;
+      round.simpleDomainShape->holes[0].otherRadius = radius;
+      const auto r = evaluator.evaluate(model, round);
+      CHECK_FALSE(r->simpleDomain->holes[0].ellipse);
+      CHECK(samples::distance(r->surface.points, e->surface.points) == 0);
+      Settings bad = byHand;
+      bad.simpleDomainShape->holes[0].otherRadius = -1.0;
+      CHECK_THROWS_AS(evaluator.evaluate(model, bad), af::Error);
+      bad.simpleDomainShape->holes[0].otherRadius = std::numeric_limits<double>::infinity();
+      CHECK_THROWS_AS(evaluator.evaluate(model, bad), af::Error);
+    }
+  }
+
+  // The far sides by depth. DoubleVB has eight sides: for every side the three sides more
+  // than two away are nearer in its view by g = 1 + c d / L; the rest as they are.
+  {
+    const PatchModel model = samples::load("DoubleVB.gbs");
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.localParameters = Local::Implicit;
+    for (const HWidths widths : {HWidths::Off, HWidths::Automatic})
+      for (const double repulsion : {1.0, 2.5}) {
+        CAPTURE(int(widths));
+        CAPTURE(repulsion);
+        settings.hWidths = widths;
+        settings.implicitRepulsion = repulsion;
+        const auto e = fresh(model, settings);
+        REQUIRE(e->implicitParameters);
+        REQUIRE(e->implicitParameters->applied);
+        REQUIRE(e->simpleDomain);
+        checkEvaluation(model, settings, *e);
+        const int n = e->sides(0);
+        REQUIRE(n == 8);
+        std::vector<double> chord;
+        for (const auto& side : e->simpleDomain->sides) chord.push_back((side.points[2] - side.points[0]).norm());
+        std::vector<std::vector<double>> d;
+        for (int i = 0; i < n; ++i) d.push_back(e->field({FieldId::Distance, 0, i}));
+        double worst = 0, formed = 0;
+        std::size_t far = 0, near = 0, wrong = 0;
+        for (int i = 0; i < n; ++i) {
+          const double L = (chord[std::size_t((i + n - 1) % n)] + chord[std::size_t((i + 1) % n)]) / 2;
+          const auto view = e->implicitView(0, i);
+          const auto h = e->field({FieldId::H, 0, i});
+          std::vector<std::vector<double>> shares;
+          for (std::size_t k = 0; k < view.size(); ++k) {
+            shares.push_back(e->field({FieldId::ViewWeight, 0, i, 0, int(k)}));
+            const auto dv = e->field({FieldId::ViewDistance, 0, i, 0, int(k)});
+            const int ahead = (view[k].side - i + n) % n;
+            const bool isFar = std::min(ahead, n - ahead) > 2;
+            const bool whole = view[k].from == 0 && view[k].to == 1;
+            const auto& plain = d[std::size_t(view[k].side)];
+            if (isFar) {
+              ++far;
+              wrong += !whole;
+              for (std::size_t v = 0; v < dv.size(); ++v) {
+                const double g = 1 + repulsion * d[std::size_t(i)][v] / L;
+                worst = std::max(worst, std::abs(dv[v] * g - plain[v]) / (1e-300 + plain[v]));
+              }
+            } else if (whole) {
+              ++near;
+              wrong += dv != plain;
+            }
+          }
+          for (std::size_t v = 0; v < h.size(); ++v) formed = std::max(formed, std::abs(1 - (shares[0][v] + shares[1][v]) - h[v]));
+        }
+        CHECK(far == 8 * 3);
+        CHECK(near > 0);
+        CHECK(wrong == 0);
+        CHECK(worst < 1e-9);
+        CHECK(formed < 1e-9);
+      }
+    // It counts; without it (0) the patch is that of the far sides of the cut without a
+    // pullback; and each strength is read only with its own choice.
+    settings.hWidths = HWidths::Automatic;
+    settings.implicitRepulsion = 1.0;
+    const auto depth = fresh(model, settings);
+    Settings none = settings, cut = settings, pulled = settings, other = settings;
+    none.implicitRepulsion = 0.0;
+    cut.implicitFarSides = FarSides::Cut;
+    cut.implicitPullback = 0.0;
+    pulled.implicitFarSides = FarSides::Cut;
+    other.implicitPullback = 7.0;
+    const auto n0 = fresh(model, none), c0 = fresh(model, cut), p = fresh(model, pulled);
+    CHECK(samples::distance(n0->surface.points, depth->surface.points) > 0);
+    CHECK(samples::distance(n0->surface.points, c0->surface.points) == 0);
+    CHECK(samples::distance(p->surface.points, depth->surface.points) > 0);
+    CHECK(samples::distance(p->surface.points, c0->surface.points) > 0);
+    CHECK(samples::distance(fresh(model, other)->surface.points, depth->surface.points) == 0);
+    pulled.implicitRepulsion = 7.0;
+    CHECK(samples::distance(fresh(model, pulled)->surface.points, p->surface.points) == 0);
+    // A perimeter of five sides or fewer has no far sides.
+    {
+      const PatchModel small = samples::load("patch-1.mgbs");
+      Settings s = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+      s.localParameters = Local::Implicit;
+      s.hWidths = HWidths::Off;
+      const auto with = fresh(small, s);
+      REQUIRE(with->sides(0) <= 5);
+      s.implicitRepulsion = 0.0;
+      CHECK(samples::distance(fresh(small, s)->surface.points, with->surface.points) == 0);
+    }
+    // Settings that are not numbers are refused.
+    for (int which = 0; which < 3; ++which) {
+      Settings bad = settings;
+      (which == 0 ? bad.implicitRepulsion : which == 1 ? bad.implicitHolePartner : bad.simpleDomainMinEllipse) = std::nan("");
+      CHECK_THROWS_AS(fresh(model, bad), af::Error);
+    }
+  }
 }
 
 TEST_CASE("implicit local parameters: the foot point parameter as s") {
