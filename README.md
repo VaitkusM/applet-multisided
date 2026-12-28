@@ -741,6 +741,21 @@ control point or control vector with its coordinates.
   the isophote and environment maps, which takes the noise of the
   triangles out of them (and flattens sharp features with it; 0: off).
   The border of the patch is left out of it.
+  Among the scalar fields (View tab, *Field*; `style.set {field}`) are four
+  **distortion maps**, shown in the domain view as well: `conformal` and
+  `arap` of the patch as a map from its domain to the surface, and
+  `sideConformal` and `sideArap` of the map from the domain to the local
+  parameters (s, h) of the selected side. In a triangle such a map stretches
+  lengths by factors between s2 and s1 (its singular values). *Conformal*
+  is (s1/s2 + s2/s1)/2: 1 where angles are kept. *ARAP* is the symmetric
+  one, (s1 - 1)² + (1/s1 - 1)² + (s2 - 1)² + (1/s2 - 1)², 0 where lengths are
+  kept, after the image is scaled as a whole to the area of the domain
+  (over the triangles the map does not flatten). A vertex has the mean over
+  its triangles; a flattened triangle counts 1e6, as happens to the local
+  parameters of a side far from the side — raise the cutoff or set the
+  range by hand where such values take the range. `patch.info` reports the
+  map shown (`distortionField`); `patch.field` also returns the vertices in
+  the domain.
   *Scale* (View tab; `Q`; `style.set {banding, bands}`) shows a curvature —
   or any field — in steps instead of a smooth colour map: *Quantized*, in
   *Steps* colours of the map, each for an equal part of the range, or

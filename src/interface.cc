@@ -1951,7 +1951,22 @@ void Multisided::inspectTab() {
 
 void Multisided::displaySection() {
   // (Without the panel's "Control net" checkbox: "Control structure" below has that.)
-  af::panels::display(style, {}, false, &scene);
+  af::panels::display(style, kSurfaceFields, false, &scene);
+  if (const DistortionName* shown = style.shading == af::Shading::Field ? distortionName(style.field) : nullptr) {
+    const char* map = shown->ofSide ? "The map from the domain to (s, h) of the selected side (Inspect tab)"
+                                    : "The patch as a map from its domain";
+    if (!distortionProblem_.empty()) ImGui::TextWrapped("No map: %s.", distortionProblem_.c_str());
+    else if (shown->measure == patch::Distortion::Conformal)
+      ImGui::TextWrapped("%s: (s1 / s2 + s2 / s1) / 2 of its two stretches s1, s2. 1 where angles are kept.", map);
+    else
+      ImGui::TextWrapped("%s, scaled to the area of the domain: (s - 1)^2 + (1 / s - 1)^2 of its two stretches, "
+                         "added. 0 where lengths are kept.", map);
+    ImGui::SetItemTooltip("A distortion map, shown in the domain as well. Per triangle, from the corners of the\n"
+                          "triangle in the domain and in the image; at a vertex the mean over its triangles.\n"
+                          "Where the map flattens a triangle to a line the value is 1e6: the local parameters\n"
+                          "of a side do so far from the side. If a few large values take the whole range,\n"
+                          "raise the cutoff or set the range by hand.");
+  }
   applyTransparency();
   ImGui::Checkbox("Transparent (T)", &transparent_);
   ImGui::SetItemTooltip("See through the surface, to what is behind and inside it");

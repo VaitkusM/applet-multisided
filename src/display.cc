@@ -395,6 +395,46 @@ void Multisided::showFields() {
     sideMark_->addPolyline(flat(e.outline[std::size_t(inspector_.side)]));
   }
   refreshExamination();  // (the picked point sits on the domain as it is drawn now)
+  // (The meshes may be new ones, without the field; and the side another.)
+  distortionField_.reset();
+  refreshDistortionField();
+  requestRedraw();
+}
+
+// The maps of distortion: scalar fields of the surface and of the domain,
+// made when one is shown and when what it is made of has changed.
+void Multisided::refreshDistortionField() {
+  const DistortionName* name = style.shading == af::Shading::Field ? distortionName(style.field) : nullptr;
+  if (!name || !evaluation_) return;
+  const patch::Evaluation& e = *evaluation_;
+  const DistortionField wanted{evaluation_.get(), name->field, name->ofSide ? inspector_.side : -1};
+  if (distortionField_ == wanted) return;
+  distortionField_ = wanted;
+  const std::string before = std::exchange(distortionProblem_, std::string());
+  std::vector<double> values;
+  try {
+    if (!name->ofSide) {
+      values = patch::distortion(e.domain, e.surface.triangles, e.surface.points, name->measure);
+    } else {
+      if (!e.has(patch::FieldId::S) || !e.has(patch::FieldId::H) || sideCount(e) == 0)
+        throw af::Error("this patch has no local parameters s and h of its sides");
+      const SideRef side = sideRef(e, std::clamp(inspector_.side, 0, sideCount(e) - 1));
+      const std::vector<double> s = e.field({patch::FieldId::S, side.loop, side.side, 0, 0});
+      const std::vector<double> h = e.field({patch::FieldId::H, side.loop, side.side, 0, 0});
+      std::vector<af::Vec3> image(e.domain.size());
+      if (s.size() != image.size() || h.size() != image.size()) throw af::Error("s and h are not given at every vertex");
+      for (std::size_t i = 0; i < image.size(); ++i) image[i] = {s[i], h[i], 0.0};
+      values = patch::distortion(e.domain, e.surface.triangles, image, name->measure);
+    }
+  } catch (const af::Error& error) {
+    // (Nothing to show: zeros, and the reason once.)
+    distortionProblem_ = error.what();
+    if (distortionProblem_ != before) say("No map of distortion: " + distortionProblem_);
+    values.clear();
+  }
+  values.resize(surface_->mesh().points.size(), 0.0);
+  if (domainMesh_->mesh().points.size() == values.size()) domainMesh_->setField(name->field, values);
+  surface_->setField(name->field, std::move(values));
   requestRedraw();
 }
 
@@ -634,6 +674,7 @@ void Multisided::update() {
       if (modelChanged(patch::Change::Everything)) say("The edit was undone: " + why);
     }
   }
+  refreshDistortionField();  // (cheap while nothing it is made of has changed)
   // The blend of the selected control point follows the selection: its
   // iso-lines if they are shown (which also brings the examined values up
   // to date), else just its value at the picked point.
@@ -703,6 +744,18 @@ void Multisided::update() {
   domainStyle_.wireframe = showDomainMesh_;
   domainStyle_.solidMarkers = style.solidMarkers;
   domainStyle_.curveScale = style.curveScale;
+  // A map of distortion is shown on the domain as on the surface.
+  if (style.shading == af::Shading::Field && distortionName(style.field) && distortionField_ && distortionProblem_.empty()) {
+    domainStyle_.shading = af::Shading::Field;
+    domainStyle_.field = style.field;
+    domainStyle_.colormap = style.colormap;
+    domainStyle_.rangeMode = style.rangeMode;
+    domainStyle_.cutoff = style.cutoff;
+    domainStyle_.range = style.range;
+    domainStyle_.isolines = style.isolines;
+    domainStyle_.banding = style.banding;
+    domainStyle_.bands = style.bands;
+  }
 }
 
 }  // namespace ms

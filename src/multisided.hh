@@ -180,6 +180,17 @@ private:
   std::array<int, kFieldTypes> isoSegments_{};   // segments drawn per field type
   std::optional<std::pair<double, double>> deficiencyRange_;  // min and max of the shown weight deficiency
   std::string inspectNote_;                      // what could not be shown, and why
+  // The map of distortion that the surface and the domain have as a scalar
+  // field (names.hh: kDistortionNames): what it was made of, so that it is
+  // made anew only when that has changed.
+  struct DistortionField {
+    const patch::Evaluation* evaluation;
+    std::string field;
+    int side;  // of the selected side: its running number; -1 for a map of the patch
+    bool operator==(const DistortionField&) const = default;
+  };
+  std::optional<DistortionField> distortionField_;
+  std::string distortionProblem_;                // why there is none, if it was asked for
   // Text of the level lists as edited (Inspector::Levels::list holds the same).
   std::array<std::array<char, 128>, 6> levelText_{};
   // The control point whose blend is shown, to notice when the selection changes.
@@ -871,6 +882,7 @@ private:
   // the surface and in the domain, and the domain itself — flat, or lifted to
   // the height of one of the fields.
   void showFields();
+  void refreshDistortionField();
 
   // --- Pick & Examine -------------------------------------------------------------------------------
 

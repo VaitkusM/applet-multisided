@@ -7,6 +7,7 @@ add_library(patchcore STATIC
   src/biharmonic_spatch.cc
   src/cdgbs.cc
   src/constraints.cc
+  src/distortion.cc
   src/evaluator.cc
   src/formats.cc
   src/model.cc
@@ -44,6 +45,7 @@ set(patchcore_test_files
   biharmonic
   biharmonic_spatch
   constraints
+  distortion
   formats
   groups
   hybrid_gb

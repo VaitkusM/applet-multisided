@@ -6,9 +6,12 @@
 
 #include <af/af.hh>
 
+#include <patch/distortion.hh>
+
 #include <array>
 #include <cstddef>
 #include <string>
+#include <string_view>
 
 namespace ms {
 
@@ -286,6 +289,29 @@ inline constexpr std::array kPlacementNames{
     Name{"alpha, beta", "alphaBeta"},
     Name{"alpha only", "alpha"},
 };
+// The maps of distortion among the scalar fields of the surface (the "Field"
+// of the Surface section; style.set {"shading": "field", "field": ...}):
+// of the patch as a map from its domain, and of the local parameters (s, h)
+// of the selected side as a map from the domain.
+struct DistortionName {
+  const char* field;
+  patch::Distortion measure;
+  bool ofSide;
+};
+inline constexpr std::array kDistortionNames{
+    DistortionName{"conformal", patch::Distortion::Conformal, false},
+    DistortionName{"arap", patch::Distortion::SymmetricArap, false},
+    DistortionName{"sideConformal", patch::Distortion::Conformal, true},
+    DistortionName{"sideArap", patch::Distortion::SymmetricArap, true},
+};
+inline const DistortionName* distortionName(std::string_view field) {
+  for (const DistortionName& name : kDistortionNames)
+    if (field == name.field) return &name;
+  return nullptr;
+}
+// What the Surface section offers as "Field".
+inline constexpr const char* kSurfaceFields[] = {"mean", "gauss", "conformal", "arap", "sideConformal", "sideArap"};
+
 // Indexed by FieldType.
 inline constexpr std::array kFieldNames{
     Name{"h-lines", "h"},
