@@ -433,8 +433,29 @@ void Multisided::refreshDistortionField() {
     values.clear();
   }
   values.resize(surface_->mesh().points.size(), 0.0);
-  if (domainMesh_->mesh().points.size() == values.size()) domainMesh_->setField(name->field, values);
-  surface_->setField(name->field, std::move(values));
+  af::FieldInfo info;
+  if (name->measure == patch::Distortion::SymmetricArap) {
+    // On a logarithmic scale, which is 0 where the measure is: log10(1 + E).
+    // The measure itself runs over many orders of magnitude, and a few
+    // triangles would take the whole range of the colours.
+    for (double& value : values) value = std::log10(1.0 + value);
+    info.floor = 0.0;
+    info.label = "log10(1 + ARAP)";
+  } else {
+    info.label = "conformal";
+  }
+  if (name->ofSide && distortionProblem_.empty()) {
+    // Where the side has no say -- its h near 1, its ribbon without weight --
+    // the map of its parameters means nothing (it is flattened there, and
+    // the measures are huge): no value, which is drawn grey.
+    const SideRef side = sideRef(e, std::clamp(inspector_.side, 0, sideCount(e) - 1));
+    const std::vector<double> h = e.field({patch::FieldId::H, side.loop, side.side, 0, 0});
+    for (std::size_t i = 0; i < values.size() && i < h.size(); ++i)
+      if (h[i] > kDistortionShownBelow) values[i] = af::kNoValue;
+    info.label += ", side " + std::to_string(inspector_.side);
+  }
+  if (domainMesh_->mesh().points.size() == values.size()) domainMesh_->setField(name->field, values, info);
+  surface_->setField(name->field, std::move(values), std::move(info));
   requestRedraw();
 }
 

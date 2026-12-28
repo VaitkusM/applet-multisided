@@ -304,6 +304,8 @@ inline constexpr std::array kDistortionNames{
     DistortionName{"sideConformal", patch::Distortion::Conformal, true},
     DistortionName{"sideArap", patch::Distortion::SymmetricArap, true},
 };
+// The maps of the parameters of a side show nothing where its h is above this.
+inline constexpr double kDistortionShownBelow = 0.95;
 inline const DistortionName* distortionName(std::string_view field) {
   for (const DistortionName& name : kDistortionNames)
     if (field == name.field) return &name;

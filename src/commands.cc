@@ -198,7 +198,7 @@ Returns:
   constraintForm, ng1Tolerance, ng1Refinements, ng1KeepEndDerivatives: as patch.set takes them
   constrainedSides: integer - sides whose ribbon is scaled or sheared (patch.constraints)
   deficiency: [min, max] - of the weight deficiency while its iso-lines are shown, else nothing
-  distortionField: null, or while one of the maps of distortion is the field shown (style.set {"shading": "field", "field": "conformal" | "arap" | "sideConformal" | "sideArap"}) {field, made: boolean, onDomain: whether the domain view shows it too, problem: why there is none, side: the selected side for "sideConformal" and "sideArap" (else null), min, max: the least and the largest value at a vertex}. The values themselves: mesh.getField {"name": "patch", "field": ...}. "conformal", "arap": of the patch as a map from its domain to the surface; "sideConformal", "sideArap": of the map from the domain to the local parameters (s, h) of the selected side (patch.inspect {"side": ...}). Conformal: (s1 / s2 + s2 / s1) / 2 of the two stretches s1 >= s2 of the map in a triangle, 1 where it keeps angles. ARAP (symmetric): (s1 - 1)^2 + (1 / s1 - 1)^2 + (s2 - 1)^2 + (1 / s2 - 1)^2 after the image is scaled as a whole to the area of the domain, 0 where it keeps lengths. At a vertex the mean over its triangles by their areas in the domain; at most 1e6
+  distortionField: null, or while one of the maps of distortion is the field shown (style.set {"shading": "field", "field": "conformal" | "arap" | "sideConformal" | "sideArap"}) {field, made: boolean, onDomain: whether the domain view shows it too, problem: why there is none, side: the selected side for "sideConformal" and "sideArap" (else null), min, max: the least and the largest value at a vertex that has one, vertices: how many have one}. The values themselves: mesh.getField {"name": "patch", "field": ...}. "conformal", "arap": of the patch as a map from its domain to the surface; "sideConformal", "sideArap": of the map from the domain to the local parameters (s, h) of the selected side (patch.inspect {"side": ...}), with no value (NaN; drawn grey) at the vertices where h of that side is above 0.95: the ribbon of the side has no weight there. Conformal: (s1 / s2 + s2 / s1) / 2 of the two stretches s1 >= s2 of the map in a triangle, 1 where it keeps angles. ARAP (symmetric): E = (s1 - 1)^2 + (1 / s1 - 1)^2 + (s2 - 1)^2 + (1 / s2 - 1)^2 after the image is scaled as a whole to the area of the domain, 0 where it keeps lengths; the field is log10(1 + E), which is 0 there too, and blue with the blue - green - red colours. At a vertex the mean of the measure over its triangles by their areas in the domain; a triangle counts at most 1e6
   isolines: object - the number of iso-line segments drawn at the moment, for h, s, sideBlend, controlBlend, deficiency, distance, viewDistance and viewWeight
   beyondDomain: object - what patch.show's distanceSectors and outsideIsolines draw: distanceSectors, outsideIsolines, outsideMargin as set; sectors: the sectors of the selected side's distance that there are in the region drawn ("beside", "beyondStart", "beyondEnd" of a straight side; "arc", "startCap", "endCap", "behind" of a parabola that bulges into the domain; "arc", "startInner", "startOuter", "endInner", "endOuter", "overlap" of a reversed one, or "uncapped"; "circle" of a hole); separators: the number of lines between and within them that cross the region; outsideSegments: the number of iso-line segments drawn out of the domain
   seconds: number - how long the last evaluation took
@@ -405,9 +405,18 @@ Returns:
                                   {"onDomain", made && domainMesh_->field(shown->field).size() == values.size()},
                                   {"side", shown->ofSide ? af::Json(inspector_.side) : af::Json()}};
           if (made) {
-            const auto [lo, hi] = std::minmax_element(values.begin(), values.end());
-            r["distortionField"]["min"] = *lo;
-            r["distortionField"]["max"] = *hi;
+            // (Of the vertices that have a value: see kDistortionShownBelow.)
+            double lo = 0, hi = 0;
+            std::size_t count = 0;
+            for (const double v : values) {
+              if (!std::isfinite(v)) continue;
+              lo = count ? std::min(lo, v) : v;
+              hi = count ? std::max(hi, v) : v;
+              ++count;
+            }
+            r["distortionField"]["min"] = count ? af::Json(lo) : af::Json();
+            r["distortionField"]["max"] = count ? af::Json(hi) : af::Json();
+            r["distortionField"]["vertices"] = count;
           }
         } else {
           r["distortionField"] = af::Json();

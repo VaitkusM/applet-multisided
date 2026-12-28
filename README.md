@@ -748,14 +748,19 @@ control point or control vector with its coordinates.
   parameters (s, h) of the selected side. In a triangle such a map stretches
   lengths by factors between s2 and s1 (its singular values). *Conformal*
   is (s1/s2 + s2/s1)/2: 1 where angles are kept. *ARAP* is the symmetric
-  one, (s1 - 1)² + (1/s1 - 1)² + (s2 - 1)² + (1/s2 - 1)², 0 where lengths are
-  kept, after the image is scaled as a whole to the area of the domain
-  (over the triangles the map does not flatten). A vertex has the mean over
-  its triangles; a flattened triangle counts 1e6, as happens to the local
-  parameters of a side far from the side — raise the cutoff or set the
-  range by hand where such values take the range. `patch.info` reports the
-  map shown (`distortionField`); `patch.field` also returns the vertices in
-  the domain.
+  one, E = (s1 - 1)² + (1/s1 - 1)² + (s2 - 1)² + (1/s2 - 1)², 0 where lengths
+  are kept, after the image is scaled as a whole to the area of the domain
+  (over the triangles the map does not flatten); the field is log10(1 + E),
+  so that a few large values do not take the whole range, and with the
+  blue – green – red colours it is blue where there is no distortion. A
+  vertex has the mean over its triangles. The maps of a side are grey where
+  h of the side is above 0.95: its ribbon has no weight there, the
+  parameters are flattened and the measures mean nothing. `patch.info`
+  reports the map shown (`distortionField`); `patch.field` also returns the
+  vertices in the domain.
+  A **colour bar** at the left edge of the view gives the values of the
+  colours of whatever field is shown (*Colour bar*, View tab;
+  `style.set {colorBar}`).
   *Scale* (View tab; `Q`; `style.set {banding, bands}`) shows a curvature —
   or any field — in steps instead of a smooth colour map: *Quantized*, in
   *Steps* colours of the map, each for an equal part of the range, or

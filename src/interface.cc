@@ -1959,13 +1959,12 @@ void Multisided::displaySection() {
     else if (shown->measure == patch::Distortion::Conformal)
       ImGui::TextWrapped("%s: (s1 / s2 + s2 / s1) / 2 of its two stretches s1, s2. 1 where angles are kept.", map);
     else
-      ImGui::TextWrapped("%s, scaled to the area of the domain: (s - 1)^2 + (1 / s - 1)^2 of its two stretches, "
-                         "added. 0 where lengths are kept.", map);
+      ImGui::TextWrapped("%s, scaled to the area of the domain: E = (s - 1)^2 + (1 / s - 1)^2 of its two stretches, "
+                         "added; shown as log10(1 + E). 0 (blue) where lengths are kept.", map);
     ImGui::SetItemTooltip("A distortion map, shown in the domain as well. Per triangle, from the corners of the\n"
                           "triangle in the domain and in the image; at a vertex the mean over its triangles.\n"
-                          "Where the map flattens a triangle to a line the value is 1e6: the local parameters\n"
-                          "of a side do so far from the side. If a few large values take the whole range,\n"
-                          "raise the cutoff or set the range by hand.");
+                          "Of the parameters of a side: grey where h of the side is above 0.95, where its\n"
+                          "ribbon has no weight and the map means nothing.");
   }
   applyTransparency();
   ImGui::Checkbox("Transparent (T)", &transparent_);
