@@ -1313,16 +1313,18 @@ void Multisided::parametersTab() {
   if (section("h: across the side")) {
     hWidthControls();
     if (implied) {
-      static const std::vector<patch::Settings::ImplicitFarSides> kFarSides{patch::Settings::ImplicitFarSides::Depth,
-                                                                            patch::Settings::ImplicitFarSides::Cut};
+      static const std::vector<patch::Settings::ImplicitFarSides> kFarSides{patch::Settings::ImplicitFarSides::Pullback,
+                                                                            patch::Settings::ImplicitFarSides::Depth};
       changed |= combo("Far sides", settings_.implicitFarSides, kFarSides, kFarSidesNames);
       ImGui::SetItemTooltip("Which sides count as nearer than they are in h of a side, the more so the farther the\n"
                             "point is from the side: a side that is far around the perimeter but near in the plane\n"
                             "(the other leg of a hairpin) then does not hold the lines of h back.\n"
-                            "By depth (the default; \"M8\"): for every side, the sides more than two away around the\n"
-                            "perimeter. Nothing in a perimeter of five sides or fewer.\n"
-                            "Of cut sides: only for a side with an h-width below 1, all sides but its two neighbours\n"
-                            "(the former form, with the pullback).");
+                            "Pullback (the default): only for a side with an h-width below 1, all sides but its two\n"
+                            "neighbours.\n"
+                            "By depth (\"M8\"): for every side, the sides more than two away around the perimeter;\n"
+                            "nothing in a perimeter of five sides or fewer. Not for a long side between two short\n"
+                            "ones: its h then reaches 1 a short way into the domain, and the patch loses its shape\n"
+                            "there (DoubleVB, pd-pocket).");
       if (settings_.implicitFarSides == patch::Settings::ImplicitFarSides::Depth) {
         changed |= slider("Repulsion", settings_.implicitRepulsion, 0.0, patch::Settings::kMaxRepulsion);
         ImGui::SetItemTooltip("Far sides by depth: their distances are divided by 1 + repulsion * d / L, with d the\n"

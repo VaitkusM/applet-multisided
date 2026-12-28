@@ -1130,12 +1130,10 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
     CHECK(settings.implicitDistance == Distance::Radial);  // the defaults
     CHECK(settings.implicitPullback == 2.0);
     settings.implicitPullback = 0.0;
-    // (This test is of the former forms of h -- the far sides those of a cut side, with the
-    // pullback, and the weight 1 / d^2 of a hole with the root in its h --, which are no
-    // longer the defaults. Those are tested below: "elliptic holes, ...".)
-    CHECK(settings.implicitFarSides == Settings::ImplicitFarSides::Depth);
+    // (This test is of the weight 1 / d^2 of a hole, with the root in its h, which is no
+    // longer the default. The weight with a partner is tested below: "elliptic holes, ...".)
+    CHECK(settings.implicitFarSides == Settings::ImplicitFarSides::Pullback);
     CHECK(settings.implicitHoleWeight == Settings::ImplicitHoleWeight::Partner);
-    settings.implicitFarSides = Settings::ImplicitFarSides::Cut;
     settings.implicitHoleWeight = Settings::ImplicitHoleWeight::Square;
     std::vector<std::vector<af::Vec3>> surfaces;
     for (Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
@@ -1417,7 +1415,6 @@ TEST_CASE("implicit local parameters: Euclidean, algebraic and radial distances 
     const PatchModel model = samples::load("DoubleVB.gbs");
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     settings.localParameters = Local::Implicit;
-    settings.implicitFarSides = Settings::ImplicitFarSides::Cut;
     settings.implicitPullback = 0.0;
     const auto plain = fresh(model, settings);
     settings.implicitPullback = 2.0;
@@ -1442,7 +1439,7 @@ TEST_CASE("elliptic holes, the distance from a hole, the weight with a partner a
     CHECK(defaults.implicitHoleDistance == HoleDistance::Radial);
     CHECK(defaults.implicitHoleWeight == HoleWeight::Partner);
     CHECK(defaults.implicitHolePartner == 1.0);
-    CHECK(defaults.implicitFarSides == FarSides::Depth);
+    CHECK(defaults.implicitFarSides == FarSides::Pullback);
     CHECK(defaults.implicitRepulsion == 1.0);
     CHECK(defaults.implicitPullback == 2.0);
   }
@@ -1633,6 +1630,7 @@ TEST_CASE("elliptic holes, the distance from a hole, the weight with a partner a
     const PatchModel model = samples::load("DoubleVB.gbs");
     Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
     settings.localParameters = Local::Implicit;
+    settings.implicitFarSides = FarSides::Depth;
     for (const HWidths widths : {HWidths::Off, HWidths::Automatic})
       for (const double repulsion : {1.0, 2.5}) {
         CAPTURE(int(widths));
@@ -1684,16 +1682,16 @@ TEST_CASE("elliptic holes, the distance from a hole, the weight with a partner a
         CHECK(worst < 1e-9);
         CHECK(formed < 1e-9);
       }
-    // It counts; without it (0) the patch is that of the far sides of the cut without a
-    // pullback; and each strength is read only with its own choice.
+    // It counts; without it (0) the patch is that of the pullback at 0; and each strength
+    // is read only with its own choice.
     settings.hWidths = HWidths::Automatic;
     settings.implicitRepulsion = 1.0;
     const auto depth = fresh(model, settings);
     Settings none = settings, cut = settings, pulled = settings, other = settings;
     none.implicitRepulsion = 0.0;
-    cut.implicitFarSides = FarSides::Cut;
+    cut.implicitFarSides = FarSides::Pullback;
     cut.implicitPullback = 0.0;
-    pulled.implicitFarSides = FarSides::Cut;
+    pulled.implicitFarSides = FarSides::Pullback;
     other.implicitPullback = 7.0;
     const auto n0 = fresh(model, none), c0 = fresh(model, cut), p = fresh(model, pulled);
     CHECK(samples::distance(n0->surface.points, depth->surface.points) > 0);
@@ -1708,6 +1706,7 @@ TEST_CASE("elliptic holes, the distance from a hole, the weight with a partner a
       const PatchModel small = samples::load("patch-1.mgbs");
       Settings s = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
       s.localParameters = Local::Implicit;
+      s.implicitFarSides = FarSides::Depth;
       s.hWidths = HWidths::Off;
       const auto with = fresh(small, s);
       REQUIRE(with->sides(0) <= 5);

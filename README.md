@@ -436,13 +436,17 @@ control point or control vector with its coordinates.
   hole then starts linearly at its edge without the square root that
   *Square, root*, the former form with `1 / d^2`, needs for it.
   *Far sides* (`implicitFarSides`) is which sides count as nearer than they
-  are in `h` of a side: *By depth*, the default, for every side those more
-  than two sides away around the perimeter, by `1 + repulsion * d / L`
-  (*Repulsion*, `implicitRepulsion`, 1; nothing changes in a perimeter of
-  five sides or fewer), so that the far leg of a hairpin does not hold the
-  lines of `h` back; *Of cut sides* is the former *Pullback*, below. The
-  weight with a partner and the far sides by depth together are the "M8" of
-  the note. `patchcli` has `--min-ellipse`, `--hole-distance`,
+  are in `h` of a side: *Pullback*, the default, is described below; *By
+  depth* does it for every side, with those more than two sides away around
+  the perimeter, by `1 + repulsion * d / L`, `L` the mean chord of the
+  side's two neighbours (*Repulsion*, `implicitRepulsion`, 1; nothing
+  changes in a perimeter of five sides or fewer), so that the far leg of a
+  hairpin does not hold the lines of `h` back. The weight with a partner and
+  the far sides by depth together are the "M8" of the note. *By depth* is
+  not the default: where a long side lies between two short ones `L` is
+  small, `h` of the side reaches 1 a short way into the domain, and the
+  patch loses its shape in the middle — `DoubleVB.gbs` and `pd-pocket.mgbs`
+  among the samples. `patchcli` has `--min-ellipse`, `--hole-distance`,
   `--hole-weight`, `--hole-partner`, `--far-sides` and `--repulsion`. See
   `doc/domain.md` and `doc/local-parameters.md` of libcdgbs.
 - **Reversed parabolas** (after the note *Fordított parabola élek*, v1.3,
@@ -604,7 +608,7 @@ control point or control vector with its coordinates.
   continuously differentiable; off, it is the Euclidean distance from the
   segment (that of the fork), with which the curvature of the patch jumps
   along the perpendiculars through the ends of every straight side.
-  *Pullback* (with *Far sides*: *Of cut sides*) acts on sides
+  *Pullback* (*Far sides*: *Pullback*) acts on sides
   with an h-width below 1 only: the sides beyond the two neighbours count as
   nearer the farther a point is from the side, so that its `h` reaches 1
   sooner (2 by default; 0: off). It has nothing to do with the *drawback* of the blend
