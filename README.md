@@ -892,6 +892,12 @@ cmake --preset web && cmake --build --preset web && ctest --preset web -j 8
 python3 -m http.server -d build/web/dist/applet-multisided 8000
 ```
 
+The applet shows the commit it was built from and the date and time of that
+commit (in the time zone it was made in) at the right end of its menu bar (`patch.info` has them as `build`): a header
+written at every build by `cmake/BuildInfo.cmake`. A `+` after the commit
+means that tracked files differed from it when the applet was built;
+`unknown` that there was no git to ask.
+
 ## Layout
 
 | Path | What |

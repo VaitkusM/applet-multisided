@@ -68,4 +68,15 @@ if(AF_BUILD_GUI)
     DATA data
     FILES "${PROJECT_BINARY_DIR}/licenses.txt"
     LIBS patchcore)
+  # The commit the applet is built from, shown on its menu bar: a header made
+  # at every build (cmake/BuildInfo.cmake), which changes only with the commit.
+  add_custom_target(build_info
+    COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT=${PROJECT_BINARY_DIR}/generated/build_info.hh"
+            -P "${PROJECT_SOURCE_DIR}/cmake/BuildInfo.cmake"
+    BYPRODUCTS "${PROJECT_BINARY_DIR}/generated/build_info.hh"
+    COMMENT "The commit of this build"
+    VERBATIM)
+  add_dependencies(applet-multisided build_info)
+  target_include_directories(applet-multisided PRIVATE "${PROJECT_BINARY_DIR}/generated")
 endif()

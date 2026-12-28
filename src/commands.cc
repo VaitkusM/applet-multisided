@@ -1,6 +1,8 @@
 // The applet's own script commands (patch.*), on top of the framework's.
 #include "multisided.hh"
 
+#include "build_info.hh"
+
 namespace ms {
 
 af::Json Multisided::examinationJson() const {
@@ -199,12 +201,14 @@ Returns:
   isolines: object - the number of iso-line segments drawn at the moment, for h, s, sideBlend, controlBlend, deficiency, distance, viewDistance and viewWeight
   beyondDomain: object - what patch.show's distanceSectors and outsideIsolines draw: distanceSectors, outsideIsolines, outsideMargin as set; sectors: the sectors of the selected side's distance that there are in the region drawn ("beside", "beyondStart", "beyondEnd" of a straight side; "arc", "startCap", "endCap", "behind" of a parabola that bulges into the domain; "arc", "startInner", "startOuter", "endInner", "endOuter", "overlap" of a reversed one, or "uncapped"; "circle" of a hole); separators: the number of lines between and within them that cross the region; outsideSegments: the number of iso-line segments drawn out of the domain
   seconds: number - how long the last evaluation took
-  warning: string - what the libraries noted on this patch, empty if nothing)",
+  warning: string - what the libraries noted on this patch, empty if nothing
+  build: object - what the menu bar shows at its right end: commit (the commit the applet was built from, seven digits; "+" after it: with changes that were not committed; "unknown" if it could not be told) and date (the date and time of that commit, YYYY-MM-DD HH:MM in the time zone it was made in, or empty))",
       [this](const af::Json&, const af::Arrays&) {
         requirePatch();
         af::Reply reply;
         af::Json& r = reply.result;
         r["file"] = fileName_;
+        r["build"] = {{"commit", kBuildCommit}, {"date", kBuildDate}};
         r["type"] = kTypeNames[std::size_t(settings_.type)].key;
         r["domain"] = kDomainNames[std::size_t(settings_.domain)].key;
         r["parameterization"] = kParamNames[std::size_t(settings_.parameterization)].key;

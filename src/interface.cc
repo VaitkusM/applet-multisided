@@ -2,6 +2,8 @@
 // selection under them, the Domain and Pick & Examine windows.
 #include "multisided.hh"
 
+#include "build_info.hh"
+
 namespace ms {
 
 void Multisided::examineWindow() {
@@ -323,6 +325,19 @@ void Multisided::menuBar() {
   }
   if (ImGui::MenuItem("Help")) showHelp_ = !showHelp_;
   if (ImGui::MenuItem("About")) showAbout_ = !showAbout_;
+  // The commit this was built from and its date and time, at the right end of the bar (where there is room).
+  {
+    const std::string build = kBuildDate[0] ? std::string(kBuildCommit) + "  " + kBuildDate : std::string(kBuildCommit);
+    const float width = ImGui::CalcTextSize(build.c_str()).x, pad = ImGui::GetStyle().ItemSpacing.x;
+    const float at = ImGui::GetWindowWidth() - width - 2 * pad;
+    if (at > ImGui::GetCursorPosX() + pad) {
+      ImGui::SameLine(at);
+      ImGui::TextDisabled("%s", build.c_str());
+      ImGui::SetItemTooltip("The commit this applet was built from, and the date and time of that commit\n"
+                            "(in the time zone it was made in).\n"
+                            "(A \"+\" after it: built with changes that were not committed.)");
+    }
+  }
   ImGui::EndMainMenuBar();
 }
 
