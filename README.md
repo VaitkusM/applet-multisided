@@ -709,6 +709,20 @@ control point or control vector with its coordinates.
   and how close `s` is to the parameter on them; `patch.info` gives
   `implicitParameters.sideCalibrations`); straight sides and reversed
   parabolas keep the blended `s`. It is twice continuously differentiable.
+  *Factor from* (`implicitCalibration`) says how `c` is had at a point:
+  *Spline* (`"spline"`, the default) takes it from a cubic spline through
+  65 samples of `log c` along the side; *Formula* (`"direct"`) evaluates
+  `c = t / (1 - t) * d_next / d_prev` with the two distances taken at the
+  point `t` of the side, so that `s` is the parameter on the side to
+  rounding and `c` is as smooth along the side as the distances are, at the
+  cost of two more distances per point. The formula does not go on beyond
+  the ends of the side (carried through the corner it jumps); *Beyond ends*
+  (`implicitCalibrationEnds`) says how `log c` goes on there: *Constant*
+  (`"clamped"`; `s` then bends where that begins), *By slope* (`"linear"`)
+  or *By slope and curvature* (`"quadratic"`, the default, twice
+  continuously differentiable as the spline). On the sample patches the
+  four give the same surfaces: the patches differ by at most 0.015% of
+  their size.
   *s along side* applies to it as to any other `s`, and then also works on
   a side whose blended `s` cannot be re-parameterized.
   *s along side* (`implicitReparameterization`, none by default)

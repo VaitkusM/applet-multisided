@@ -243,6 +243,16 @@ inline constexpr std::array kImplicitSNames{
     Name{"Confocal (Shepard)", "confocalShepard"},
     Name{"Calibrated", "calibrated"},
 };
+// How the factor of the calibrated s is had, and how it goes on beyond the ends of a side.
+inline constexpr std::array kCalibrationNames{
+    Name{"Spline", "spline"},
+    Name{"Formula", "direct"},
+};
+inline constexpr std::array kCalibrationEndsNames{
+    Name{"Constant", "clamped"},
+    Name{"By slope", "linear"},
+    Name{"By slope and curvature", "quadratic"},
+};
 // What the implicit s of a side is re-parameterized to on the side itself.
 inline constexpr std::array kReparameterizationNames{
     Name{"None", "none"},

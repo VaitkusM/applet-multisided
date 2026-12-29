@@ -1420,10 +1420,36 @@ void Multisided::parametersTab() {
         taken += (taken.empty() ? "" : ", ") + std::to_string(side);
         residual = std::max(residual, calibrations[side].residual);
       }
+      const bool direct = settings_.implicitCalibration == patch::Settings::ImplicitCalibration::Direct;
       if (taken.empty()) ImGui::TextWrapped("Calibrated on no side: none is a parabola that bulges into the domain.");
+      else if (direct) ImGui::TextWrapped("Calibrated on side %s, by the formula.", taken.c_str());
       else ImGui::TextWrapped("Calibrated on side %s, within %.4f.", taken.c_str(), residual);
-      ImGui::SetItemTooltip("The sides that take the form, and how far their s is, at worst, from the parameter\n"
-                            "of the side on the side itself. The others keep the blended s.");
+      ImGui::SetItemTooltip("The sides that take the form, and (with the spline) how far their s is, at worst,\n"
+                            "from the parameter of the side on the side itself. The others keep the blended s.");
+    }
+    if (settings_.implicitS == patch::Settings::ImplicitS::Calibrated) {
+      static const std::vector<patch::Settings::ImplicitCalibration> kCalibrations{patch::Settings::ImplicitCalibration::Spline,
+                                                                                    patch::Settings::ImplicitCalibration::Direct};
+      changed |= combo("Factor from", settings_.implicitCalibration, kCalibrations, kCalibrationNames);
+      ImGui::SetItemTooltip("How the factor c of the calibrated s is had at a point:\n"
+                            "Spline: from a cubic spline through 65 samples of log c along the side. Twice\n"
+                            "continuously differentiable whatever the distances are.\n"
+                            "Formula: c = t / (1 - t) * d next / d previous, the two distances taken at the point t\n"
+                            "of the side that the point belongs to. On the side s is the parameter to rounding,\n"
+                            "and c is as smooth along the side as the distances are. Two more distances per point.");
+      if (settings_.implicitCalibration == patch::Settings::ImplicitCalibration::Direct) {
+        static const std::vector<patch::Settings::ImplicitCalibrationEnds> kEnds{patch::Settings::ImplicitCalibrationEnds::Clamped,
+                                                                                 patch::Settings::ImplicitCalibrationEnds::Linear,
+                                                                                 patch::Settings::ImplicitCalibrationEnds::Quadratic};
+        changed |= combo("Beyond ends", settings_.implicitCalibrationEnds, kEnds, kCalibrationEndsNames);
+        ImGui::SetItemTooltip("The factor where the confocal parameter is beyond the ends of the side (the formula\n"
+                              "does not go on there: carried through the corner it jumps). log c then\n"
+                              "Constant: stays what it is at the end; s bends across the line where that begins.\n"
+                              "By slope: goes on by its slope at the end; s has no bend there.\n"
+                              "By slope and curvature: also by its second derivative; twice continuously\n"
+                              "differentiable, as with the spline. Where log c curves strongly at the end\n"
+                              "this can carry it far.");
+      }
     }
     const bool bezierS = settings_.implicitS == patch::Settings::ImplicitS::ConfocalBezier;
     const bool shepardS = settings_.implicitS == patch::Settings::ImplicitS::ConfocalShepard;

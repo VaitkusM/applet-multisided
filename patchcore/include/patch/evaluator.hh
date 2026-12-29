@@ -480,6 +480,21 @@ struct Settings {
   /// implicitReparameterization applies as to any s.
   enum class ImplicitS { Blended, Foot, Confocal, ConfocalBezier, ConfocalShepard, Calibrated };
   ImplicitS implicitS = ImplicitS::Blended;
+  /// ImplicitS::Calibrated: how the factor c is had at a point
+  /// (libcdgbs::SimpleDomain::Calibration).  Spline: from a cubic spline
+  /// through 65 samples of log c along the side.  Direct: from the formula,
+  /// with the two distances taken at the point of the side -- on the side
+  /// the parameter to rounding, as smooth along the side as the distances
+  /// are, and two more distances per point and side.
+  enum class ImplicitCalibration { Spline, Direct };
+  ImplicitCalibration implicitCalibration = ImplicitCalibration::Spline;
+  /// ImplicitCalibration::Direct: log c where the confocal parameter is
+  /// beyond the ends of the side (libcdgbs::SimpleDomain::CalibrationEnds):
+  /// it stays what it is at the end (s then bends across the lines where the
+  /// confocal parameter is 0 or 1), or goes on by its slope there, or by its
+  /// slope and curvature (twice continuously differentiable, as the spline).
+  enum class ImplicitCalibrationEnds { Clamped, Linear, Quadratic };
+  ImplicitCalibrationEnds implicitCalibrationEnds = ImplicitCalibrationEnds::Quadratic;
   /// Implicit parameters: the s of every side of the perimeter, whatever
   /// implicitS is, re-parameterized through a function of one variable
   /// (libcdgbs::SimpleDomain::ParameterOptions::reparameterization): s

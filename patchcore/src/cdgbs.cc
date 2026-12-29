@@ -790,6 +790,12 @@ private:
                                       : settings.implicitS == Settings::ImplicitS::Calibrated
                                           ? libcdgbs::SimpleDomain::SideParameter::Calibrated
                                           : libcdgbs::SimpleDomain::SideParameter::Blended;
+      surf->implicit_calibration = settings.implicitCalibration == Settings::ImplicitCalibration::Direct ? libcdgbs::SimpleDomain::Calibration::Direct
+                                                                                                        : libcdgbs::SimpleDomain::Calibration::Spline;
+      surf->implicit_calibration_ends =
+          settings.implicitCalibrationEnds == Settings::ImplicitCalibrationEnds::Clamped  ? libcdgbs::SimpleDomain::CalibrationEnds::Clamped
+          : settings.implicitCalibrationEnds == Settings::ImplicitCalibrationEnds::Linear ? libcdgbs::SimpleDomain::CalibrationEnds::Linear
+                                                                                          : libcdgbs::SimpleDomain::CalibrationEnds::Quadratic;
       surf->implicit_reparameterization =
           settings.implicitReparameterization == Settings::ImplicitReparameterization::Parabola
               ? libcdgbs::SimpleDomain::Reparameterization::Parabola
