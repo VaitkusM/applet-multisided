@@ -173,7 +173,8 @@ const char* const kUsage =
     "  --export <file>      write the patch as it is evaluated, in the format of the file's\n"
     "                       extension: .mgbs, .gbs (the ribbons the patch is blended with:\n"
     "                       constrained ones as they are built), .ngbs (the ribbons as given,\n"
-    "                       with the scalar functions of the constraints) or .dom (the curves\n"
+    "                       with the scalar functions of the constraints and the h-widths of\n"
+    "                       the sides as their h-splits) or .dom (the curves\n"
     "                       of the simplified or polygonal domain); may be given several times\n"
     "  --field <f>          s<i> | h<i> | blend<i> for side i of loop 0, or deficiency:\n"
     "                       print its range\n"
@@ -594,10 +595,16 @@ int run(int argc, char** argv) {
     std::printf("field      %s in [%.12g, %.12g]\n", field.c_str(), *min, *max);
   }
   if (!out.empty()) writeFile(out, af::writeOBJ(mesh));
+  // An .ngbs file has the h-widths of the patch.
+  patch::SaveOptions saveOptions;
+  saveOptions.hWidths = evaluation->hWidths;
+  saveOptions.automaticHWidths = settings.hWidths == patch::HWidths::Automatic || settings.hWidths == patch::HWidths::Manual;
+  saveOptions.hWidthAngle = std::clamp(settings.hWidthAngle, 1.0, 180.0);  // (as they are used)
+  saveOptions.hWidthRatio = std::clamp(settings.hWidthRatio, 0.1, 100.0);
   for (const std::string& to : exports) {
     const std::string format = af::formatOf(to);
     writeFile(to, format == "dom"    ? patch::domainFile(*evaluation)
-                  : format == "ngbs" ? patch::save(model, format)
+                  : format == "ngbs" ? patch::save(model, format, saveOptions)
                                      : patch::save(patch::blendedModel(model, *evaluation), format));
     std::printf("exported   %s\n", to.c_str());
   }

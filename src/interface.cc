@@ -318,7 +318,8 @@ void Multisided::menuBar() {
           {"gbs", "Ribbons (.gbs)", "The same for a patch without holes, in the format of one loop."},
           {"ngbs", "Ribbons and constraints (.ngbs)",
            "The ribbons as given, each with the scalar functions alpha and beta of its constraint:\n"
-           "what was changed with multipliers and control vectors, as changes."},
+           "what was changed with multipliers and control vectors, as changes.\n"
+           "The h-splits of a side are its h-widths in use."},
           {"dom", "Domain (.dom)",
            "The curves of the simplified domain: per side its degree and control points,\n"
            "per hole its focus or foci and the sum of the distances from them."}};

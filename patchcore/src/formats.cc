@@ -483,7 +483,7 @@ void needClamped(const PatchModel& model, std::string_view format) {
 
 // libcdgbs's writeMGBS: a closed side with the knots of its period and, per
 // layer, its columns followed by the first once more.
-std::string writeMGBS(const PatchModel& model) {
+std::string writeMGBS(const PatchModel& model, const SaveOptions&) {
   Writer out;
   out << model.loops.size() << '\n';
   for (const auto& loop : model.loops) {
@@ -509,7 +509,7 @@ std::string writeMGBS(const PatchModel& model) {
 // that of a Generalized Bezier net, or the mean of the innermost rows (what
 // libcdgbs takes for the formats without one).  The trailer marks no row as
 // "Ribbon CPs".
-std::string writeGBS(const PatchModel& model) {
+std::string writeGBS(const PatchModel& model, const SaveOptions&) {
   if (model.loops.size() != 1) cannotWrite("gbs", "the format has one loop, and the patch has holes (.mgbs has several)");
   needClamped(model, "gbs");
   const auto& loop = model.loops[0];
@@ -556,21 +556,30 @@ Scalars identityScalars(const Side& side) {
 }
 
 // The sides as they are -- the direction blends -- each with its functions
-// alpha and beta.  The settings of the header are those of libcdgbs's
-// example (no reader here uses them); a side has no h-splits, no "ribbon CPs"
-// and no control vectors in the file, and the file no interior control points.
-std::string writeNGBS(const PatchModel& model) {
+// alpha and beta, and its h-widths as its h-splits.  The other settings of
+// the header are those of libcdgbs's example (no reader here uses them); a
+// side has no "ribbon CPs" and no control vectors in the file, and the file
+// no interior control points.
+std::string writeNGBS(const PatchModel& model, const SaveOptions& options) {
   needClamped(model, "ngbs");
   const bool constrained = model.constraintStructure == sideStructure(model);
   Writer out;
-  out << "# applet-multisided\n3\n75\n40\n1 30 2\n0\n3\n" << model.loops.size() << '\n';
+  for (const auto& widths : options.hWidths)
+    if (!std::isfinite(widths[0]) || !std::isfinite(widths[1])) cannotWrite("ngbs", "an h-width is not a number");
+  if (!std::isfinite(options.hWidthAngle) || !std::isfinite(options.hWidthRatio))
+    cannotWrite("ngbs", "the angle or the ratio of the automatic h-widths is not a number");
+  out << "# applet-multisided\n3\n75\n40\n"
+      << (options.automaticHWidths ? 1 : 0) << ' ' << options.hWidthAngle << ' ' << options.hWidthRatio << "\n0\n3\n"
+      << model.loops.size() << '\n';
   std::size_t index = 0;
   for (const auto& loop : model.loops) {
     out << loop.size() << '\n';
     for (const Side& side : loop) {
       out << side.degree << ' ' << crossDegreeOf(side) << ' ' << side.rows.size() << '\n';
       out.line(side.knots);
-      out << "0 0\n";
+      // The h-splits: the side's own h-widths (0 0: automatic).
+      if (index < options.hWidths.size()) out.line({options.hWidths[index][0], options.hWidths[index][1]});
+      else out << "0 0\n";
       out.rows(side);
       out << "0 1 3\n";
       const Scalars scalars = constrained && index < model.constraints.size() && !model.constraints[index].empty()
@@ -592,7 +601,7 @@ std::string writeNGBS(const PatchModel& model) {
 
 struct OutFormat {
   std::string_view name;
-  std::string (*write)(const PatchModel&);
+  std::string (*write)(const PatchModel&, const SaveOptions&);
 };
 constexpr OutFormat kOutFormats[] = {{"gbs", writeGBS}, {"mgbs", writeMGBS}, {"ngbs", writeNGBS}};
 
@@ -627,7 +636,7 @@ bool isSaveFormat(std::string_view format) {
   return std::any_of(std::begin(kOutFormats), std::end(kOutFormats), [&](const OutFormat& f) { return f.name == format; });
 }
 
-std::string save(const PatchModel& model, std::string_view format) {
+std::string save(const PatchModel& model, std::string_view format, const SaveOptions& options) {
   for (const OutFormat& f : kOutFormats) {
     if (f.name != format) continue;
     if (const std::string problem = defect(model); !problem.empty()) cannotWrite(format, problem);
@@ -635,7 +644,7 @@ std::string save(const PatchModel& model, std::string_view format) {
       for (const Side& side : loop)
         if (side.rows.size() < 2)
           cannotWrite(format, "its sides are boundary curves without ribbons (a ribbon has two rows of control points or more)");
-    return f.write(model);
+    return f.write(model, options);
   }
   throw af::Error("unknown format '" + std::string(format) + "' to write a patch in (expected gbs, mgbs or ngbs)");
 }

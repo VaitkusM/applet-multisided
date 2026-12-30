@@ -599,7 +599,7 @@ private:
 
   // The patch on screen as a file: "mgbs" or "gbs", the ribbons it is blended with (a
   // constrained side as the ribbon that was built for it: patch::blendedModel); "ngbs", the
-  // ribbons as given with the scalar functions of the constraints; "dom", the curves of its
+  // ribbons as given with the scalar functions of the constraints and their h-widths; "dom", the curves of its
   // simplified or polygonal domain.  The name is that of the file that was read, with
   // "_out" before the new extension (so that a file is not written over the one it came
   // from), the domain "<name>.dom".  Throws af::Error if there is no patch or the format
@@ -614,8 +614,16 @@ private:
     if (stem.empty()) stem = "patch";
     if (format == "dom") return {stem + ".dom", patch::domainFile(*evaluation_)};
     if (!patch::isSaveFormat(format)) throw af::Error("unknown format '" + format + "' (expected mgbs, gbs, ngbs or dom)");
-    return {stem + "_out." + format,
-            patch::save(format == "ngbs" ? model_ : patch::blendedModel(model_, *evaluation_), format)};
+    if (format == "ngbs") {
+      // With the h-widths in use as the h-splits of the sides, and how they are made.
+      patch::SaveOptions options;
+      options.hWidths = evaluation_->hWidths;
+      options.automaticHWidths = shown_.hWidths == patch::HWidths::Automatic || shown_.hWidths == patch::HWidths::Manual;
+      options.hWidthAngle = std::clamp(shown_.hWidthAngle, 1.0, 180.0);  // (as they are used)
+      options.hWidthRatio = std::clamp(shown_.hWidthRatio, 0.1, 100.0);
+      return {stem + "_out.ngbs", patch::save(model_, format, options)};
+    }
+    return {stem + "_out." + format, patch::save(patch::blendedModel(model_, *evaluation_), format)};
   }
 
   // --- Evaluation --------------------------------------------------------------------------

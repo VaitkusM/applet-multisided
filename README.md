@@ -56,9 +56,12 @@ control point or control vector with its coordinates.
     functions, so the file is a patch without constraints.
   - `.ngbs` holds **the ribbons as given and the changes**: every side with
     the scalar functions `alpha` and `beta` of its constraint (`1` and `0`
-    for a side that has none). Control vectors only show those functions
-    and are not written; the settings of the file's header are those of
-    libcdgbs's example. The format has no closed sides: a hole without
+    for a side that has none). The two h-splits of a side are its own
+    h-widths in use, towards the previous and the next side (`0 0` in a
+    file stands for automatic ones), and the header says whether the widths
+    are the automatic ones, with their angle and ratio. Control vectors only
+    show the scalar functions and are not written; the other settings of the
+    file's header are those of libcdgbs's example. The format has no closed sides: a hole without
     corners is written after reading the file without *Merge smooth
     corners*.
   - `.dom` holds the curves of the simplified domain as they are in use

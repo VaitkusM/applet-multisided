@@ -3410,6 +3410,78 @@ TEST_CASE("writing: .ngbs holds the scalar functions; .gbs and .mgbs the ribbons
     }
 }
 
+TEST_CASE("writing: the h-splits of an .ngbs file are the h-widths of the sides") {
+  const PatchModel model = samples::load("DoubleVB.gbs");
+  const std::size_t sides = sideCount(model);
+  // Without them: 0 0, which stands for automatic; the header as automatic, 30 degrees, ratio 2.
+  {
+    const auto lines = numberLines(save(model, "ngbs"));
+    REQUIRE(lines.size() > 12);
+    CHECK(lines[4] == std::vector<double>{1, 30, 2});
+    CHECK(lines[11] == std::vector<double>{0, 0});
+  }
+  for (const HWidths mode : {HWidths::Automatic, HWidths::Off, HWidths::KnotSpans, HWidths::Manual}) {
+    CAPTURE(int(mode));
+    Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    settings.hWidths = mode;
+    settings.hWidthAngle = 24.0;
+    settings.hWidthRatio = 1.5;
+    if (mode == HWidths::Manual) settings.hWidthValues = {{0.3, 0.45}, {0.625, 1.0}};
+    const auto e = Evaluator().evaluate(model, settings);
+    REQUIRE(e->hWidths.size() == sides);
+    if (mode == HWidths::Manual) {
+      CHECK(e->hWidths[0] == std::array<double, 2>{0.3, 0.45});
+      CHECK(e->hWidths[1] == std::array<double, 2>{0.625, 1.0});
+    }
+    SaveOptions options;
+    options.hWidths = e->hWidths;
+    options.automaticHWidths = mode == HWidths::Automatic || mode == HWidths::Manual;
+    options.hWidthAngle = settings.hWidthAngle;
+    options.hWidthRatio = settings.hWidthRatio;
+    const std::string text = save(model, "ngbs", options);
+    const auto lines = numberLines(text);
+    CHECK(lines[4] == std::vector<double>{options.automaticHWidths ? 1.0 : 0.0, 24, 1.5});
+    // Every side: its header "s-degree h-degree layers", its knots, then its two h-splits.
+    std::size_t at = 9, side = 0;
+    for (const Side& s : model.loops[0]) {
+      CAPTURE(side);
+      REQUIRE(at + 2 < lines.size());
+      CHECK(lines[at] == std::vector<double>{double(s.degree), double(crossDegreeOf(s)), double(s.rows.size())});
+      CHECK(lines[at + 1] == s.knots);
+      CHECK(lines[at + 2] == std::vector<double>{e->hWidths[side][0], e->hWidths[side][1]});
+      // rows, "0 1 3", the degree of the scalars, their knots, their coefficients, "0".
+      const std::size_t coefficients = lines[at + 3 + s.rows.size() * std::size_t(s.columns()) + 2].size() - 4;
+      at += 3 + s.rows.size() * std::size_t(s.columns()) + 3 + coefficients + 1;
+      ++side;
+    }
+    CHECK(side == sides);
+    if (mode == HWidths::Off) CHECK(lines[11] == std::vector<double>{1, 1});
+    // The readers take the file as before: the same sides, here and in libcdgbs.
+    CHECK(load(text, "ngbs") == asWritten(model));
+    const TemporaryFile temporary("patch-export-widths.ngbs", text);
+    const Quiet quiet;
+    SurfGBS surf;
+    SurfGBS::InputParams params;
+    params.merge_smooth_corners = false;
+    CHECK(surf.readNGBS(temporary.path, params));
+  }
+  // Fewer entries than sides: the rest 0 0.  Numbers that are none: refused.
+  SaveOptions some;
+  some.hWidths = {{0.25, 0.5}};
+  const auto lines = numberLines(save(model, "ngbs", some));
+  CHECK(lines[11] == std::vector<double>{0.25, 0.5});
+  some.hWidths[0][1] = std::numeric_limits<double>::quiet_NaN();
+  CHECK_THROWS_AS(save(model, "ngbs", some), af::Error);
+  some.hWidths.clear();
+  some.hWidthRatio = std::numeric_limits<double>::infinity();
+  CHECK_THROWS_AS(save(model, "ngbs", some), af::Error);
+  // The other formats have no such thing.
+  SaveOptions widths;
+  widths.hWidths.assign(sides, {0.5, 0.5});
+  CHECK(save(model, "mgbs", widths) == save(model, "mgbs"));
+  CHECK(save(model, "gbs", widths) == save(model, "gbs"));
+}
+
 TEST_CASE("writing: a closed side with its constrained ribbon, in .mgbs") {
   PatchModel model = samples::load("VShape_hole.mgbs");
   const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
