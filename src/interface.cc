@@ -1408,7 +1408,8 @@ void Multisided::parametersTab() {
                           "point, and is what makes s the side's parameter on the side. 0 and 1 on the neighbours,\n"
                           "each reached with a slope; no clamp, and nothing to set. For a side that turns far (a U),\n"
                           "where the blended s stalls. On the parabolas that bulge into the domain; straight sides\n"
-                          "and reversed parabolas keep the blended s. Twice continuously differentiable.");
+                          "and reversed parabolas keep the blended s. Twice continuously differentiable, or\n"
+                          "more: \"Calibrated s\" under Smoothness orders.");
     if (settings_.implicitS == patch::Settings::ImplicitS::Calibrated && evaluation_ && evaluation_->implicitParameters &&
         !evaluation_->implicitParameters->sideCalibrations.empty() && shown_.implicitS == settings_.implicitS) {
       // Which sides, and how close s is to the parameter on them.
@@ -1529,6 +1530,16 @@ void Multisided::parametersTab() {
     changed |= ImGui::SliderInt("Width fade##order", &settings_.implicitCutFadeOrder, 1, patch::Settings::kMaxBlendOrder, "%d",
                                 ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetItemTooltip("The gradual take-up of the h-widths, with a width fade above 0 (1 by default).\n%s", kOrderTip);
+    ImGui::BeginDisabled(settings_.implicitS != patch::Settings::ImplicitS::Calibrated);
+    changed |= ImGui::SliderInt("Calibrated s##order", &settings_.implicitCalibrationOrder, 2, patch::Settings::kMaxCalibrationOrder, "%d",
+                                ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("With the s parameter \"Calibrated\": how many times continuously differentiable its factor\n"
+                          "is as a function of the confocal parameter, and with it s where the distances are as\n"
+                          "smooth (2 by default). It sets the spline through the samples of the factor along the\n"
+                          "side - cubic for 2, quintic for 3 and 4 (four continuous derivatives), of degree 7 for\n"
+                          "5 and 6 (six) - and the order of the levelling of the confocal parameter beyond the ends\n"
+                          "of the side.");
   }
   if (section("Deformation")) {
     changed |= ImGui::Checkbox("Deform parameters", &settings_.deformParameters);

@@ -432,6 +432,15 @@ struct Settings {
   int implicitParabolaOrder = 2;
   int implicitCutFadeOrder = 1;
   static constexpr int kMaxBlendOrder = 6;
+  /// ImplicitS::Calibrated: how many times continuously differentiable the
+  /// factor c is as a function of the confocal parameter, and with it s
+  /// where the distances and the confocal parameter are as smooth: 2 to
+  /// kMaxCalibrationOrder (libcdgbs: `implicit_calibration_order`).  It sets
+  /// the degree of the natural spline through the samples of log c -- 3 for
+  /// the order 2, 5 for 3 and 4, 7 for 5 and 6 -- and the order of the
+  /// levelling of the confocal parameter beyond the ends of the side.
+  int implicitCalibrationOrder = 2;
+  static constexpr int kMaxCalibrationOrder = 6;
   /// Implicit parameters: what s of a side of the perimeter is
   /// (libcdgbs::SimpleDomain::SideParameter).  Blended: the distance from
   /// the previous side over the sum of those from the previous and the next
@@ -476,7 +485,8 @@ struct Settings {
   /// strictly between them elsewhere.  On the parabolas that bulge into the
   /// domain; straight sides and reversed parabolas keep the blended s
   /// (Evaluation::ImplicitParameters::sideCalibrations says which).  Twice
-  /// continuously differentiable.  None of the values below is used by it;
+  /// continuously differentiable, or more: implicitCalibrationOrder.  None
+  /// of the values below is used by it;
   /// implicitReparameterization applies as to any s.
   enum class ImplicitS { Blended, Foot, Confocal, ConfocalBezier, ConfocalShepard, Calibrated };
   ImplicitS implicitS = ImplicitS::Blended;

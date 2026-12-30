@@ -128,6 +128,9 @@ const char* const kUsage =
     "                       with --implicit: the smoothness order, 1 ... 6, of the blend at the\n"
     "                       end of a straight side, at the end of a parabola (alg, rad) and of\n"
     "                       --cut-fade (defaults 2, 2, 1)\n"
+    "  --calibration-order <k>\n"
+    "                       with --calibrated-s: how many times continuously differentiable the factor\n"
+    "                       is, 2 ... 6 (default 2)\n"
     "  --foot-s             with --implicit: s of a side mixed with the parameter of its\n"
     "                       point nearest to the point (default: the blended s alone)\n"
     "  --confocal-s         ... or with the confocal parameter of a parabolic side (one\n"
@@ -319,6 +322,8 @@ int run(int argc, char** argv) {
     else if (arg == "--line-order") domain.implicitLineOrder = int(number(value(), arg, 1, patch::Settings::kMaxBlendOrder, true));
     else if (arg == "--parabola-order") domain.implicitParabolaOrder = int(number(value(), arg, 1, patch::Settings::kMaxBlendOrder, true));
     else if (arg == "--cut-fade-order") domain.implicitCutFadeOrder = int(number(value(), arg, 1, patch::Settings::kMaxBlendOrder, true));
+    else if (arg == "--calibration-order")
+      domain.implicitCalibrationOrder = int(number(value(), arg, 2, patch::Settings::kMaxCalibrationOrder, true));
     else if (arg == "--segment-distance") domain.implicitSmoothLines = false;
     else if (arg == "--straightened") domain.implicitReversedDistance = patch::Settings::ImplicitReversedDistance::Straightened;
     else if (arg == "--reversed-reach") {
@@ -474,6 +479,7 @@ int run(int argc, char** argv) {
     settings.implicitLineOrder = domain.implicitLineOrder;
     settings.implicitParabolaOrder = domain.implicitParabolaOrder;
     settings.implicitCutFadeOrder = domain.implicitCutFadeOrder;
+    settings.implicitCalibrationOrder = domain.implicitCalibrationOrder;
     settings.implicitSmoothLines = domain.implicitSmoothLines;
     settings.implicitReversedCap = domain.implicitReversedCap;
     settings.implicitReversedDistance = domain.implicitReversedDistance;

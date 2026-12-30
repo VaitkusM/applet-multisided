@@ -708,7 +708,14 @@ control point or control vector with its coordinates.
   parabolas that bulge into the domain take the form (the panel says which,
   and how close `s` is to the parameter on them; `patch.info` gives
   `implicitParameters.sideCalibrations`); straight sides and reversed
-  parabolas keep the blended `s`. It is twice continuously differentiable.
+  parabolas keep the blended `s`. Its factor is twice continuously
+  differentiable as a function of the confocal parameter, and so is `s`
+  where the distances are; *Calibrated s* under *Smoothness orders*
+  (`implicitCalibrationOrder`, 2 to 6) raises that: the samples of the
+  factor along the side are then joined by a natural spline of degree 5
+  (orders 3 and 4, four continuous derivatives) or 7 (orders 5 and 6, six)
+  in place of the cubic one, and the confocal parameter is levelled off
+  beyond the ends of the side with the order asked for.
   *s along side* applies to it as to any other `s`, and then also works on
   a side whose blended `s` cannot be re-parameterized.
   *s along side* (`implicitReparameterization`, none by default)
