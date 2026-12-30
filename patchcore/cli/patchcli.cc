@@ -143,12 +143,6 @@ const char* const kUsage =
     "  --shepard-power <p>  with --confocal-shepard-s: 0.5 ... 8 (default 2)\n"
     "  --calibrated-s       ... or the blended s with one distance scaled by a factor along the side\n"
     "                       that makes it the side's parameter on the side (the parabolas that bulge in)\n"
-    "  --calibration spline|direct\n"
-    "                       with --calibrated-s: the factor from a spline through its samples (default)\n"
-    "                       or from the formula at every point\n"
-    "  --calibration-ends clamped|linear|quadratic\n"
-    "                       with --calibration direct: beyond the ends of a side the factor stays, or goes on\n"
-    "                       by its slope, or by its slope and curvature (default)\n"
     "  --reparameterize parabola|arc|ribbon\n"
     "                       with --implicit: s of every side through a spline of one variable\n"
     "                       fitted so that on the side it is the parameter of the side's own\n"
@@ -281,18 +275,6 @@ int run(int argc, char** argv) {
     else if (arg == "--min-bulge") domain.simpleDomainMinBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
     else if (arg == "--min-reverse-bulge") domain.simpleDomainMinReverseBulge = number(value(), arg, 0.0, patch::Settings::kMaxMinBulge);
     else if (arg == "--min-ellipse") domain.simpleDomainMinEllipse = number(value(), arg, 0.0, patch::Settings::kMaxMinEllipse);
-    else if (arg == "--calibration") {
-      const std::string which = value();
-      if (which != "spline" && which != "direct") throw af::Error("--calibration takes spline or direct");
-      domain.implicitCalibration = which == "direct" ? patch::Settings::ImplicitCalibration::Direct : patch::Settings::ImplicitCalibration::Spline;
-    }
-    else if (arg == "--calibration-ends") {
-      const std::string which = value();
-      if (which != "clamped" && which != "linear" && which != "quadratic") throw af::Error("--calibration-ends takes clamped, linear or quadratic");
-      domain.implicitCalibrationEnds = which == "clamped"  ? patch::Settings::ImplicitCalibrationEnds::Clamped
-                                       : which == "linear" ? patch::Settings::ImplicitCalibrationEnds::Linear
-                                                           : patch::Settings::ImplicitCalibrationEnds::Quadratic;
-    }
     else if (arg == "--far-sides") {
       const std::string which = value();
       if (which != "pullback" && which != "m8") throw af::Error("--far-sides takes pullback or m8");
@@ -475,8 +457,6 @@ int run(int argc, char** argv) {
                                                     : patch::Settings::ImplicitDistance::Radial;
     settings.implicitPullback = pullback;
     settings.implicitFarSides = domain.implicitFarSides;
-    settings.implicitCalibration = domain.implicitCalibration;
-    settings.implicitCalibrationEnds = domain.implicitCalibrationEnds;
     settings.implicitHoleDistance = domain.implicitHoleDistance;
     settings.implicitHoleWeight = domain.implicitHoleWeight;
     settings.implicitHolePartner = domain.implicitHolePartner;

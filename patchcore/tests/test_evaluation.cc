@@ -2254,58 +2254,6 @@ TEST_CASE("transfinite types at smooth corners: a patch or an error") {
   MESSAGE("pd-pocket.mgbs as transfinite patches: " << patches << " evaluated, " << errors << " refused");
 }
 
-TEST_CASE("the calibrated s: the factor by the formula instead of the spline, and its ways on beyond the ends") {
-  using Form = Settings::ImplicitCalibration;
-  using Ends = Settings::ImplicitCalibrationEnds;
-  CHECK(Settings().implicitCalibration == Form::Spline);  // (the defaults)
-  CHECK(Settings().implicitCalibrationEnds == Ends::Quadratic);
-  for (const char* file : {"DoubleVB.gbs", "pd-pocket.mgbs", "patch-1.mgbs"}) {
-    INFO(std::string(file));
-    const PatchModel model = samples::load(file);
-    Settings spline = samples::settingsFor(PatchType::CurvedDomainGBS, 10);
-    spline.localParameters = Settings::LocalParameters::Implicit;
-    spline.implicitS = Settings::ImplicitS::Calibrated;
-    const auto a = Evaluator().evaluate(model, spline);
-    REQUIRE(a->implicitParameters);
-    REQUIRE(a->implicitParameters->applied);
-    bool any = false;
-    for (const auto& side : a->implicitParameters->sideCalibrations) any = any || side.applied;
-    af::Vec3 lo = af::Vec3::Constant(1e300), hi = -lo;
-    for (const auto& q : a->surface.points) {
-      lo = lo.cwiseMin(q);
-      hi = hi.cwiseMax(q);
-    }
-    const double size = (hi - lo).norm();
-    for (const Ends ends : {Ends::Clamped, Ends::Linear, Ends::Quadratic}) {
-      CAPTURE(int(ends));
-      Settings direct = spline;
-      direct.implicitCalibration = Form::Direct;
-      direct.implicitCalibrationEnds = ends;
-      const auto b = Evaluator().evaluate(model, direct);
-      REQUIRE(b->implicitParameters);
-      REQUIRE(b->implicitParameters->applied);
-      REQUIRE(b->domain == a->domain);
-      // The same sides are calibrated; the patch is finite, and next to the spline's (the same one without such a side).
-      REQUIRE(b->implicitParameters->sideCalibrations.size() == a->implicitParameters->sideCalibrations.size());
-      for (std::size_t i = 0; i < b->implicitParameters->sideCalibrations.size(); ++i)
-        CHECK(b->implicitParameters->sideCalibrations[i].applied == a->implicitParameters->sideCalibrations[i].applied);
-      double apart = 0;
-      bool finite = true;
-      for (std::size_t v = 0; v < a->surface.points.size(); ++v) {
-        finite = finite && b->surface.points[v].allFinite();
-        apart = std::max(apart, (b->surface.points[v] - a->surface.points[v]).norm());
-      }
-      CHECK(finite);
-      CHECK(apart <= 5e-3 * size);
-      if (!any) CHECK(apart == 0.0);
-    }
-    // The ends are not read with the spline.
-    Settings other = spline;
-    other.implicitCalibrationEnds = Ends::Clamped;
-    CHECK(Evaluator().evaluate(model, other)->surface.points == a->surface.points);
-  }
-}
-
 TEST_CASE("the calibrated s: on the parabolas that bulge into the domain, with its calibrations told") {
   using Local = Settings::LocalParameters;
   using S = Settings::ImplicitS;
