@@ -12,8 +12,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <iomanip>
+#include <locale>
 #include <set>
 #include <map>
+#include <sstream>
 #include <string>
 
 namespace patch {
@@ -426,6 +429,173 @@ PatchModel readMLP(Reader& in) {
   return model;
 }
 
+// --- Writing -------------------------------------------------------------------
+// The files below are read back by the readers above -- and by those of
+// libcdgbs -- as the model they were written from.
+
+// Numbers with 17 significant digits: reading one gives the same number.
+class Writer {
+public:
+  Writer() {
+    out_.imbue(std::locale::classic());
+    out_ << std::setprecision(17);
+  }
+  template <class T> Writer& operator<<(const T& value) {
+    out_ << value;
+    return *this;
+  }
+  Writer& point(const af::Vec3& p) {
+    out_ << p.x() << ' ' << p.y() << ' ' << p.z() << '\n';
+    return *this;
+  }
+  // The numbers on one line.
+  Writer& line(const std::vector<double>& values) {
+    for (std::size_t i = 0; i < values.size(); ++i) out_ << (i ? " " : "") << values[i];
+    out_ << '\n';
+    return *this;
+  }
+  Writer& rows(const Side& side) {
+    for (const auto& row : side.rows)
+      for (const af::Vec3& p : row) point(p);
+    return *this;
+  }
+  std::string text() const { return out_.str(); }
+
+private:
+  std::ostringstream out_;
+};
+
+// The h-degree a file states for a side: the cross-degree in effect.
+int crossDegreeOf(const Side& side) { return side.crossDegree > 0 ? side.crossDegree : 2 * int(side.rows.size()) - 1; }
+
+[[noreturn]] void cannotWrite(std::string_view format, const std::string& why) {
+  throw af::Error("the patch cannot be written as ." + std::string(format) + ": " + why);
+}
+
+// What the formats with clamped sides only cannot hold.
+void needClamped(const PatchModel& model, std::string_view format) {
+  for (const auto& loop : model.loops)
+    for (const Side& side : loop)
+      if (side.closed)
+        cannotWrite(format, "a hole without corners is one closed side, which the format does not have "
+                            "(.mgbs has; or read the file without merging its smooth corners)");
+}
+
+// libcdgbs's writeMGBS: a closed side with the knots of its period and, per
+// layer, its columns followed by the first once more.
+std::string writeMGBS(const PatchModel& model) {
+  Writer out;
+  out << model.loops.size() << '\n';
+  for (const auto& loop : model.loops) {
+    out << loop.size() << '\n';
+    for (const Side& side : loop) {
+      out << crossDegreeOf(side) << ' ' << side.degree << ' ' << side.rows.size() << " 0\n";
+      out.line(side.knots);
+      if (!side.closed) {
+        out.rows(side);
+        continue;
+      }
+      for (const auto& row : side.rows) {
+        for (const af::Vec3& p : row) out.point(p);
+        out.point(row.front());
+      }
+    }
+  }
+  out << "400 200\n";  // two resolutions that no reader uses (as writeMGBS has them)
+  return out.text();
+}
+
+// The header as the examples of libcdgbs have it; the central control point is
+// that of a Generalized Bezier net, or the mean of the innermost rows (what
+// libcdgbs takes for the formats without one).  The trailer marks no row as
+// "Ribbon CPs".
+std::string writeGBS(const PatchModel& model) {
+  if (model.loops.size() != 1) cannotWrite("gbs", "the format has one loop, and the patch has holes (.mgbs has several)");
+  needClamped(model, "gbs");
+  const auto& loop = model.loops[0];
+  af::Vec3 centre = af::Vec3::Zero();
+  if (model.net) {
+    centre = model.net->center;
+  } else {
+    std::size_t count = 0;
+    for (const Side& side : loop)
+      for (const af::Vec3& p : side.rows.back()) {
+        centre += p;
+        ++count;
+      }
+    centre /= double(count);
+  }
+  Writer out;
+  out << "1\n3\n0\n0\n" << loop.size() << '\n';
+  out.point(centre);
+  for (const Side& side : loop) {
+    out << side.degree << ' ' << crossDegreeOf(side) << ' ' << side.rows.size() << '\n';
+    out.line(side.knots).rows(side);
+  }
+  out << "#\n";
+  out.line(std::vector<double>(loop.size(), 1.0)).line(std::vector<double>(loop.size(), 0.0));
+  out << "0 0 1\n";
+  return out.text();
+}
+
+// alpha = 1, beta = 0 for a side that has no functions: cubic over the
+// breakpoints of the side, on [0, 1] (the default basis of libcdgbs).
+Scalars identityScalars(const Side& side) {
+  Scalars scalars;
+  scalars.degree = 3;
+  const double first = side.knots[std::size_t(side.degree)], last = side.knots[std::size_t(side.columns())];
+  scalars.knots.assign(4, 0.0);
+  for (int k = side.degree + 1; k < side.columns(); ++k) {
+    const double t = (side.knots[std::size_t(k)] - first) / (last - first);
+    if (t > scalars.knots.back() && t < 1.0) scalars.knots.push_back(t);
+  }
+  scalars.knots.insert(scalars.knots.end(), 4, 1.0);
+  scalars.alpha.assign(scalars.knots.size() - 4, 1.0);
+  scalars.beta.assign(scalars.knots.size() - 4, 0.0);
+  return scalars;
+}
+
+// The sides as they are -- the direction blends -- each with its functions
+// alpha and beta.  The settings of the header are those of libcdgbs's
+// example (no reader here uses them); a side has no h-splits, no "ribbon CPs"
+// and no control vectors in the file, and the file no interior control points.
+std::string writeNGBS(const PatchModel& model) {
+  needClamped(model, "ngbs");
+  const bool constrained = model.constraintStructure == sideStructure(model);
+  Writer out;
+  out << "# applet-multisided\n3\n75\n40\n1 30 2\n0\n3\n" << model.loops.size() << '\n';
+  std::size_t index = 0;
+  for (const auto& loop : model.loops) {
+    out << loop.size() << '\n';
+    for (const Side& side : loop) {
+      out << side.degree << ' ' << crossDegreeOf(side) << ' ' << side.rows.size() << '\n';
+      out.line(side.knots);
+      out << "0 0\n";
+      out.rows(side);
+      out << "0 1 3\n";
+      const Scalars scalars = constrained && index < model.constraints.size() && !model.constraints[index].empty()
+                                  ? model.constraints[index]
+                                  : identityScalars(side);
+      if (scalars.periodic || scalars.alpha.size() != scalars.beta.size() ||
+          scalars.knots.size() != scalars.alpha.size() + std::size_t(scalars.degree) + 1)
+        cannotWrite("ngbs", "the scalar functions of side " + std::to_string(index) + " are not clamped B-splines");
+      out << scalars.degree << '\n';
+      out.line(scalars.knots);
+      for (std::size_t k = 0; k < scalars.alpha.size(); ++k) out << scalars.alpha[k] << ' ' << scalars.beta[k] << " 0\n";
+      out << "0\n";
+      ++index;
+    }
+  }
+  out << "0\n";
+  return out.text();
+}
+
+struct OutFormat {
+  std::string_view name;
+  std::string (*write)(const PatchModel&);
+};
+constexpr OutFormat kOutFormats[] = {{"gbs", writeGBS}, {"mgbs", writeMGBS}, {"ngbs", writeNGBS}};
+
 struct Format {
   std::string_view name;
   PatchModel (*read)(Reader&);
@@ -451,6 +621,23 @@ PatchModel load(std::string_view data, std::string_view format) {
   }
   throw af::Error("unknown patch format '" + std::string(format) +
                   "' (expected lop, gbp, sp, mgbs, gbs, ngbs, cgb or mlp)");
+}
+
+bool isSaveFormat(std::string_view format) {
+  return std::any_of(std::begin(kOutFormats), std::end(kOutFormats), [&](const OutFormat& f) { return f.name == format; });
+}
+
+std::string save(const PatchModel& model, std::string_view format) {
+  for (const OutFormat& f : kOutFormats) {
+    if (f.name != format) continue;
+    if (const std::string problem = defect(model); !problem.empty()) cannotWrite(format, problem);
+    for (const auto& loop : model.loops)
+      for (const Side& side : loop)
+        if (side.rows.size() < 2)
+          cannotWrite(format, "its sides are boundary curves without ribbons (a ribbon has two rows of control points or more)");
+    return f.write(model);
+  }
+  throw af::Error("unknown format '" + std::string(format) + "' to write a patch in (expected gbs, mgbs or ngbs)");
 }
 
 }  // namespace patch

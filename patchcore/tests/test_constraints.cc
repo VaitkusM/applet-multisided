@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <sstream>
 
 using namespace patch;
 using libcdgbs::SurfGBS;
@@ -3100,6 +3101,407 @@ TEST_CASE("a patch whose ribbons were made compatible at the corners is evaluate
       CHECK(apart < 0.1 * sizeOf(*before));
       if (done.twistGap > 1e-3 || (derivatives && done.derivativeGap > 1e-3)) CHECK(apart > 1e-9 * sizeOf(*before));
       else CHECK(apart < 1e-5 * sizeOf(*before));
+    }
+  }
+}
+
+// --- Writing files ---------------------------------------------------------------
+
+namespace {
+
+// `model` as a file reads: the cross-degree in effect where none is stored,
+// and nothing of what the formats do not hold.
+PatchModel asWritten(PatchModel model) {
+  for (auto& loop : model.loops)
+    for (Side& side : loop) {
+      side.crossDegree = crossDegreeOf(side);
+      side.segments = 1;
+      side.multiplier = 1.0;
+      side.handler.reset();
+    }
+  model.net.reset();
+  model.spatch.reset();
+  model.midpoint.reset();
+  model.templatePoints.clear();
+  model.templateStructure = 0;
+  return model;
+}
+
+// The numbers of the lines of a text.
+std::vector<std::vector<double>> numberLines(const std::string& text) {
+  std::vector<std::vector<double>> lines;
+  std::istringstream in(text);
+  for (std::string line; std::getline(in, line);) {
+    std::istringstream numbers(line);
+    auto& values = lines.emplace_back();
+    for (double x; numbers >> x;) values.push_back(x);
+  }
+  return lines;
+}
+
+}  // namespace
+
+TEST_CASE("writing: the formats, and what they cannot hold") {
+  for (const char* format : {"gbs", "mgbs", "ngbs"}) CHECK(isSaveFormat(format));
+  for (const char* format : {"", "lop", "gbp", "cgb", "mlp", "dom", "MGBS", ".mgbs"}) CHECK_FALSE(isSaveFormat(format));
+  const PatchModel ribbons = samples::load("patch-1.mgbs");
+  CHECK_THROWS_AS(save(ribbons, "cgb"), af::Error);
+  // Boundary curves without ribbons; an S-patch.
+  for (const char* file : {"cagd86.lop", "cagd86.sp"})
+    for (const char* format : {"gbs", "mgbs", "ngbs"}) CHECK_THROWS_AS(save(samples::load(file), format), af::Error);
+  // Holes, for the format of one loop; a closed side, for the formats without.
+  CHECK_THROWS_AS(save(samples::loadRaw("threeloops.mlp"), "gbs"), af::Error);
+  const PatchModel closed = samples::load("VShape_hole.mgbs");
+  REQUIRE(closed.loops[1].size() == 1);
+  REQUIRE(closed.loops[1][0].closed);
+  CHECK_THROWS_AS(save(closed, "ngbs"), af::Error);
+  CHECK_THROWS_AS(save(closed, "gbs"), af::Error);
+  CHECK_NOTHROW(save(closed, "mgbs"));
+  // A model that is not one.
+  PatchModel broken = ribbons;
+  broken.loops[0][1].rows[1].pop_back();
+  for (const char* format : {"gbs", "mgbs", "ngbs"}) CHECK_THROWS_AS(save(broken, format), af::Error);
+}
+
+TEST_CASE("writing: a file reads as the model it was written from, here and in libcdgbs") {
+  for (const char* file : kTwoRowFiles)
+    for (const bool merge : {false, true})
+      for (const char* format : {"mgbs", "gbs", "ngbs"}) {
+        INFO(std::string(file));
+        CAPTURE(merge);
+        CAPTURE(std::string(format));
+        const PatchModel model = merge ? samples::load(file) : samples::loadRaw(file);
+        bool closed = false;
+        for (const auto& loop : model.loops) closed = closed || loop[0].closed;
+        if ((std::string(format) == "gbs" && model.loops.size() > 1) || (std::string(format) != "mgbs" && closed)) {
+          CHECK_THROWS_AS(save(model, format), af::Error);
+          continue;
+        }
+        const std::string text = save(model, format);
+        const PatchModel back = load(text, format);
+        CHECK(back == asWritten(model));
+        // (Nothing is merged in what was written: the merged sides are B-splines.)
+        PatchModel again = back;
+        if (merge) CHECK(mergeSmoothCorners(again) == 0);
+
+        // libcdgbs reads the same ribbons.
+        const TemporaryFile temporary(std::string("patch-export-test.") + format, text);
+        const Quiet quiet;
+        SurfGBS::InputParams params;
+        params.merge_smooth_corners = false;
+        SurfGBS surf;
+        const std::string name = format;
+        REQUIRE((name == "mgbs" ? surf.readMGBS(temporary.path, params)
+                 : name == "gbs" ? surf.readGBS(temporary.path, params) : surf.readNGBS(temporary.path, params)));
+        REQUIRE(surf.ribbons.size() == model.loops.size());
+        for (std::size_t loop = 0; loop < model.loops.size(); ++loop) {
+          REQUIRE(surf.ribbons[loop].size() == model.loops[loop].size());
+          for (std::size_t i = 0; i < model.loops[loop].size(); ++i) {
+            const Side& side = model.loops[loop][i];
+            const SurfGBS::Ribbon& ribbon = surf.ribbons[loop][i];
+            CHECK(std::size_t(side.degree) == ribbon.basisU().degree());
+            CHECK(std::size_t(crossDegreeOf(side)) == surf.input_cross_degree(loop, i));
+            REQUIRE(side.rows.size() == ribbon.numControlPoints()[1]);
+            CHECK(surf.periodic_ribbon[loop] == side.closed);
+            if (side.closed) {
+              Geometry::DoubleVector knots;
+              Geometry::PointVector points;
+              SurfGBS::periodicRibbonData(ribbon, knots, points);
+              REQUIRE(points.size() == side.rows.size() * side.rows[0].size());
+              REQUIRE(knots.size() == side.knots.size());
+              // (The reader brings the period to 1.)
+              const double period = side.knots.back() - side.knots.front();
+              for (std::size_t k = 0; k < knots.size(); ++k)
+                CHECK((knots[k] - knots[0]) == doctest::Approx((side.knots[k] - side.knots[0]) / period).epsilon(1e-12));
+              for (std::size_t row = 0; row < side.rows.size(); ++row)
+                for (std::size_t column = 0; column < side.rows[row].size(); ++column)
+                  CHECK((side.rows[row][column] - samples::vec(points[column * side.rows.size() + row])).norm() < 1e-9);
+              continue;
+            }
+            CHECK(side.knots == ribbon.basisU().knots());
+            REQUIRE(std::size_t(side.columns()) == ribbon.numControlPoints()[0]);
+            for (std::size_t row = 0; row < side.rows.size(); ++row)
+              for (std::size_t column = 0; column < side.rows[row].size(); ++column)
+                CHECK(side.rows[row][column] == samples::vec(ribbon.controlPoint(column, row)));
+          }
+        }
+      }
+}
+
+TEST_CASE("writing: a Generalized Bezier net keeps its central point in .gbs, other models get a mean") {
+  const PatchModel net = samples::load("cagd86.gbp");
+  REQUIRE(net.net.has_value());
+  const auto lines = numberLines(save(net, "gbs"));
+  REQUIRE(lines.size() > 6);
+  CHECK(lines[4] == std::vector<double>{double(net.loops[0].size())});
+  CHECK(lines[5] == std::vector<double>{net.net->center.x(), net.net->center.y(), net.net->center.z()});
+  const PatchModel ribbons = samples::load("patch-1.mgbs");
+  af::Vec3 mean = af::Vec3::Zero();
+  std::size_t count = 0;
+  for (const Side& side : ribbons.loops[0])
+    for (const af::Vec3& p : side.rows.back()) {
+      mean += p;
+      ++count;
+    }
+  mean /= double(count);
+  const auto other = numberLines(save(ribbons, "gbs"));
+  REQUIRE(other.size() > 6);
+  REQUIRE(other[5].size() == 3);
+  CHECK((af::Vec3(other[5][0], other[5][1], other[5][2]) - mean).norm() < 1e-12 * mean.norm());
+}
+
+TEST_CASE("writing: .ngbs holds the scalar functions; .gbs and .mgbs the ribbons the patch is blended with") {
+  for (const char* file : {"patch-1.mgbs", "pd-pocket.mgbs", "DoubleVB.gbs", "Pocket.cgb", "VShape.ngbs"})
+    for (const auto form : {Settings::ConstraintForm::ExactG1, Settings::ConstraintForm::ApproxNG1}) {
+      INFO(std::string(file));
+      CAPTURE(int(form));
+      PatchModel model = samples::load(file);
+      Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+      settings.constraintForm = form;
+      settings.ng1Refinements = 3;
+      Evaluator evaluator;
+      auto e = evaluator.evaluate(model, settings);
+      const double size = sizeOf(*e);
+
+      // Without scalar functions: the model itself, whatever the evaluation.
+      CHECK(blendedModel(model, *e) == model);
+      CHECK(blendedModel(model, Evaluation()) == model);
+
+      // A multiplier on side 0, more freedom and other functions on side 1; the rest as given.
+      std::vector<std::optional<double>> values(e->constraints.size());
+      values[0] = 1.4;
+      setMultipliers(model, *e, values);
+      e = evaluator.evaluate(model, settings, Change::Interior);
+      refineScalars(model, *e, 1);
+      e = evaluator.evaluate(model, settings, Change::Interior);
+      {
+        const Evaluation::Constraint& c = e->constraints[1];
+        const std::size_t index = innerVector(c);
+        moveControlVector(model, *e, 1, index, scaled(c.vectors[index], 0.75));
+        const bool merged = c.scalars.alpha.size() > 9 && std::string(file) == "pd-pocket.mgbs";
+        setControlValues(model, *e, 1, 0.52, 1.15, merged ? 0.0 : 0.03);
+      }
+      e = evaluator.evaluate(model, settings, Change::Interior);
+      REQUIRE(e->constraints.size() == sideCount(model));
+      REQUIRE(e->constraints[0].constrained);
+      REQUIRE(e->constraints[1].constrained);
+
+      // .ngbs: the sides as they are, with the functions.
+      {
+        const std::string text = save(model, "ngbs");
+        const PatchModel back = load(text, "ngbs");
+        PatchModel sides = asWritten(model), backSides = back;
+        sides.constraints.clear();
+        backSides.constraints.clear();
+        sides.constraintStructure = backSides.constraintStructure = 0;
+        CHECK(backSides == sides);
+        REQUIRE(back.constraints.size() == sideCount(model));
+        CHECK(back.constraintStructure == sideStructure(back));
+        for (std::size_t i = 0; i < back.constraints.size(); ++i) {
+          CAPTURE(i);
+          const bool given = i < model.constraints.size() && !model.constraints[i].empty();
+          if (given) {
+            CHECK(back.constraints[i] == model.constraints[i]);
+            continue;
+          }
+          // alpha = 1, beta = 0, cubic, clamped on [0, 1].
+          const Scalars& identity = back.constraints[i];
+          CHECK(identity.degree == 3);
+          REQUIRE(identity.knots.size() == identity.alpha.size() + 4);
+          CHECK(identity.knots[3] == 0.0);
+          CHECK(identity.knots[identity.alpha.size()] == 1.0);
+          CHECK(std::all_of(identity.alpha.begin(), identity.alpha.end(), [](double a) { return a == 1.0; }));
+          CHECK(std::all_of(identity.beta.begin(), identity.beta.end(), [](double b) { return b == 0.0; }));
+        }
+        // The same patch.  (Of sides merged at smooth corners a file does not say what they were
+        // merged from -- Side::segments, by which their boundary is sampled --: the patch of
+        // the model without that.)
+        PatchModel unsegmented = model;
+        for (auto& loop : unsegmented.loops)
+          for (Side& side : loop) side.segments = 1;
+        const auto expected = Evaluator().evaluate(unsegmented, settings);
+        const auto again = Evaluator().evaluate(back, settings);
+        CHECK(samples::distance(again->surface.points, expected->surface.points) < 1e-9 * size);
+      }
+
+      // The ribbons the patch is blended with, as a model without functions.
+      const PatchModel blended = blendedModel(model, *e);
+      CHECK(blended.constraints.empty());
+      CHECK(blended.constraintStructure == 0);
+      REQUIRE(blended.loops.size() == model.loops.size());
+      std::size_t index = 0;
+      for (std::size_t loop = 0; loop < model.loops.size(); ++loop) {
+        REQUIRE(blended.loops[loop].size() == model.loops[loop].size());
+        for (std::size_t i = 0; i < model.loops[loop].size(); ++i, ++index) {
+          CAPTURE(index);
+          const Side &given = model.loops[loop][i], &side = blended.loops[loop][i];
+          const Evaluation::Constraint& c = e->constraints[index];
+          if (!(c.constrained && c.built)) {
+            CHECK_FALSE(c.blended.has_value());
+            CHECK(side == given);
+            continue;
+          }
+          REQUIRE(c.blended.has_value());
+          CHECK(side.degree == c.degree);
+          CHECK(side.columns() == c.columns);
+          CHECK(side.crossDegree == crossDegreeOf(given));
+          CHECK(side.rows.size() == 2);
+          CHECK(side.rows[0] == c.net[0]);
+          CHECK(side.rows[1] == c.net[1]);
+          CHECK(side.segments == given.segments);
+          // Its cross-derivative is alpha D + beta R_s of the given ribbon (exactly, in the exact form).
+          const libcdgbs::RibbonScalars scalars = toLib(c.scalars);
+          double worst = 0.0, boundary = 0.0;
+          for (int k = 0; k <= 40; ++k) {
+            const double s = k / 40.0;
+            const RibbonFrame was = frameOf(given, s), is = frameOf(side, s);
+            const af::Vec3 expected = scalars.alphaAt(s) * was.difference + scalars.betaAt(s) / crossDegreeOf(given) * was.derivative;
+            worst = std::max(worst, (is.difference - expected).norm());
+            boundary = std::max(boundary, (is.point - was.point).norm());
+          }
+          CHECK(boundary < 1e-10 * size);
+          if (form == Settings::ConstraintForm::ExactG1) CHECK(worst < 1e-10 * size);
+          else CHECK(worst < 2e-2 * size);
+          if (index == 0) {
+            // A multiplier: the degree and the knots of the ribbon, the second row scaled.
+            CHECK(side.degree == given.degree);
+            CHECK(side.knots == given.knots);
+            for (std::size_t j = 0; j < side.rows[0].size(); ++j)
+              CHECK((side.rows[1][j] - (given.rows[0][j] + 1.4 * (given.rows[1][j] - given.rows[0][j]))).norm() < 1e-10 * size);
+          }
+        }
+      }
+      // Evaluated without constraints it is blended with the same ribbons.  (The patch is the
+      // same up to the mesh of its domain, which is made anew from the boundary curves as they
+      // are now, with other knots: the vertices are not the same ones.)
+      const auto plain = Evaluator().evaluate(blended, settings);
+      CHECK(plain->constraints[0].constrained == false);
+      const auto strips = plain->ribbonSurfaces(0.5, 9, 3), expectedStrips = e->ribbonSurfaces(0.5, 9, 3);
+      REQUIRE(strips.size() == expectedStrips.size());
+      for (std::size_t k = 0; k < strips.size(); ++k) {
+        CAPTURE(k);
+        CHECK(samples::distance(strips[k].points, expectedStrips[k].points) < 1e-9 * size);
+      }
+      double apart = 0.0;
+      for (const af::Vec3& p : plain->surface.points) {
+        double nearest = std::numeric_limits<double>::infinity();
+        for (const af::Vec3& q : e->surface.points) nearest = std::min(nearest, (p - q).norm());
+        apart = std::max(apart, nearest);
+      }
+      CHECK(apart < 0.1 * size);
+
+      // ... and the files of it.
+      for (const char* format : {"mgbs", "gbs"}) {
+        CAPTURE(std::string(format));
+        CHECK(load(save(blended, format), format) == asWritten(blended));
+      }
+      // The model as it is has the given ribbons in those formats.
+      PatchModel given = asWritten(model);
+      given.constraints.clear();
+      given.constraintStructure = 0;
+      CHECK(load(save(model, "mgbs"), "mgbs") == given);
+
+      // An evaluation that is not of these sides as a patch over the curved domain.
+      CHECK_THROWS_AS(blendedModel(model, Evaluation()), af::Error);
+      if (const auto types = availableTypes(model); std::find(types.begin(), types.end(), PatchType::SideBased) != types.end()) {
+        const auto other = Evaluator().evaluate(model, samples::settingsFor(PatchType::SideBased, 8));
+        CHECK_THROWS_AS(blendedModel(model, *other), af::Error);
+      }
+    }
+}
+
+TEST_CASE("writing: a closed side with its constrained ribbon, in .mgbs") {
+  PatchModel model = samples::load("VShape_hole.mgbs");
+  const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+  Evaluator evaluator;
+  auto e = evaluator.evaluate(model, settings);
+  std::size_t hole = e->constraints.size();
+  for (std::size_t i = 0; i < e->constraints.size(); ++i)
+    if (e->constraints[i].loop == 1) hole = i;
+  REQUIRE(hole < e->constraints.size());
+  REQUIRE(e->constraints[hole].unavailable.empty());
+  setControlValues(model, *e, int(hole), 0.3, 1.3, 0.0);
+  e = evaluator.evaluate(model, settings, Change::Interior);
+  REQUIRE(e->constraints[hole].constrained);
+  REQUIRE(e->constraints[hole].blended.has_value());
+  const PatchModel blended = blendedModel(model, *e);
+  const Side& side = blended.loops[1][0];
+  CHECK(side.closed);
+  CHECK(int(side.knots.size()) == side.columns() + 1);
+  const PatchModel back = load(save(blended, "mgbs"), "mgbs");
+  CHECK(back == asWritten(blended));
+  // It evaluates, as a patch without constraints.  (Its holes are placed by the ribbons as they
+  // are now, so it is not the same patch point for point.)
+  const auto plain = Evaluator().evaluate(back, settings);
+  CHECK(plain->surface.points.size() > 0);
+  CHECK_FALSE(plain->constraints[hole].constrained);
+}
+
+TEST_CASE("writing: the domain as a .dom file") {
+  const PatchModel model = samples::load("VShape_hole.mgbs");
+  Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+  // The curved domain is no such domain.
+  CHECK_THROWS_AS(domainFile(*Evaluator().evaluate(model, settings)), af::Error);
+  CHECK_THROWS_AS(domainFile(Evaluation()), af::Error);
+
+  for (const double minEllipse : {Settings::kMaxMinEllipse, 0.0}) {
+    CAPTURE(minEllipse);
+    settings.simpleDomain = true;
+    settings.simpleDomainMinEllipse = minEllipse;
+    const auto e = Evaluator().evaluate(model, settings);
+    REQUIRE(e->simpleDomain.has_value());
+    REQUIRE(e->simpleDomain->applied);
+    const Evaluation::SimpleDomain& shape = *e->simpleDomain;
+    const std::string text = domainFile(*e);
+    CHECK(text.back() == '\n');
+    const auto lines = numberLines(text);
+    REQUIRE(lines.size() == 1 + shape.sides.size() + shape.holes.size());
+    CHECK(lines[0] == std::vector<double>{double(shape.sides.size()), double(shape.holes.size())});
+    bool parabola = false, ellipse = false;
+    for (std::size_t i = 0; i < shape.sides.size(); ++i) {
+      const auto& side = shape.sides[i];
+      parabola = parabola || side.parabola;
+      std::vector<double> expected{side.parabola ? 2.0 : 1.0, side.points[0].x(), side.points[0].y()};
+      if (side.parabola) expected.insert(expected.end(), {side.points[1].x(), side.points[1].y()});
+      expected.insert(expected.end(), {side.points[2].x(), side.points[2].y()});
+      CHECK(lines[1 + i] == expected);
+    }
+    CHECK(parabola);
+    for (std::size_t k = 0; k < shape.holes.size(); ++k) {
+      const auto& hole = shape.holes[k];
+      const auto& line = lines[1 + shape.sides.size() + k];
+      ellipse = ellipse || hole.ellipse;
+      if (!hole.ellipse) {
+        CHECK(line == std::vector<double>{1.0, hole.center.x(), hole.center.y(), hole.radius});
+        continue;
+      }
+      REQUIRE(line.size() == 6);
+      CHECK(line[0] == 2.0);
+      CHECK(line[5] == 2.0 * hole.major);
+      const af::Vec2 f1(line[1], line[2]), f2(line[3], line[4]);
+      const double focal = std::sqrt(hole.major * hole.major - hole.minor * hole.minor);
+      CHECK(((f1 + f2) / 2 - hole.center).norm() < 1e-12 * hole.major);
+      CHECK((f1 - f2).norm() == doctest::Approx(2 * focal).epsilon(1e-12));
+      CHECK(((f1 - f2).normalized() - af::Vec2(std::cos(hole.axisAngle), std::sin(hole.axisAngle))).norm() < 1e-9);
+    }
+    CHECK(ellipse == (minEllipse == 0.0));
+  }
+
+  // A polygonal domain: its sides, as lines.
+  {
+    const PatchModel single = samples::load("patch-1.mgbs");
+    Settings polygonal = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    polygonal.domainShape = Settings::DomainShape::Polygonal;
+    const auto e = Evaluator().evaluate(single, polygonal);
+    REQUIRE(e->domainShape == Settings::DomainShape::Polygonal);
+    const auto& corners = e->domainPolygon;
+    REQUIRE(corners.size() == single.loops[0].size());
+    const auto lines = numberLines(domainFile(*e));
+    REQUIRE(lines.size() == 1 + corners.size());
+    CHECK(lines[0] == std::vector<double>{double(corners.size()), 0.0});
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+      const af::Vec2 &a = corners[i], &b = corners[(i + 1) % corners.size()];
+      CHECK(lines[1 + i] == std::vector<double>{1.0, a.x(), a.y(), b.x(), b.y()});
     }
   }
 }

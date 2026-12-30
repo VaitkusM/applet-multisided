@@ -1142,6 +1142,29 @@ private:
           c.net[0].push_back(fromGeom(boundary));
           c.net[1].push_back(fromGeom(boundary + (ribbon.controlPoint(column, 1) - boundary) * scale));
         }
+        if (ribbon.numControlPoints()[1] == 2) {
+          // The same ribbon as a side of a model (blendedModel()).
+          Side& copy = c.blended.emplace();
+          copy.degree = c.degree;
+          copy.closed = closed;
+          copy.crossDegree = c.crossDegree;
+          copy.rows.resize(2);
+          if (closed) {
+            Geometry::DoubleVector knots;
+            Geometry::PointVector points;  // the distinct columns, one after the other, two rows each
+            SurfGBS::periodicRibbonData(ribbon, knots, points);
+            copy.knots.assign(knots.begin(), knots.end());
+            for (std::size_t column = 0; 2 * column + 1 < points.size(); ++column) {
+              copy.rows[0].push_back(fromGeom(points[2 * column]));
+              copy.rows[1].push_back(fromGeom(points[2 * column] + (points[2 * column + 1] - points[2 * column]) * scale));
+            }
+          } else {
+            const auto& knots = ribbon.basisU().knots();
+            copy.knots.assign(knots.begin(), knots.end());
+            copy.rows[0] = c.net[0];
+            copy.rows[1] = c.net[1];
+          }
+        }
         for (std::size_t k = 0; k < inputs.size(); ++k) {
           const auto index = std::size_t(ribbonIndex(model, int(loop), int(inputs[k])));
           if (index >= sides.parts.size()) continue;
@@ -1592,5 +1615,39 @@ private:
 }  // namespace
 
 std::unique_ptr<Backend> makeCdgbsBackend() { return std::make_unique<CdgbsBackend>(); }
+
+std::string domainFile(const Evaluation& evaluation) {
+  libcdgbs::SimpleDomain shape;
+  if (evaluation.simpleDomain && evaluation.simpleDomain->applied) {
+    for (const auto& side : evaluation.simpleDomain->sides) {
+      auto& copy = shape.sides.emplace_back();
+      copy.parabola = side.parabola;
+      for (std::size_t k = 0; k < 3; ++k) copy.points[k] = Eigen::Vector3d(side.points[k].x(), side.points[k].y(), 0.0);
+    }
+    for (const auto& hole : evaluation.simpleDomain->holes) {
+      auto& copy = shape.holes.emplace_back();
+      copy.center = Eigen::Vector3d(hole.center.x(), hole.center.y(), 0.0);
+      copy.radius = hole.radius;
+      copy.ellipse = hole.ellipse;
+      copy.major = hole.major;
+      copy.minor = hole.minor;
+      copy.axis_angle = hole.axisAngle;
+    }
+  } else if (evaluation.domainPolygon.size() >= 3) {
+    const auto& corners = evaluation.domainPolygon;
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+      const af::Vec2 &a = corners[i], &b = corners[(i + 1) % corners.size()];
+      auto& side = shape.sides.emplace_back();
+      side.points = {Eigen::Vector3d(a.x(), a.y(), 0.0), Eigen::Vector3d((a.x() + b.x()) / 2, (a.y() + b.y()) / 2, 0.0),
+                     Eigen::Vector3d(b.x(), b.y(), 0.0)};
+    }
+  } else {
+    throw af::Error("the domain cannot be written as .dom: it is not a simplified domain (lines, parabolas, circles and "
+                    "ellipses; switch on the simplified domain or the implicit local parameters) and not a polygon");
+  }
+  std::ostringstream out;
+  if (!libcdgbs::writeDomain(shape, out)) throw af::Error("the domain cannot be written as .dom: its curves are not finite");
+  return out.str();
+}
 
 }  // namespace patch

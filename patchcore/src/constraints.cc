@@ -4,6 +4,7 @@
 #include "backend.hh"
 #include "scalars.hh"
 
+#include <algorithm>
 #include <cmath>
 
 namespace patch {
@@ -208,6 +209,40 @@ Change refineScalars(PatchModel& model, const Evaluation& evaluation, int side) 
   if (scalars.size() > kMaxCoefficients)
     throw af::Error("the scalar functions of the side have as many coefficients as are offered already");
   return commit(model, evaluation, side, fromLib(scalars));
+}
+
+PatchModel blendedModel(const PatchModel& model, const Evaluation& evaluation) {
+  PatchModel result = model;
+  const bool constrained = current(model) && std::any_of(model.constraints.begin(), model.constraints.end(),
+                                                         [](const Scalars& scalars) { return !scalars.empty(); });
+  result.constraints.clear();
+  result.constraintStructure = 0;
+  if (!constrained) return result;
+  // The sides of the evaluation must be those of the model, one for one.
+  bool fits = evaluation.constraints.size() == sideCount(model) && evaluation.constraintStructure == sideStructure(model);
+  for (std::size_t i = 0; fits && i < evaluation.constraints.size(); ++i) {
+    const Evaluation::Constraint& c = evaluation.constraints[i];
+    fits = c.loop >= 0 && std::size_t(c.loop) < model.loops.size() && c.side >= 0 &&
+           std::size_t(c.side) < model.loops[std::size_t(c.loop)].size() && ribbonIndex(model, c.loop, c.side) == int(i);
+  }
+  if (!fits)
+    throw af::Error("the constrained ribbons of the patch are known only while it is shown as a patch over the curved domain");
+  bool changed = false;
+  for (const Evaluation::Constraint& c : evaluation.constraints) {
+    if (!c.blended) continue;
+    Side& side = result.loops[std::size_t(c.loop)][std::size_t(c.side)];
+    Side ribbon = *c.blended;
+    ribbon.multiplier = side.multiplier;
+    ribbon.handler = side.handler;
+    ribbon.segments = side.segments;
+    side = std::move(ribbon);
+    changed = true;
+  }
+  if (changed) {
+    result.templatePoints.clear();
+    result.templateStructure = 0;
+  }
+  return result;
 }
 
 }  // namespace patch

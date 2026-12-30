@@ -279,6 +279,38 @@ bool isPatchFormat(std::string_view format);
 /// message for the user if the format is unknown or the data is malformed.
 PatchModel load(std::string_view data, std::string_view format);
 
+/// True for the formats save() writes: "gbs", "mgbs", "ngbs".
+bool isSaveFormat(std::string_view format);
+
+/// The sides of `model` as a patch file of libcdgbs, the complete file
+/// contents; load() reads it as the same sides, number for number (the
+/// cross-degree of a side that has none, 0, is written as the one in effect,
+/// 2 * rows - 1).  For models whose sides are ribbons, with two rows or more.
+///
+///  - mgbs: every loop; a closed side in its periodic form.
+///  - gbs:  the one loop of a model without holes.  The central control point
+///          is that of a Generalized Bezier net, else the mean of the
+///          innermost rows; no row is marked as "Ribbon CPs".
+///  - ngbs: every loop, each side with its scalar functions alpha and beta
+///          (PatchModel::constraints, if they belong to the sides as they
+///          are; alpha = 1, beta = 0 as cubic B-splines over the breakpoints
+///          of the side where there are none).  The sides are the direction
+///          blends as they are, so the file holds the constraints as what
+///          they are: changes to given ribbons.  No closed sides.  The
+///          settings of the header are those of libcdgbs's example; h-splits,
+///          "ribbon CPs", control vectors and interior control points are
+///          not written (the control vectors of the viewer only show alpha
+///          and beta).
+///
+/// gbs and mgbs have no scalar functions: PatchModel::constraints are NOT in
+/// those files, which hold the sides as they are -- see blendedModel() in
+/// evaluator.hh for the model whose sides are the constrained ribbons
+/// themselves.  What belongs to other patch types (multiplier, handler,
+/// midpoint, an S-patch net, template points) is not written either.
+/// Throws af::Error with a message for the user if the format is unknown or
+/// cannot hold the model.
+std::string save(const PatchModel& model, std::string_view format);
+
 /// The angle below which a corner counts as smooth, in degrees: the default
 /// and the largest that mergeSmoothCorners() is meant for.
 inline constexpr double kMergeAngleDefault = 5.0;

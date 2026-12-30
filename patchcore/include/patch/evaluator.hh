@@ -1040,6 +1040,13 @@ struct Evaluation {
     /// closed side the last `degree` columns repeat the first ones.  Empty
     /// for a side that is blended with its given ribbon.
     std::array<std::vector<af::Vec3>, 2> net;
+    /// That ribbon as a side of a model (the same sides as `net`, empty with
+    /// it): its degree and knots along the side -- of a closed side those of
+    /// its period, with the distinct columns --, its two rows to the scale
+    /// of the model's side, and that side's cross-degree.  A model with this
+    /// side in place of its own, and no scalar functions for it, is blended
+    /// with the same ribbon: see blendedModel().
+    std::optional<Side> blended;
   };
   /// One per side, in the order of `outline`; empty for the other types.
   std::vector<Constraint> constraints;
@@ -1229,6 +1236,33 @@ std::optional<double> multiplier(const Evaluation::Constraint& constraint);
 /// is given one cannot be constrained.
 Change setMultipliers(PatchModel& model, const Evaluation& evaluation,
                       const std::vector<std::optional<double>>& values);
+
+/// The domain of an evaluation as a .dom file (libcdgbs::writeDomain, after
+/// P. Salvi; extern/libcdgbs/doc/format_specs/dom_format.txt), the complete
+/// file contents: a line with the number of sides of the perimeter and the
+/// number of holes; per side its degree, 1 or 2, and the x and y of its two
+/// ends or its three Bezier control points; per hole the number of its foci,
+/// their x and y, and the sum of the distances from them (a circle: 1, its
+/// centre and its radius; an ellipse: 2, its foci and twice its major
+/// semi-axis).  The curves are those of the simplified domain in use
+/// (Evaluation::simpleDomain, applied -- as fitted, repaired or set by hand),
+/// or the sides of a polygonal domain (Evaluation::domainPolygon).  Throws
+/// af::Error if the domain of the evaluation is neither.
+std::string domainFile(const Evaluation& evaluation);
+
+/// The model with the ribbons its patch is blended with: every side that has
+/// a constrained ribbon of its own (Evaluation::Constraint::blended) replaced
+/// by that ribbon -- degree-elevated with Settings::ConstraintForm::ExactG1,
+/// the approximation with ApproxNG1 --, and without scalar functions
+/// (PatchModel::constraints); the other sides as they are.  It has the patch
+/// of `model` as a patch over the curved domain without constraints, and is
+/// what a file format without scalar functions can hold of it (save(), "gbs"
+/// and "mgbs").  Template points placed by hand are kept if no side changed.
+/// `evaluation` must be the evaluation of `model` as it is.  A model without
+/// scalar functions in effect is returned as it is, whatever the evaluation;
+/// otherwise throws af::Error if the evaluation is not one of a type
+/// overCurvedDomain() with the sides of the model.
+PatchModel blendedModel(const PatchModel& model, const Evaluation& evaluation);
 
 /// More freedom for the scalars of a side without changing the functions:
 /// the degree raised by one (up to 7), or every knot span halved; either way
