@@ -595,6 +595,29 @@ private:
 
   void showPatch(patch::PatchModel model, const std::string& name);
 
+  // --- Writing files -----------------------------------------------------------------------
+
+  // The patch on screen as a file: "mgbs" or "gbs", the ribbons it is blended with (a
+  // constrained side as the ribbon that was built for it: patch::blendedModel); "ngbs", the
+  // ribbons as given with the scalar functions of the constraints; "dom", the curves of its
+  // simplified or polygonal domain.  The name is that of the file that was read, with
+  // "_out" before the new extension (so that a file is not written over the one it came
+  // from), the domain "<name>.dom".  Throws af::Error if there is no patch or the format
+  // cannot hold it.
+  struct Exported {
+    std::string name, text;
+  };
+  Exported exported(const std::string& format) const {
+    if (!hasPatch_ || !evaluation_) throw af::Error("there is no patch to write");
+    std::string stem = fileName_.substr(fileName_.find_last_of("/\\") + 1);
+    if (const std::size_t dot = stem.rfind('.'); dot != std::string::npos && dot > 0) stem.resize(dot);
+    if (stem.empty()) stem = "patch";
+    if (format == "dom") return {stem + ".dom", patch::domainFile(*evaluation_)};
+    if (!patch::isSaveFormat(format)) throw af::Error("unknown format '" + format + "' (expected mgbs, gbs, ngbs or dom)");
+    return {stem + "_out." + format,
+            patch::save(format == "ngbs" ? model_ : patch::blendedModel(model_, *evaluation_), format)};
+  }
+
   // --- Evaluation --------------------------------------------------------------------------
 
   // Re-evaluate the model.  On failure the last good patch stays on screen,

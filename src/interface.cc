@@ -308,6 +308,37 @@ void Multisided::menuBar() {
       ImGui::EndMenu();
       if (chosen) openRecent(*chosen);
     }
+    if (ImGui::BeginMenu("Export", hasPatch_)) {
+      // (Made while the menu is open, to know what can be written and why not: a few kilobytes.)
+      struct Kind {
+        const char *format, *label, *what;
+      };
+      static constexpr Kind kKinds[] = {
+          {"mgbs", "Ribbons (.mgbs)", "The ribbons the patch is blended with, every loop: a constrained side as the ribbon built for it."},
+          {"gbs", "Ribbons (.gbs)", "The same for a patch without holes, in the format of one loop."},
+          {"ngbs", "Ribbons and constraints (.ngbs)",
+           "The ribbons as given, each with the scalar functions alpha and beta of its constraint:\n"
+           "what was changed with multipliers and control vectors, as changes."},
+          {"dom", "Domain (.dom)",
+           "The curves of the simplified domain: per side its degree and control points,\n"
+           "per hole its focus or foci and the sum of the distances from them."}};
+      for (const Kind& kind : kKinds) {
+        std::string problem;
+        Exported file;
+        try {
+          file = exported(kind.format);
+        } catch (const af::Error& e) {
+          problem = e.what();
+        }
+        if (ImGui::MenuItem(kind.label, nullptr, false, problem.empty())) {
+          if (af::platform::saveFile(file.name, file.text)) say("Wrote " + file.name + ".");
+          else say("Could not write " + file.name + ".");
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
+          ImGui::SetTooltip("%s%s%s", kind.what, problem.empty() ? "" : "\n\nNot now: ", problem.c_str());
+      }
+      ImGui::EndMenu();
+    }
     ImGui::Separator();
     // The picture is taken when this frame is complete.
     if (ImGui::MenuItem("Save picture")) capture([](std::string png) { af::platform::saveFile("patch.png", png); });

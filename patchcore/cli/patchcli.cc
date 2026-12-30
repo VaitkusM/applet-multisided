@@ -170,6 +170,11 @@ const char* const kUsage =
     "                       approximate with the degree kept (default g1)\n"
     "  --out <mesh.obj>     write the surface mesh\n"
     "  --domain-out <d.obj> write the domain mesh, with the field (if any) as height\n"
+    "  --export <file>      write the patch as it is evaluated, in the format of the file's\n"
+    "                       extension: .mgbs, .gbs (the ribbons the patch is blended with:\n"
+    "                       constrained ones as they are built), .ngbs (the ribbons as given,\n"
+    "                       with the scalar functions of the constraints) or .dom (the curves\n"
+    "                       of the simplified or polygonal domain); may be given several times\n"
     "  --field <f>          s<i> | h<i> | blend<i> for side i of loop 0, or deficiency:\n"
     "                       print its range\n"
     "  --repeat <n>         time the best of n evaluations (default 1)\n";
@@ -220,6 +225,7 @@ void writeFile(const std::string& path, const std::string& data) {
 int run(int argc, char** argv) {
   std::string file, out, domainOut, field, type, hWidths = "auto", place, form = "g1", deform, weights = "maxima", smoothingOperator = "meanvalue",
               interiorKind = "smoothing", guideSmooth;
+  std::vector<std::string> exports;  // --export
   int resolution = 30, repeat = 1, templateDepth = 0, patchDepth = 0, smoothing = 3;
   double alpha = 1.0, beta = 0.0;
   int pins = 0;  // of the placement: Evaluator::placeRibbons
@@ -374,6 +380,12 @@ int run(int argc, char** argv) {
     else if (arg == "--form") form = value();
     else if (arg == "--out") out = value();
     else if (arg == "--domain-out") domainOut = value();
+    else if (arg == "--export") {
+      const std::string to = value();
+      const std::string format = af::formatOf(to);
+      if (format != "dom" && !patch::isSaveFormat(format)) throw af::Error("--export takes a file name that ends in .mgbs, .gbs, .ngbs or .dom");
+      exports.push_back(to);
+    }
     else if (arg == "--field") field = value();
     else if (arg == "--repeat") repeat = int(number(value(), arg, 1, 1000000, true));
     else if (arg[0] != '-' && file.empty()) file = arg;
@@ -582,6 +594,13 @@ int run(int argc, char** argv) {
     std::printf("field      %s in [%.12g, %.12g]\n", field.c_str(), *min, *max);
   }
   if (!out.empty()) writeFile(out, af::writeOBJ(mesh));
+  for (const std::string& to : exports) {
+    const std::string format = af::formatOf(to);
+    writeFile(to, format == "dom"    ? patch::domainFile(*evaluation)
+                  : format == "ngbs" ? patch::save(model, format)
+                                     : patch::save(patch::blendedModel(model, *evaluation), format));
+    std::printf("exported   %s\n", to.c_str());
+  }
   if (!domainOut.empty()) {
     af::TriMesh domain{{}, mesh.triangles};
     for (std::size_t i = 0; i < evaluation->domain.size(); ++i)

@@ -43,6 +43,42 @@ control point or control vector with its coordinates.
   browser's storage for this page — files above 512 kB for the session
   only. The *x* before a file takes it off the list, *Clear this list*
   empties it.
+- **Writes** the patch on screen (*File > Export*, `patch.export`,
+  `--export` of `patchcli`) as ribbons — `.mgbs`, or `.gbs` for a patch
+  without holes —, as ribbons with their constraints (`.ngbs`), and its
+  simplified domain as `.dom`. The file is named after the one that was
+  read: `<name>_out.mgbs`, `<name>.dom`.
+  - `.mgbs` and `.gbs` hold **the ribbons the patch is blended with**: a
+    side with a constrained ribbon (a multiplier, control vectors, the
+    initial placement) is written as the ribbon that was built for it — of
+    raised degree in the exact form, the approximation in the approximate
+    one —, the other sides as they are. The formats have no scalar
+    functions, so the file is a patch without constraints.
+  - `.ngbs` holds **the ribbons as given and the changes**: every side with
+    the scalar functions `alpha` and `beta` of its constraint (`1` and `0`
+    for a side that has none). Control vectors only show those functions
+    and are not written; the settings of the file's header are those of
+    libcdgbs's example. The format has no closed sides: a hole without
+    corners is written after reading the file without *Merge smooth
+    corners*.
+  - `.dom` holds the curves of the simplified domain as they are in use
+    (fitted, repaired or set by hand), after `writeDomain` of P. Salvi's
+    libcdgbs: a line with the number of sides and of holes; per side its
+    degree, 1 or 2, and its two ends or three Bezier control points; per
+    hole the number of its foci, the foci, and the sum of the distances
+    from them — a circle is `1 cx cy r`, an ellipse `2 f1x f1y f2x f2y q`
+    with `q` twice its major semi-axis
+    ([dom_format.txt](https://github.com/VaitkusM/libcdgbs/blob/master/doc/format_specs/dom_format.txt)).
+    A polygonal domain is written as its sides. Numbers have 17 significant
+    digits.
+  - Read back, a file gives the sides that were written, number for number.
+    The patch is then the same one if no side was merged at smooth corners
+    and, for the constrained ribbons in `.mgbs` or `.gbs`, it has no holes.
+    Otherwise it is the same ribbons over a domain that is made anew — a
+    merged side is sampled as one ribbon, and holes are placed by the
+    ribbons as they are in the file —, and the surface differs slightly
+    (by less than a thousandth of its size on the samples tried:
+    `VShape_hole.mgbs` and `pd-pocket.mgbs` with placed ribbons).
 - **Merges smooth corners as it reads** (*Merge smooth corners* under *Input* in the Ribbons
   tab, on by default; `mergeSmoothCorners` of `patch.set`): ribbons of a
   file that join smoothly are read as ONE side, a B-spline ribbon, and a hole on which no
@@ -830,7 +866,7 @@ Julia like every applet of the framework
 Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
 `patch.inspect`, `patch.examine`, `patch.net`, `patch.constraints`,
 `patch.constrain`, `patch.multipliers`, `patch.move`, `patch.recent`,
-`patch.messages` and `patch.field`.
+`patch.export`, `patch.messages` and `patch.field`.
 
 The quickest way to try them is the Python console of the applet itself:
 add `?python` to its address
@@ -877,8 +913,8 @@ scaled or sheared takes the control points it has to itself out of them (unless
   point placed by hand is remembered by its place in the net (side, row,
   column): it is left out, with a note, while a template of another depth or
   structure is shown. On a domain with holes these patches can look poor
-  near a hole at low depths. Patches cannot be saved, and neither can the
-  placed points.
+  near a hole at low depths. The interior control points, placed by hand or
+  not, are not in the files that *File > Export* writes.
 
 - Constrained ribbons need ribbons with exactly two rows (a Generalized
   Bezier net of degree 5 has three). The constraints are kept per side of
@@ -894,7 +930,10 @@ scaled or sheared takes the control points it has to itself out of them (unless
   patch is blended from the constrained ribbon, not from them. The control
   vectors and other settings stored in `.ngbs` files are not used, as in
   libcdgbs.
-- One patch at a time; patches cannot be saved.
+- One patch at a time. *File > Export* writes ribbons (and the domain):
+  what belongs to the other patch types — the midpoint, an S-patch net, the
+  cross-tangent settings of the transfinite types — is not saved, and
+  neither are the settings of the applet.
 - The biharmonic S-patch is the G1 construction of the reference
   implementation; its C0 variant (the boundary curves alone, at the degree of
   the net) is not offered. A net whose S-patch would have more than 5000
@@ -973,6 +1012,8 @@ means that tracked files differed from it when the applet was built;
 ```sh
 ./build/native/patchcore/patchcli data/cagd86.gbp --type cdgbs --res 30 --out patch.obj
 ./build/native/patchcore/patchcli data/VShape_hole.mgbs --place alphabeta --form ng1
+./build/native/patchcore/patchcli data/DoubleVB.gbs --type cdgbs --implicit rad --place alphabeta \
+    --export placed.ngbs --export placed.mgbs --export domain.dom
 node build/web/patchcore/patchcli.js data/cagd86.gbp --type cdgbs --res 30
 ```
 

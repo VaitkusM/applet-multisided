@@ -1171,6 +1171,31 @@ Example: {"open": 0})",
       });
 
   af::commands().add(
+      "patch.export",
+      R"(Get the patch that is shown, or its domain, as the text of a file (File > Export). An error if there is no patch or the format cannot hold it; nothing changes.
+Arguments:
+  format: "mgbs", "gbs", "ngbs" or "dom" - mgbs: the ribbons the patch is blended with, every loop (a side with a constrained ribbon as the ribbon that was built for it, of raised degree in the exact form; a closed side in its periodic form); gbs: the same for a patch without holes; ngbs: the ribbons as given, each with the scalar functions alpha and beta of its constraint (no closed sides: read the file without mergeSmoothCorners for those); dom: the curves of the simplified domain, or the sides of a polygonal one - a line "sides holes", per side its degree (1 or 2) and the x y of its ends or its three Bezier control points, per hole the number of its foci (1: a circle, 2: an ellipse), their x y and the sum of the distances from them (the radius; twice the major semi-axis)
+  save: true or false, optional - also hand the file to the user: a download in the browser, a file in the current directory on the desktop (default false)
+Returns:
+  name: string - the name of the file: that of the patch file with "_out" and the extension, for dom with ".dom"
+  text: string - its contents
+  saved: true or false - whether it was handed to the user
+Example: {"format": "mgbs"})",
+      [this](const af::Json& args, const af::Arrays&) {
+        if (!args.contains("format") || !args["format"].is_string()) throw af::Error("format must be \"mgbs\", \"gbs\", \"ngbs\" or \"dom\"");
+        const Exported file = exported(args["format"].get<std::string>());
+        bool saved = false;
+        if (args.value("save", false)) {
+          saved = af::platform::saveFile(file.name, file.text);
+          say(saved ? "Wrote " + file.name + "." : "Could not write " + file.name + ".");
+          requestRedraw();
+        }
+        af::Reply reply;
+        reply.result = {{"name", file.name}, {"text", file.text}, {"saved", saved}};
+        return reply;
+      });
+
+  af::commands().add(
       "patch.messages",
       R"(Get the list of the Messages window. Optionally empty it.
 Arguments:
