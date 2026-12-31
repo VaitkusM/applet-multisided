@@ -1233,8 +1233,8 @@ A side has: loop, side (where it is in the patch) and ribbons (its running numbe
 
   af::commands().add(
       "patch.constrain",
-      R"(Edit the constrained ribbons, in one of seven ways. For patches over the curved domain whose ribbons have exactly two rows. If the patch cannot be evaluated with the result, it is an error and nothing has changed.
-Arguments (one of vector, side, constant, place, elevate, refine, reset):
+      R"(Edit the constrained ribbons, in one of eight ways. For patches over the curved domain whose ribbons have exactly two rows. If the patch cannot be evaluated with the result, it is an error and nothing has changed.
+Arguments (one of vector, side, constant, place, elevate, refine, scalars, reset):
   vector: [side, index] - move a control vector, with tip; it stays in its tangent plane
   tip: [x, y, z] - where the tip of that vector goes
   side: integer - set the scalars of this side at a parameter, with s, alpha and beta
@@ -1244,6 +1244,7 @@ Arguments (one of vector, side, constant, place, elevate, refine, reset):
   place: "alphaBeta" or "alpha" - the initial placement of the ribbons, setting both functions or alpha only
   elevate: integer - raise the degree of the functions of this side (more freedom, the same functions)
   refine: integer - halve their knot spans likewise
+  scalars: list with one entry per side, over all loops in their order - the functions of every side at once, as patch.constraints gives them: an object with degree, knots, alphaCoefficients and betaCoefficients (what else it has is not read), or null for the ribbon as given; what the sides had is lost. The functions must be B-splines over [0, 1] with clamped knots - of a closed side periodic, as that side has them -, of degree 7 at most and 64 coefficients at most
   reset: true - back to the ribbons as given
   pinnedEnds: 0, 1 or 2, optional - what an edit or the placement leaves alone at the ends of a side: nothing, the vectors at the corners, those and the twists (default: as set in the Ribbons tab)
 Returns: what patch.constraints returns, after the edit; for place also
@@ -1254,12 +1255,12 @@ Example: {"reset": true})",
       [this](const af::Json& args, const af::Arrays&) {
         requirePatch();
         if (evaluation_->constraints.empty()) throw af::Error("this patch type has no constrained ribbons");
-        const char* const actions[] = {"vector", "side", "constant", "place", "elevate", "refine", "reset"};
+        const char* const actions[] = {"vector", "side", "constant", "place", "elevate", "refine", "scalars", "reset"};
         const auto given = std::count_if(std::begin(actions), std::end(actions),
                                          [&](const char* action) { return args.contains(action); });
         if (given != 1)
           throw af::Error("give one of vector (with tip), side (with s, alpha, beta), constant, place, elevate, "
-                          "refine or reset");
+                          "refine, scalars or reset");
         // Read everything first: a bad request must change nothing.
         const bool placing = args.contains("place");
         const int pinned = args.contains("pinnedEnds") ? pinnedEndsOf(args["pinnedEnds"])
@@ -1315,6 +1316,36 @@ Example: {"reset": true})",
         } else if (args.contains("refine")) {
           const int side = sideOf("refine");
           ok = constrain([&] { patch::refineScalars(model_, *evaluation_, side); });
+        } else if (args.contains("scalars")) {
+          const af::Json& list = args["scalars"];
+          const char* const kForm = "scalars is a list with, per side, null or an object with degree, knots, alphaCoefficients and betaCoefficients";
+          if (!list.is_array()) throw af::Error(kForm);
+          if (list.size() != evaluation_->constraints.size())
+            throw af::Error("scalars must have one entry per side: " + std::to_string(evaluation_->constraints.size()));
+          std::vector<patch::Scalars> scalars(list.size());
+          for (std::size_t side = 0; side < list.size(); ++side) {
+            const af::Json& entry = list[side];
+            if (entry.is_null()) continue;
+            const auto listOf = [&](const char* key) {
+              if (!entry.contains(key) || !entry[key].is_array()) throw af::Error(kForm);
+              for (const af::Json& number : entry[key])
+                if (!number.is_number()) throw af::Error(kForm);
+              return entry[key].get<std::vector<double>>();
+            };
+            if (!entry.is_object() || !entry.contains("degree") || !entry["degree"].is_number_integer()) throw af::Error(kForm);
+            const std::int64_t degree = entry["degree"].get<std::int64_t>();
+            if (degree < 0 || degree > 100) throw af::Error("side " + std::to_string(side) + ": the scalar functions have no such degree");
+            patch::Scalars& s = scalars[side];
+            s.degree = int(degree);
+            s.knots = listOf("knots");
+            s.alpha = listOf("alphaCoefficients");
+            s.beta = listOf("betaCoefficients");
+            if (s.alpha.empty()) throw af::Error("side " + std::to_string(side) + ": the scalar functions have no coefficients (null stands for the ribbon as given)");
+            // (Closed or not is the side's to say.)
+            s.periodic = evaluation_->constraints[side].scalars.periodic;
+          }
+          ok = constrain([&] { patch::setScalars(model_, *evaluation_, scalars); });
+          if (ok) placementNote_.clear();
         } else {
           if (!args["reset"].get<bool>()) throw af::Error("reset must be true");
           ok = resetConstraints();

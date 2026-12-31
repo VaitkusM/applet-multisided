@@ -64,7 +64,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
 if(AF_BUILD_GUI)
   af_add_applet(applet-multisided
     TITLE "Multi-sided patches"
-    SOURCES src/main.cc src/display.cc src/interface.cc src/commands.cc
+    SOURCES src/main.cc src/display.cc src/interface.cc src/commands.cc src/config.cc
     DATA data
     FILES "${PROJECT_BINARY_DIR}/licenses.txt"
     LIBS patchcore)

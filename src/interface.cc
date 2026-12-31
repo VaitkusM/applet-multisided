@@ -159,7 +159,7 @@ void Multisided::examinedValues(const Examined& x) {
 }
 
 void Multisided::openDialog() {
-  af::platform::openFile(std::string(kPatchFiles) + "," + kOtherFiles, [this](af::File file) { open(file); });
+  af::platform::openFile(std::string(kPatchFiles) + "," + kOtherFiles + "," + kConfigFiles, [this](af::File file) { open(file); });
 }
 
 void Multisided::onKey(ImGuiKey key) {
@@ -187,7 +187,7 @@ void Multisided::onKey(ImGuiKey key) {
   };
   const auto lookAlong = [this](const af::Vec3& direction, const af::Vec3& up) {
     view.camera.lookAlong(direction, up);
-    fitView();
+    fitMainView();
   };
   const double sign = io.KeyShift ? -1.0 : 1.0;  // Shift + X / Y / Z: from the other side
   const bool stepped = style.shading == af::Shading::Field && style.banding != af::Banding::Continuous;
@@ -213,7 +213,7 @@ void Multisided::onKey(ImGuiKey key) {
     case ImGuiKey_Y: lookAlong({0, sign, 0}, {0, 0, 1}); break;
     case ImGuiKey_Z: lookAlong({0, 0, sign}, {1, 0, 0}); break;
     case ImGuiKey_F:
-      fitView();
+      fitMainView();
       fitDomain_ = true;
       break;
     case ImGuiKey_C:
@@ -340,6 +340,21 @@ void Multisided::menuBar() {
       }
       ImGui::EndMenu();
     }
+    // How the applet is set, as a file to go back to (config.cc).
+    if (ImGui::MenuItem("Save configuration")) {
+      const Exported file = exportedConfig();
+      if (af::platform::saveFile(file.name, file.text)) say("Wrote " + file.name + ".");
+      else say("Could not write " + file.name + ".");
+    }
+    ImGui::SetItemTooltip("How the applet is set, as a .json file: the settings of the patch (type, domain,\n"
+                          "parameters, ...), what belongs to this patch (h-widths and deformations per side,\n"
+                          "constrained ribbons, a domain edited by hand), what is shown and inspected,\n"
+                          "the display options, colours and sizes, the cameras and the camera views.\n"
+                          "Not the control points: those are the patch (Export).");
+    if (ImGui::MenuItem("Load configuration...", nullptr, false, dialog))
+      af::platform::openFile(kConfigFiles, [this](af::File file) { open(file); });
+    ImGui::SetItemTooltip("Apply a configuration saved here to what is shown (or drop the file onto the window).\n"
+                          "What does not fit this patch is left out and listed in the Messages window.");
     ImGui::Separator();
     // The picture is taken when this frame is complete.
     if (ImGui::MenuItem("Save picture")) capture([](std::string png) { af::platform::saveFile("patch.png", png); });
@@ -347,10 +362,27 @@ void Multisided::menuBar() {
   }
   if (ImGui::BeginMenu("View")) {
     if (ImGui::MenuItem("Fit", "F")) {
-      fitView();
+      fitMainView();
       fitDomain_ = true;
     }
     ImGui::MenuItem("Orthographic", "O", &view.camera.orthographic);
+    // The cameras kept under names (the View tab has the list to edit).
+    if (ImGui::BeginMenu("Camera views")) {
+      if (ImGui::MenuItem("Save this view")) {
+        try {
+          say("Saved the camera view \"" + views_[saveView("")].name + "\".");
+        } catch (const af::Error& e) {
+          say(e.what());
+        }
+      }
+      if (!views_.empty()) ImGui::Separator();
+      for (std::size_t i = 0; i < views_.size(); ++i) {
+        ImGui::PushID(int(i));
+        if (ImGui::MenuItem(views_[i].name.c_str())) restoreView(i);
+        ImGui::PopID();
+      }
+      ImGui::EndMenu();
+    }
     ImGui::MenuItem("Domain window", nullptr, &showDomain_, hasPatch_);
     ImGui::MenuItem("Messages", nullptr, &messages_.shown);
     ImGui::EndMenu();
@@ -536,6 +568,7 @@ void Multisided::sidebar() {
           if (hasPatch_ && section("Show")) showSection();
           if (section("Surface")) displaySection();
           if (section("Appearance", false)) appearanceSection();
+          if (section("Camera views", false)) viewsSection();
           break;
       }
     }

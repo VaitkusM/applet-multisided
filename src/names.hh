@@ -367,6 +367,7 @@ E parse(const af::Json& value, const std::array<Name, N>& names, const char* wha
 
 inline constexpr const char* kPatchFiles = ".lop,.gbp,.sp,.mgbs,.gbs,.ngbs,.cgb,.mlp";
 inline constexpr const char* kOtherFiles = ".obj,.ply,.stl,.off,.bzr";
+inline constexpr const char* kConfigFiles = ".json";  // a configuration of the applet (patch.config)
 inline constexpr const char* kSamples[] = {
     "cagd86.gbp",   "cagd86.lop", "pocket6sided.lop", "Pocket6.gbp",      "patch-1.mgbs",
     "DoubleVB.gbs", "Pocket.cgb", "pd-pocket.mgbs",   "VShape_hole.mgbs", "threeloops.mlp",
@@ -437,6 +438,17 @@ inline constexpr const char* kHelp =
     "and in the Domain window alike.\n\n"
     "Sliders: double-click one to type its value (Enter applies it, Escape "
     "drops it).\n\n"
+    "Configuration: File > Save configuration writes how the applet is set - "
+    "the settings of the patch, what is per side (manual h-widths, "
+    "deformations, constrained ribbons, a domain edited by hand), what is "
+    "shown, the display options, the cameras - as a .json file; Load "
+    "configuration, or dropping the file onto the window, applies it to what "
+    "is shown. What does not fit the patch is left out and listed among the "
+    "messages. The control points are not in it: File > Export writes the "
+    "patch.\n\n"
+    "Camera views: \"Camera views\" in the View tab keeps the camera under a "
+    "name; a click on the name goes back to it, also after another file was "
+    "opened (View > Camera views does the same from the menu).\n\n"
     "Editing: Shift-click a control point, then Shift-drag one of the arrows "
     "to move it along an axis, or Ctrl-drag (Cmd-drag on macOS) to move it in "
     "the screen plane. Shift-click empty space to deselect. On touch screens "

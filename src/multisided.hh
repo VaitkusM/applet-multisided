@@ -448,6 +448,11 @@ private:
   void load(const af::File& file, bool sample = false, bool remember = true) {
     const std::string format = af::formatOf(file.name);
     try {
+      if (format == "json") {
+        // A configuration (File > Save configuration): applied to what is shown, in place of nothing.
+        applyConfigFile(file);
+        return;
+      }
       if (patch::isPatchFormat(format)) {
         patch::PatchModel model = patch::load(file.data, format);
         // Smooth corners are merged here, once: all that follows has the
@@ -625,6 +630,61 @@ private:
     }
     return {stem + "_out." + format, patch::save(patch::blendedModel(model_, *evaluation_), format)};
   }
+
+  // --- The configuration as a file; camera views (config.cc) -------------------------------
+  //
+  // The configuration is how the applet is set, as against the patch it shows: a JSON object
+  // whose sections are the arguments of the script commands that set those things (see
+  // patch.config), so that a file of it is applied by running them.
+
+  // A camera of the main view kept under a name (View tab, "Camera views"); the list outlives
+  // the session (af::platform::remember) and goes with the configuration.
+  struct SavedView {
+    std::string name;
+    af::Json camera;  // as cameraJson() writes it
+  };
+  std::vector<SavedView> views_;
+  static constexpr std::size_t kMaxViews = 50;
+  std::array<char, 64> viewName_{};  // the name being typed for the next one
+  // A camera that was set while the framework may still have a fit of the view to do (a file
+  // was just opened): it is set again for a few frames, so that it is what stays.
+  std::optional<af::Json> heldCamera_;
+  int heldFrames_ = 0;
+  int fitAge_ = 100;  // frames since the applet last asked for such a fit (fitMainView())
+  void fitMainView() {
+    fitView();
+    fitAge_ = 0;
+    heldCamera_.reset();  // (the fit is what was asked for last)
+    heldFrames_ = 0;
+  }
+
+  // A camera as camera.get gives one, and such an object put on a camera (what it lacks stays;
+  // throws af::Error, with the camera untouched, if it is not one).
+  static af::Json cameraJson(const af::Camera& camera);
+  static void setCamera(af::Camera& camera, const af::Json& from);
+  void holdCamera(const af::Json& camera);
+
+  // Keep the camera of the main view under `name` (an empty one: "View N"; a name there is: in
+  // its place) and return where in the list it is.  Throws af::Error if the list is full.
+  std::size_t saveView(std::string name);
+  void restoreView(std::size_t index);
+  void removeView(std::size_t index);
+  // The view of that name, or with that number: for the script commands.
+  std::size_t viewIndex(const af::Json& which) const;
+  void storeViews() const;
+  void recallViews();
+  af::Json viewsJson() const;
+  void viewsSection();  // in the View tab
+
+  // The configuration as it is, and as a file ("<name of the patch file>_config.json").
+  af::Json configJson() const;
+  Exported exportedConfig() const;
+  // Apply one: every section by itself, all of it or nothing (`sections`: only these, if any
+  // are named).  Returns {applied: [section...], skipped: [{section, reason}...]}.  Throws
+  // af::Error, with nothing changed, if `config` is not a configuration of this applet.
+  af::Json applyConfig(const af::Json& config, const std::vector<std::string>& sections = {});
+  // ... from the text of a file, telling the user what came of it.
+  void applyConfigFile(const af::File& file);
 
   // --- Evaluation --------------------------------------------------------------------------
 
@@ -958,7 +1018,9 @@ private:
     domainView_.camera.orthographic = true;
     domainView_.camera.lookAlong({0, 0, -1}, {0, 1, 0});
     addCommands();
+    addConfigCommands();
     recent_.restore();
+    recallViews();
     // (The sample everybody starts with is not news for the recent files.)
     if (af::platform::startupFiles().empty()) openSample(kSamples[0], false);
   }
@@ -1141,6 +1203,7 @@ private:
 
   // The applet's own script commands, on top of the framework's.
   void addCommands();
+  void addConfigCommands();  // patch.config, patch.views (config.cc)
 };
 
 }  // namespace ms

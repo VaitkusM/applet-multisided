@@ -82,6 +82,43 @@ control point or control vector with its coordinates.
     ribbons as they are in the file —, and the surface differs slightly
     (by less than a thousandth of its size on the samples tried:
     `VShape_hole.mgbs` and `pd-pocket.mgbs` with placed ribbons).
+- **Saves and loads its configuration** (*File > Save configuration* and
+  *Load configuration...*, a `.json` file dropped onto the window,
+  `patch.config`): how the applet is set, as against the patch it shows.
+  The file, `<name>_config.json`, is a JSON object of sections, most of
+  them the arguments of the script command that sets the thing — so a
+  section can be passed to that command by itself:
+  - `settings`: what `patch.set` takes — the type, the resolution, how the
+    file is read, the domain and its generation, the local parameters, the
+    h-widths, the deformation, the template, the form of constrained
+    ribbons;
+  - `perPatch`: what belongs to one patch — the manual h-widths and the
+    deformations per side, curves of the simplified domain set by hand, and
+    the scalar functions `alpha` and `beta` of the constrained ribbons
+    (ribbon multipliers and moved control vectors are those). It is applied
+    to a patch with as many sides only;
+  - `show`, `inspect`, `examine`: what is drawn, the iso-lines and the
+    selected side, the picked point;
+  - `style`, `look`: the display options, and the applet's own colours and
+    sizes;
+  - `camera`, `domainCamera`, `views`: the cameras of the main view and of
+    the Domain window, and the camera views kept under names.
+
+  Loading one applies its sections one after the other, each whole or — if
+  the patch on screen cannot be shown with it — not at all; what was left
+  out is listed in the Messages window, the rest still applies. A camera
+  that does not look at what is shown is left out. The settings may read
+  the file of the patch again (*Merge smooth corners* and the like), which
+  loses edits of its control points. The control points themselves are not
+  part of a configuration: they are the patch, which *File > Export*
+  writes. A setting that a file does not have — one written by an earlier
+  version — stays as it is.
+- **Camera views** (*View tab > Camera views*, *View > Camera views*,
+  `patch.views`): the camera of the main view kept under a name, to go back
+  to with a click — also after another file was opened, which is how two
+  patches are compared from the same place. The list is kept on this
+  computer between sessions (as the recent files are) and is part of a
+  saved configuration.
 - **Merges smooth corners as it reads** (*Merge smooth corners* under *Input* in the Ribbons
   tab, on by default; `mergeSmoothCorners` of `patch.set`): ribbons of a
   file that join smoothly are read as ONE side, a B-spline ribbon, and a hole on which no
@@ -869,7 +906,8 @@ Julia like every applet of the framework
 Its own commands are `patch.sample`, `patch.info`, `patch.set`, `patch.show`,
 `patch.inspect`, `patch.examine`, `patch.net`, `patch.constraints`,
 `patch.constrain`, `patch.multipliers`, `patch.move`, `patch.recent`,
-`patch.export`, `patch.messages` and `patch.field`.
+`patch.export`, `patch.config`, `patch.views`, `patch.messages` and
+`patch.field`.
 
 The quickest way to try them is the Python console of the applet itself:
 add `?python` to its address
@@ -935,8 +973,9 @@ scaled or sheared takes the control points it has to itself out of them (unless
   libcdgbs.
 - One patch at a time. *File > Export* writes ribbons (and the domain):
   what belongs to the other patch types — the midpoint, an S-patch net, the
-  cross-tangent settings of the transfinite types — is not saved, and
-  neither are the settings of the applet.
+  cross-tangent settings of the transfinite types — is not saved. The
+  settings of the applet are saved apart, as a configuration, which does
+  not hold the patch: to go back to a state, keep both files.
 - The biharmonic S-patch is the G1 construction of the reference
   implementation; its C0 variant (the boundary curves alone, at the degree of
   the net) is not offered. A net whose S-patch would have more than 5000

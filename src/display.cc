@@ -15,7 +15,7 @@ void Multisided::showObject(std::shared_ptr<af::Object> object, const std::strin
   domainScene_.clear();
   editor.clear();
   scene.objects.push_back(std::move(object));
-  fitView();
+  fitMainView();
   say("Loaded " + name);
 }
 
@@ -103,7 +103,7 @@ void Multisided::showPatch(patch::PatchModel model, const std::string& name) {
   controls_->modelNets = showModelNets_;
   controls_->refresh(settings_.type);
   showEvaluation();
-  fitView();
+  fitMainView();
   fitDomain_ = true;
   say("Loaded " + name);
   messages_.forgetNotes();
@@ -678,6 +678,16 @@ void Multisided::inspectorChanged() {
 
 void Multisided::update() {
   applyTransparency();
+  // A camera that was set while a fit of the view was still to come (see holdCamera()).
+  if (fitAge_ < 100) ++fitAge_;
+  if (heldFrames_ > 0 && heldCamera_) {
+    try {
+      setCamera(view.camera, *heldCamera_);
+    } catch (const af::Error&) {
+    }
+    if (--heldFrames_ == 0) heldCamera_.reset();
+    requestRedraw();
+  }
   if (!hasPatch_) return;
   // A drag has ended: replace the quick approximation by the real thing.
   if (refineAfterDrag_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
