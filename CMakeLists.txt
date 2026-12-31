@@ -6,6 +6,7 @@
 #                       (no graphics; see patchcore/include/patch/)
 #   patchcli            command-line evaluator                   (patchcore/cli)
 #   patchcore_tests     unit tests, run by ctest                 (patchcore/tests)
+#   config_format_tests the format of configuration files, by ctest (tests/)
 #   applet-multisided   the applet                               (src/)
 #
 # Build:  cmake --preset native && cmake --build --preset native && ctest --preset native
@@ -36,6 +37,19 @@ if(AMS_BUILD_TESTS)
   enable_testing()
 endif()
 add_subdirectory(patchcore)
+
+# The format of configuration files across versions (src/config_format.hh): plain JSON,
+# tested by itself.
+if(AMS_BUILD_TESTS)
+  add_executable(config_format_tests tests/test_config_format.cc)
+  target_include_directories(config_format_tests PRIVATE src)
+  target_link_libraries(config_format_tests PRIVATE doctest::doctest nlohmann_json::nlohmann_json af_flags)
+  af_enable_warnings(config_format_tests)
+  if(EMSCRIPTEN)
+    target_link_options(config_format_tests PRIVATE -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4MB)
+  endif()
+  add_test(NAME applet.config_format COMMAND config_format_tests)
+endif()
 
 # The licence notices of everything the applet is built from, in one file
 # that is published beside the page (the About window of the applet points to

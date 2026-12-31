@@ -755,18 +755,19 @@ Example: {"deformParameters": true, "deformPerSide": true, "deformValues": [0.5,
           throw af::Error("compatibleTwists and compatibleDerivatives are true or false");
         if (args.contains("resetInterior") && !args["resetInterior"].is_boolean()) throw af::Error("resetInterior is true or false");
         (void)read();
+        const bool merge = args.value("mergeSmoothCorners", mergeSmoothCorners_);
+        const double angle = args.value("mergeAngle", mergeAngle_);
+        if (!(angle >= 0.0 && angle <= patch::kMaxMergeAngle)) throw af::Error("mergeAngle is a number from 0 to 45");
+        int continuity = mergeContinuity_;  // 0, 1 or 2
+        if (args.contains("mergeContinuity")) {
+          if (!args["mergeContinuity"].is_string()) throw af::Error("mergeContinuity is \"c0\", \"c1\" or \"c2\"");
+          const std::string word = args["mergeContinuity"].get<std::string>();
+          if (word != "c0" && word != "c1" && word != "c2") throw af::Error("mergeContinuity is \"c0\", \"c1\" or \"c2\"");
+          continuity = word[1] - '0';
+        }
+        if (checkOnly_) return af::Reply{};  // (the arguments are in order, as far as they tell by themselves)
         // How the file is read comes first of what is done: it replaces the patch.
         if (args.contains("mergeSmoothCorners") || args.contains("mergeAngle") || args.contains("mergeContinuity")) {
-          const bool merge = args.value("mergeSmoothCorners", mergeSmoothCorners_);
-          const double angle = args.value("mergeAngle", mergeAngle_);
-          if (!(angle >= 0.0 && angle <= patch::kMaxMergeAngle)) throw af::Error("mergeAngle is a number from 0 to 45");
-          int continuity = mergeContinuity_;  // 0, 1 or 2
-          if (args.contains("mergeContinuity")) {
-            if (!args["mergeContinuity"].is_string()) throw af::Error("mergeContinuity is \"c0\", \"c1\" or \"c2\"");
-            const std::string word = args["mergeContinuity"].get<std::string>();
-            if (word != "c0" && word != "c1" && word != "c2") throw af::Error("mergeContinuity is \"c0\", \"c1\" or \"c2\"");
-            continuity = word[1] - '0';
-          }
           if (merge != mergeSmoothCorners_ || angle != mergeAngle_ || continuity != mergeContinuity_) {
             if (!lastFile_) throw af::Error("there is no file to read again");
             if (!setMergeSmoothCorners(merge, angle, continuity, false)) throw af::Error(error_);
@@ -894,6 +895,7 @@ Example: {"controlNets": "boundary", "ribbonSurfaces": true, "ribbonLength": 0.5
         if (!(outsideMargin >= kMinOutsideMargin && outsideMargin <= kMaxOutsideMargin))
           throw af::Error("outsideMargin is a number from 0.05 to 4");
 
+        if (checkOnly_) return af::Reply{};
         // Everything has been read: nothing below fails but the evaluation
         // that a template asked for may need, and then all of it is undone.
         const auto all = [this] {
@@ -1002,6 +1004,7 @@ Example: {"side": 1, "h": true, "s": ["selected", "next"], "levels": {"h": 12, "
           if (args["height"] == "none") next.height.reset();
           else next.height = parse<FieldType>(args["height"], kFieldNames, "field");
         }
+        if (checkOnly_) return af::Reply{};
         inspector_ = next;
         syncLevelText();
         inspectorChanged();
@@ -1415,6 +1418,7 @@ Example: {"domain": [0.2, 0.1]})",
           at = af::locate({uv[0], uv[1]}, e.domain, triangles);
           if (!at) throw af::Error("that position is outside the domain");
         }
+        if (checkOnly_) return af::Reply{};
         examine_ = on;
         snapPick_ = snap;
         if (at) setPick(*at);

@@ -103,15 +103,25 @@ control point or control vector with its coordinates.
   - `camera`, `domainCamera`, `views`: the cameras of the main view and of
     the Domain window, and the camera views kept under names.
 
-  Loading one applies its sections one after the other, each whole or — if
-  the patch on screen cannot be shown with it — not at all; what was left
-  out is listed in the Messages window, the rest still applies. A camera
-  that does not look at what is shown is left out. The settings may read
-  the file of the patch again (*Merge smooth corners* and the like), which
-  loses edits of its control points. The control points themselves are not
-  part of a configuration: they are the patch, which *File > Export*
-  writes. A setting that a file does not have — one written by an earlier
-  version — stays as it is.
+  Loading one applies its sections one after the other. What cannot be
+  applied is left out and listed in the Messages window, the rest still
+  applies: an option that this version does not know, or not with that
+  value, is left out by itself (`settings.implicitS: unknown s parameter
+  ...`); the settings as a whole if the patch on screen cannot be shown
+  with them; a camera that does not look at what is shown. The settings may
+  read the file of the patch again (*Merge smooth corners* and the like),
+  which loses edits of its control points. The control points themselves
+  are not part of a configuration: they are the patch, which *File >
+  Export* writes.
+
+  **Files of other versions stay usable.** The file has the number of its
+  format (`config`) and the commit that wrote it. A setting that a file
+  does not have — one written by an earlier version — stays as it is;
+  options that were renamed since are read by their new names (the table
+  in `src/config_format.hh`, which has the rule for whoever renames one);
+  what was taken away is left out with a note. A file of a newer format
+  than the applet reads is refused. `patch.config` with `check` tells what
+  would be left out of a configuration without applying it.
 - **Camera views** (*View tab > Camera views*, *View > Camera views*,
   `patch.views`): the camera of the main view kept under a name, to go back
   to with a click — also after another file was opened, which is how two
@@ -1025,6 +1035,7 @@ means that tracked files differed from it when the applet was built;
 | `patchcore/` | The patch model, file formats, editing and evaluation: a library without graphics. Start with `include/patch/model.hh` and `evaluator.hh`. |
 | `patchcore/cli/` | `patchcli`: evaluate a file from the command line, time it, write OBJ. |
 | `patchcore/tests/` | Unit tests (doctest), also run in WebAssembly under node. |
+| `tests/` | Unit tests of the applet's own code that needs no window: the format of configuration files across versions (`src/config_format.hh`). |
 | `src/` | The applet, class `ms::Multisided`: `multisided.hh` (state, loading, evaluating, editing), `display.cc` (the two scenes), `interface.cc` (menu, sidebar tabs, windows), `commands.cc` (script commands); `names.hh`, `messages.hh`, `controls.hh` (control points, template net and control vectors as draggable scene objects), `look.hh`, `inspect.hh`, `examine.hh`. `main.cc` lists them. |
 | `data/` | Sample patches bundled with the applet. |
 | `cmake/ThirdParty.cmake` | How the libraries in `extern/` are built. |

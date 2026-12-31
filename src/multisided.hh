@@ -673,10 +673,15 @@ private:
   // The configuration as it is, and as a file ("<name of the patch file>_config.json").
   af::Json configJson() const;
   Exported exportedConfig() const;
-  // Apply one: every section by itself, all of it or nothing (`sections`: only these, if any
-  // are named).  Returns {applied: [section...], skipped: [{section, reason}...]}.  Throws
-  // af::Error, with nothing changed, if `config` is not a configuration of this applet.
-  af::Json applyConfig(const af::Json& config, const std::vector<std::string>& sections = {});
+  // Apply one: every section by itself (`sections`: only these, if any are named), an option
+  // that is not known or not taken left out alone (config.cc).  `check`: change nothing, only
+  // report.  Returns {applied: [section...], skipped: [{section, reason, option?}...]}.
+  // Throws af::Error, with nothing changed, if `config` is not a configuration of this applet.
+  af::Json applyConfig(const af::Json& config, const std::vector<std::string>& sections = {}, bool check = false);
+  /// While set, patch.set, patch.show, patch.inspect and patch.examine read and check their
+  /// arguments as ever and then return without doing anything: how applyConfig() finds the
+  /// options of a file that this version does not take.
+  bool checkOnly_ = false;
   // ... from the text of a file, telling the user what came of it.
   void applyConfigFile(const af::File& file);
 

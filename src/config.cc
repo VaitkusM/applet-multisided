@@ -7,15 +7,22 @@
 // apply a section by itself.  What belongs to one patch — numbers per side, the scalar
 // functions of constrained ribbons, curves of the domain set by hand — is apart, in
 // "perPatch", and is applied to a patch with as many sides only.
+//
+// A file stays usable when the applet changes: options that were renamed are read by their
+// new names (config_format.hh), and one that this version does not know, or not with its
+// value, is left out by itself, with a note (applyConfig()).
 #include "multisided.hh"
 
 #include "build_info.hh"
+#include "config_format.hh"
+
+#include <set>
 
 namespace ms {
 
 namespace {
 
-constexpr int kConfigVersion = 1;
+constexpr int kConfigVersion = configformat::kVersion;
 constexpr const char* kSections[] = {"settings", "perPatch", "show",   "inspect",      "examine",
                                      "style",    "look",     "camera", "domainCamera", "views"};
 constexpr const char* kViewsKey = "views";  // of af::platform::remember
@@ -479,7 +486,7 @@ Multisided::Exported Multisided::exportedConfig() const {
   return {stem + "_config.json", configJson().dump(2) + "\n"};
 }
 
-af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::string>& sections) {
+af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::string>& sections, bool check) {
   // Whether it is one at all is settled before anything is done.
   if (!given.is_object() || !given.contains("applet") || given["applet"] != "multisided")
     throw af::Error("this is not a configuration of this applet (it has no \"applet\": \"multisided\")");
@@ -494,22 +501,44 @@ af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::s
         std::end(kSections))
       throw af::Error("a configuration has no section '" + name +
                       "' (settings, perPatch, show, inspect, examine, style, look, camera, domainCamera, views)");
+  // A file of an older format: by the names of this one (config_format.hh).
+  af::Json cfg = given;
+  const std::vector<configformat::Removed> removed = configformat::migrate(cfg, int(given["config"].get<std::int64_t>()));
   for (const char* section : kSections)
-    if (given.contains(section) && (std::string(section) == "views" ? !given[section].is_array() : !given[section].is_object()))
+    if (cfg.contains(section) && (std::string(section) == "views" ? !cfg[section].is_array() : !cfg[section].is_object()))
       throw af::Error(std::string("the section \"") + section + "\" of the configuration must be " +
                       (std::string(section) == "views" ? "a list" : "an object"));
 
-  const af::Json& cfg = given;
-  const auto wanted = [&](const char* section) {
+  const auto wanted = [&](const std::string& section) {
     return cfg.contains(section) && (sections.empty() || std::find(sections.begin(), sections.end(), section) != sections.end());
   };
   af::Json skipped = af::Json::array();
   std::vector<std::string> touched;  // sections that were tried, in order
-  const auto skip = [&](const char* section, const std::string& reason) {
-    skipped.push_back({{"section", section}, {"reason", reason}});
+  // What is left out: a section, or (named) one option of it.
+  const auto skip = [&](const std::string& section, const std::string& reason, const std::string& option = {}) {
+    af::Json entry = {{"section", section}, {"reason", reason}};
+    if (!option.empty()) entry["option"] = option;
+    skipped.push_back(std::move(entry));
   };
+  // A section that this version does not have (the head of the file apart).
+  if (sections.empty())
+    for (const auto& item : cfg.items()) {
+      static constexpr const char* kHead[] = {"applet", "config", "build", "file", "sides"};
+      const auto is = [&](const char* name) { return item.key() == name; };
+      if (std::none_of(std::begin(kHead), std::end(kHead), is) && std::none_of(std::begin(kSections), std::end(kSections), is))
+        skip(item.key(), "unknown section");
+    }
+  for (const configformat::Removed& gone : removed) {
+    // ("settings" of "settings", "perPatch" and "settings.x" of "perPatch.settings")
+    const std::size_t dot = gone.in.find('.');
+    const std::string section = gone.in.empty() ? gone.option : gone.in.substr(0, dot);
+    const std::string within = dot == std::string::npos ? std::string() : gone.in.substr(dot + 1) + ".";
+    const bool asked = sections.empty() || std::find(sections.begin(), sections.end(), section) != sections.end();
+    if (asked) skip(section, "this version of the applet no longer has it", gone.in.empty() ? std::string() : within + gone.option);
+  }
   // Run a command for a section; a failure is that part of the section skipped.
-  const auto run = [&](const char* section, const char* command, const af::Json& args) {
+  const auto run = [&](const std::string& section, const char* command, const af::Json& args) {
+    if (check) return true;
     try {
       af::commands().call(command, args);
       return true;
@@ -518,25 +547,112 @@ af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::s
       return false;
     }
   };
+  // What a command says against its arguments, without doing anything (checkOnly_).
+  const auto refused = [this](const char* command, const af::Json& args) -> std::optional<std::string> {
+    struct Only {
+      bool& flag;
+      explicit Only(bool& f) : flag(f) { flag = true; }
+      ~Only() { flag = false; }
+    } only(checkOnly_);
+    try {
+      af::commands().call(command, args);
+      return std::nullopt;
+    } catch (const std::exception& e) {
+      return std::string(e.what());
+    }
+  };
+  // The arguments among `args` that a command takes: names that are not in `known` (if it has
+  // any) and what the command refuses are left out, each with its reason, so that one option
+  // that this version does not know, or not with that value, costs that option alone.  An
+  // argument is tried with those taken before it — `first` ahead of the others, which are read
+  // by them — and an object among `nested` member by member.  Nothing if the command cannot
+  // be run at all.
+  const auto select = [&](const std::string& section, const char* command, af::Json args, const std::set<std::string>& known,
+                          std::initializer_list<const char*> first = {},
+                          std::initializer_list<const char*> nested = {}) -> std::optional<af::Json> {
+    if (!known.empty())
+      for (auto it = args.begin(); it != args.end();) {
+        if (known.count(it.key()) == 0) {
+          skip(section, "unknown option", it.key());
+          it = args.erase(it);
+        } else {
+          ++it;
+        }
+      }
+    if (!refused(command, args)) return args;
+    // (Refused whatever it is given - there is no patch: not a matter of one option.)
+    if (const auto why = refused(command, af::Json::object())) {
+      skip(section, *why);
+      return std::nullopt;
+    }
+    std::vector<std::string> order;
+    for (const char* key : first)
+      if (args.contains(key)) order.push_back(key);
+    for (const auto& item : args.items())
+      if (std::find(order.begin(), order.end(), item.key()) == order.end()) order.push_back(item.key());
+    af::Json taken = af::Json::object();
+    for (const std::string& key : order) {
+      af::Json trial = taken;
+      trial[key] = args[key];
+      const auto why = refused(command, trial);
+      if (!why) {
+        taken = std::move(trial);
+        continue;
+      }
+      const bool inParts = args[key].is_object() && !args[key].empty() &&
+                           std::find_if(nested.begin(), nested.end(), [&](const char* name) { return key == name; }) != nested.end();
+      af::Json part = af::Json::object();
+      std::vector<std::pair<std::string, std::string>> notes;
+      if (inParts)
+        for (const auto& member : args[key].items()) {
+          trial = taken;
+          trial[key] = part;
+          trial[key][member.key()] = member.value();
+          if (const auto whyNot = refused(command, trial)) notes.emplace_back(key + "." + member.key(), *whyNot);
+          else part[member.key()] = member.value();
+        }
+      if (part.empty()) {
+        skip(section, *why, key);  // (as a whole)
+      } else {
+        taken[key] = std::move(part);
+        for (const auto& [name, reason] : notes) skip(section, reason, name);
+      }
+    }
+    return taken;
+  };
   const auto sidesNow = [this] { return hasPatch_ && evaluation_ ? sideCount(*evaluation_) : -1; };
   const char* const kNoPatch = "no patch is loaded";
 
-  // The applet's own colours and sizes: read in full, then set.
+  // The options this version has, by what it writes itself: the names of a section of the
+  // configuration as it is, and what the command takes besides.
+  const af::Json now = configJson();
+  const auto namesOf = [&now](const char* section, std::initializer_list<const char*> besides = {}) {
+    std::set<std::string> names;
+    if (!now.contains(section)) return names;  // (no patch: not told apart)
+    for (const auto& item : now[section].items()) names.insert(item.key());
+    for (const char* name : besides) names.insert(name);
+    return names;
+  };
+  const std::set<std::string> settingNames = namesOf("settings", {"hWidthValues", "deformValues", "resetInterior"});
+
+  // The applet's own colours and sizes: each read, then all that could be are set.
   if (wanted("look")) {
     touched.push_back("look");
-    try {
-      Look look = look_;
-      af::Vec3 background = config.background;
-      double opacity = opacity_;
-      const auto width = [](const af::Json& value, const std::string& what) {
-        return std::clamp(float(toNumber(value, what)), af::limits::kMinLineWidth, af::limits::kMaxLineWidth);
-      };
-      const auto colors = [](const af::Json& value, const std::string& what, auto& into) {
-        if (!value.is_array() || value.size() > into.size())
-          throw af::Error(what + " must be a list of at most " + std::to_string(into.size()) + " colours");
-        for (std::size_t i = 0; i < value.size(); ++i) into[i] = toColor(value[i], "a colour of " + what);
-      };
-      for (const auto& [key, value] : cfg["look"].items()) {
+    Look look = look_;
+    af::Vec3 background = config.background;
+    double opacity = opacity_;
+    const auto width = [](const af::Json& value, const std::string& what) {
+      return std::clamp(float(toNumber(value, what)), af::limits::kMinLineWidth, af::limits::kMaxLineWidth);
+    };
+    const auto colors = [](const af::Json& value, const std::string& what, auto& into) {
+      if (!value.is_array() || value.size() > into.size())
+        throw af::Error(what + " must be a list of at most " + std::to_string(into.size()) + " colours");
+      auto read = into;  // (all of the list, or none of it)
+      for (std::size_t i = 0; i < value.size(); ++i) read[i] = toColor(value[i], "a colour of " + what);
+      into = read;
+    };
+    for (const auto& [key, value] : cfg["look"].items()) {
+      try {
         if (key == "background") background = toColor(value, "background");
         else if (key == "opacity") opacity = std::clamp(toNumber(value, "opacity"), 0.0, 1.0);
         else if (key == "curveWidth") look.curveWidth = width(value, "curveWidth");
@@ -546,8 +662,12 @@ af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::s
         else if (key == "ribbonColors") colors(value, "ribbonColors", look.ribbonColors);
         else if (key == "classColors") colors(value, "classColors", look.classColors);
         else if (key == "fieldColors") colors(value, "fieldColors", look.fieldColors);
-        else throw af::Error("unknown option '" + key + "'");
+        else throw af::Error("unknown option");
+      } catch (const std::exception& e) {
+        skip("look", e.what(), key);
       }
+    }
+    if (!check) {
       look_ = look;
       config.background = background;
       backgroundBefore_.reset();  // (H goes to white from this one)
@@ -555,14 +675,13 @@ af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::s
       applyTransparency();
       opacity_ = opacity;
       applyTransparency();
-    } catch (const std::exception& e) {
-      skip("look", e.what());
     }
   }
 
   if (wanted("settings")) {
     touched.push_back("settings");
-    run("settings", "patch.set", cfg["settings"]);
+    if (const auto args = select("settings", "patch.set", cfg["settings"], settingNames, {"type"}, {"holeFit"}); args && !args->empty())
+      run("settings", "patch.set", *args);
   }
 
   // What is per side goes to a patch of as many sides: after the settings, which may read
@@ -582,7 +701,11 @@ af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::s
                (p.contains("constraints") && !p["constraints"].is_array())) {
       skip("perPatch", "its settings must be an object and its constraints a list");
     } else {
-      if (p.contains("settings") && !p["settings"].empty()) run("perPatch", "patch.set", p["settings"]);
+      for (const auto& item : p.items())
+        if (item.key() != "sides" && item.key() != "settings" && item.key() != "constraints") skip("perPatch", "unknown option", item.key());
+      if (p.contains("settings") && !p["settings"].empty())
+        if (const auto args = select("perPatch", "patch.set", p["settings"], settingNames); args && !args->empty())
+          run("perPatch", "patch.set", *args);
       if (p.contains("constraints")) {
         // (Nothing to do where no side has functions and none is to get any.)
         const af::Json& list = p["constraints"];
@@ -596,7 +719,10 @@ af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::s
 
   if (wanted("show")) {
     touched.push_back("show");
-    run("show", "patch.show", cfg["show"]);
+    const std::set<std::string> names =
+        namesOf("show", {"tab", "freeCorners", "templateAxis", "templatePrevious", "templateBase", "templateMaxima",
+                         "templateDomainFit", "templateNodes", "templateOverlay"});
+    if (const auto args = select("show", "patch.show", cfg["show"], names); args && !args->empty()) run("show", "patch.show", *args);
   }
 
   if (wanted("inspect")) {
@@ -605,37 +731,53 @@ af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::s
     // (The selected side of another patch: the rest still applies.)
     if (hasPatch_ && args.contains("side") && args["side"].is_number_integer() &&
         (args["side"].get<std::int64_t>() < 0 || args["side"].get<std::int64_t>() >= sidesNow())) {
-      skip("inspect", "the patch has no side " + std::to_string(args["side"].get<std::int64_t>()) +
-                          " to select; the rest of the section was applied");
+      skip("inspect", "the patch has no side " + std::to_string(args["side"].get<std::int64_t>()) + " to select", "side");
       args.erase("side");
     }
-    run("inspect", "patch.inspect", args);
+    if (const auto taken = select("inspect", "patch.inspect", args, namesOf("inspect"), {}, {"levels"}); taken && !taken->empty())
+      run("inspect", "patch.inspect", *taken);
   }
 
   if (wanted("examine")) {
     touched.push_back("examine");
-    af::Json args = cfg["examine"];
-    if (!args.contains("domain")) {
-      args["clear"] = true;
-      run("examine", "patch.examine", args);
-    } else if (!hasPatch_) {
-      skip("examine", kNoPatch);
-    } else {
-      try {
-        af::commands().call("patch.examine", args);
-      } catch (const std::exception& e) {
-        // (A point that this domain does not have: the mode still applies.)
-        const std::string why = e.what();
-        args.erase("domain");
-        args["clear"] = true;
-        if (run("examine", "patch.examine", args)) skip("examine", "the picked point: " + why + "; the rest of the section was applied");
-      }
+    // (A point that this domain does not have is left out like any option: the mode still applies.)
+    static const std::set<std::string> kNames = {"on", "snap", "domain", "vertex", "triangle", "weights", "clear"};
+    if (auto args = select("examine", "patch.examine", cfg["examine"], kNames)) {
+      // Without a point in it, the configuration is of the state without one.
+      if (!args->contains("domain") && !args->contains("vertex") && !args->contains("triangle")) (*args)["clear"] = true;
+      run("examine", "patch.examine", *args);
     }
   }
 
+  // The display options have no check of their own: all at once, or else one by one.
   if (wanted("style")) {
     touched.push_back("style");
-    run("style", "style.set", cfg["style"]);
+    af::Json args = cfg["style"];
+    const af::Json has = af::commands().call("style.get").result;
+    for (auto it = args.begin(); it != args.end();) {
+      if (!has.contains(it.key())) {
+        skip("style", "unknown option", it.key());
+        it = args.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (!check && !args.empty()) {
+      bool whole = true;
+      try {
+        af::commands().call("style.set", args);
+      } catch (const std::exception&) {
+        whole = false;
+      }
+      if (!whole)
+        for (const auto& item : args.items()) {
+          try {
+            af::commands().call("style.set", {{item.key(), item.value()}});
+          } catch (const std::exception& e) {
+            skip("style", e.what(), item.key());
+          }
+        }
+    }
   }
 
   // The cameras last: what came before may have asked for a view to be fitted.
@@ -645,8 +787,10 @@ af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::s
       af::Camera next = view.camera;
       setCamera(next, cfg["camera"]);
       if (!sees(next, scene.bounds(), view.aspect())) throw af::Error("it does not look at what is shown here");
-      view.camera = next;
-      holdCamera(cameraJson(next));
+      if (!check) {
+        view.camera = next;
+        holdCamera(cameraJson(next));
+      }
     } catch (const std::exception& e) {
       skip("camera", e.what());
     }
@@ -658,20 +802,24 @@ af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::s
       af::Camera next = domainView_.camera;
       setCamera(next, cfg["domainCamera"]);
       if (!sees(next, domainScene_.bounds(), domainView_.aspect())) throw af::Error("it does not look at the domain shown here");
-      domainView_.camera = next;
-      fitDomain_ = false;
+      if (!check) {
+        domainView_.camera = next;
+        fitDomain_ = false;
+      }
     } catch (const std::exception& e) {
       skip("domainCamera", e.what());
     }
   }
 
   // The camera views of the file join the list: one of a name there is takes its place.
+  // One that cannot be read is left out by itself.
   if (wanted("views")) {
     touched.push_back("views");
-    try {
-      std::vector<SavedView> views = views_;
-      std::size_t left = 0;
-      for (const af::Json& entry : cfg["views"]) {
+    std::vector<SavedView> views = views_;
+    std::size_t left = 0, index = 0;
+    for (const af::Json& entry : cfg["views"]) {
+      const std::string label = "#" + std::to_string(index++);
+      try {
         if (!entry.is_object() || !entry.contains("name") || !entry["name"].is_string() ||
             entry["name"].get<std::string>().empty())
           throw af::Error("a camera view is an object with a name and a camera");
@@ -688,13 +836,15 @@ af::Json Multisided::applyConfig(const af::Json& given, const std::vector<std::s
         if (at != views.end()) at->camera = std::move(camera);
         else if (views.size() < kMaxViews) views.push_back({name, std::move(camera)});
         else ++left;
+      } catch (const std::exception& e) {
+        skip("views", e.what(), label);
       }
+    }
+    if (left > 0)
+      skip("views", std::to_string(left) + " of its camera views were left out: the list holds " + std::to_string(kMaxViews));
+    if (!check) {
       views_ = std::move(views);
       storeViews();
-      if (left > 0)
-        skip("views", std::to_string(left) + " of its camera views were left out: the list holds " + std::to_string(kMaxViews));
-    } catch (const std::exception& e) {
-      skip("views", e.what());
     }
   }
 
@@ -716,7 +866,9 @@ void Multisided::applyConfigFile(const af::File& file) {
   } else {
     message += ", but not all of it:";
     for (const af::Json& entry : report["skipped"])
-      message += "\n" + entry["section"].get<std::string>() + ": " + entry["reason"].get<std::string>();
+      message += "\n" + entry["section"].get<std::string>() +
+                 (entry.contains("option") ? "." + entry["option"].get<std::string>() : std::string()) + ": " +
+                 entry["reason"].get<std::string>();
   }
   say(message);
 }
@@ -737,10 +889,11 @@ void Multisided::addConfigCommands() {
   domainCamera - the same for the Domain window
   views - the camera views kept under names (patch.views)
 beside applet ("multisided"), config (the format: 1), build (as patch.info's), and file and sides (of the patch it was taken from). Without a patch there are style, look, camera and views only. The control points of the patch are not part of it: they are the patch (patch.export).
-Applying one: its sections one after the other - look, settings, perPatch, show, inspect, examine, style, camera, domainCamera, views -, each (of perPatch its settings and its constraints each) taken whole or, if this patch cannot be shown with it, not at all; what is left out is reported, the rest still applies. The settings may read the file of the patch again (patch.set's mergeSmoothCorners): what was edited is then lost. A camera that does not look at what is shown is left out; the camera views join the list, one of a name there is in its place. An error, with nothing changed, if it is not a configuration of this applet at all.
+Applying one: its sections one after the other - look, settings, perPatch, show, inspect, examine, style, camera, domainCamera, views. An option that this version of the applet does not know, or not with that value, is left out by itself and the rest of its section still applies (of levels and holeFit likewise each member); so is a camera view that cannot be read. If the patch cannot be shown with what remains of settings, or of perPatch's settings or constraints, that is left out as a whole, as a camera is that does not look at what is shown. All that is left out is reported. A configuration of an older format (config) is read by the names its options have now. The settings may read the file of the patch again (patch.set's mergeSmoothCorners): what was edited is then lost. The camera views join the list, one of a name there is in its place. An error, with nothing changed, if it is not a configuration of this applet at all, or of a newer format than this version reads.
 Arguments (all optional):
   apply: object - a configuration, or some sections of one with its applet and config
   sections: list of strings - with apply: the sections to apply (default: all it has)
+  check: true or false - with apply: change nothing, only report what would be left out as far as the names and the values of the options tell (not the values of style, nor whether the patch can be shown with the settings; default false)
   save: true or false - also hand the configuration to the user as a file: a download in the browser, a file in the current directory on the desktop (default false)
 Returns:
   config: object - the configuration (after apply: as it is then)
@@ -748,15 +901,17 @@ Returns:
   text: string - its contents
   saved: true or false - whether it was handed to the user
   applied: list of strings - with apply: the sections that were applied in full
-  skipped: list - with apply: what was not applied, each with section and reason
+  skipped: list - with apply: what was not applied, each with section, reason and, if it is one option of the section and not all of it, option (its name; "levels.h" for a member; "#2" for a camera view by its place in the list)
 Example: {"save": true}
 Example: {"apply": {"applet": "multisided", "config": 1, "settings": {"resolution": 40}}, "sections": ["settings"]})",
       [this](const af::Json& args, const af::Arrays&) {
         // Read everything first: a bad request must change nothing.
         for (const auto& item : args.items())
-          if (item.key() != "apply" && item.key() != "sections" && item.key() != "save")
-            throw af::Error("unknown argument '" + item.key() + "' (apply, sections, save)");
+          if (item.key() != "apply" && item.key() != "sections" && item.key() != "check" && item.key() != "save")
+            throw af::Error("unknown argument '" + item.key() + "' (apply, sections, check, save)");
         if (args.contains("save") && !args["save"].is_boolean()) throw af::Error("save is true or false");
+        if (args.contains("check") && !args["check"].is_boolean()) throw af::Error("check is true or false");
+        if (args.contains("check") && !args.contains("apply")) throw af::Error("check goes with apply");
         std::vector<std::string> sections;
         if (args.contains("sections")) {
           if (!args.contains("apply")) throw af::Error("sections goes with apply");
@@ -769,7 +924,7 @@ Example: {"apply": {"applet": "multisided", "config": 1, "settings": {"resolutio
         }
         af::Reply reply;
         if (args.contains("apply")) {
-          const af::Json report = applyConfig(args["apply"], sections);
+          const af::Json report = applyConfig(args["apply"], sections, args.value("check", false));
           reply.result["applied"] = report["applied"];
           reply.result["skipped"] = report["skipped"];
         }

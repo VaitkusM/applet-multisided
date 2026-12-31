@@ -353,7 +353,8 @@ void Multisided::menuBar() {
     if (ImGui::MenuItem("Load configuration...", nullptr, false, dialog))
       af::platform::openFile(kConfigFiles, [this](af::File file) { open(file); });
     ImGui::SetItemTooltip("Apply a configuration saved here to what is shown (or drop the file onto the window).\n"
-                          "What does not fit this patch is left out and listed in the Messages window.");
+                          "What does not fit this patch, or is not known to this version of the applet,\n"
+                          "is left out and listed in the Messages window; the rest applies.");
     ImGui::Separator();
     // The picture is that of a later frame: this one still has the menu on it,
     // and in the next the window that was active is not yet so again.
