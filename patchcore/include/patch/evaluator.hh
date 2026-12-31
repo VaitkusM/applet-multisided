@@ -1237,6 +1237,19 @@ std::optional<double> multiplier(const Evaluation::Constraint& constraint);
 Change setMultipliers(PatchModel& model, const Evaluation& evaluation,
                       const std::vector<std::optional<double>>& values);
 
+/// Sets the scalar functions of the sides as they are, coefficient for
+/// coefficient (what Evaluation::Constraint::scalars gives, put back):
+/// `scalars` has one entry per side of the evaluated patch
+/// (Evaluation::constraints), the two B-splines of the side or an empty
+/// entry for its ribbon as given; what the sides had is lost.  All or
+/// nothing: throws af::Error, with the model untouched, if the count is
+/// wrong, a side that is given functions cannot be constrained, or its
+/// functions are not consistent (libcdgbs::RibbonScalars::check: sizes,
+/// knots clamped over [0, 1] - of a closed side periodic, in wrapped form -,
+/// finite coefficients), of a degree above 7 or of more than 64
+/// coefficients.
+Change setScalars(PatchModel& model, const Evaluation& evaluation, const std::vector<Scalars>& scalars);
+
 /// The domain of an evaluation as a .dom file (libcdgbs::writeDomain, after
 /// P. Salvi; extern/libcdgbs/doc/format_specs/dom_format.txt), the complete
 /// file contents: a line with the number of sides of the perimeter and the

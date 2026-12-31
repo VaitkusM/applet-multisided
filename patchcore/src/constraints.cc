@@ -191,6 +191,47 @@ Change setMultipliers(PatchModel& model, const Evaluation& evaluation,
   return Change::Interior;
 }
 
+Change setScalars(PatchModel& model, const Evaluation& evaluation, const std::vector<Scalars>& scalars) {
+  if (evaluation.constraints.empty() || !evaluation.source)
+    throw af::Error("this patch type has no constrained ribbons");
+  if (scalars.size() != evaluation.constraints.size())
+    throw af::Error("the scalar functions must be one entry per side: " + std::to_string(evaluation.constraints.size()));
+  for (std::size_t side = 0; side < scalars.size(); ++side) {
+    const Scalars& given = scalars[side];
+    const std::string where = "side " + std::to_string(side) + ": ";
+    if (given.empty()) {
+      // (Nothing but "no functions": knots or a beta alone would be neither.)
+      if (!given.beta.empty() || !given.knots.empty()) throw af::Error(where + "the scalar functions have inconsistent sizes");
+      continue;
+    }
+    const Evaluation::Constraint& constraint = constraintOf(evaluation, int(side));  // (throws if it cannot be constrained)
+    if (given.degree < 0 || given.degree > kMaxScalarDegree)
+      throw af::Error(where + "the degree of the scalar functions must be from 0 to " + std::to_string(kMaxScalarDegree));
+    if (given.alpha.size() > kMaxCoefficients)
+      throw af::Error(where + "the scalar functions have more coefficients than are offered: " + std::to_string(kMaxCoefficients));
+    if (given.periodic != constraint.scalars.periodic)
+      throw af::Error(where + (constraint.scalars.periodic ? "the scalar functions of a closed side must be periodic"
+                                                           : "the scalar functions of an open side cannot be periodic"));
+    if (const std::string problem = toLib(given).check(); !problem.empty()) throw af::Error(where + problem);
+  }
+  // On a copy, so that a side that cannot be written leaves the model alone.
+  std::vector<Scalars> constraints(sideCount(model));
+  bool any = false;
+  for (std::size_t side = 0; side < scalars.size(); ++side) {
+    if (scalars[side].empty()) continue;
+    assign(constraints, evaluation.constraints[side], scalars[side]);
+    any = true;
+  }
+  if (any) {
+    model.constraints = std::move(constraints);
+    model.constraintStructure = sideStructure(model);
+  } else {
+    model.constraints.clear();
+    model.constraintStructure = 0;
+  }
+  return Change::Interior;
+}
+
 Change elevateScalars(PatchModel& model, const Evaluation& evaluation, int side) {
   constraintOf(evaluation, side);
   libcdgbs::RibbonScalars scalars = toLib(scalarsOf(model, evaluation, side));

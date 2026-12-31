@@ -3577,3 +3577,117 @@ TEST_CASE("writing: the domain as a .dom file") {
     }
   }
 }
+
+TEST_CASE("setScalars: the scalar functions of a patch put back on its file give the same patch") {
+  for (const char* file : {"DoubleVB.gbs", "VShape_hole.mgbs"}) {
+    CAPTURE(file);
+    PatchModel model = samples::load(file);
+    mergeSmoothCorners(model);  // (the hole of VShape_hole becomes a closed side)
+    const PatchModel asRead = model;
+    const Settings settings = samples::settingsFor(PatchType::CurvedDomainGBS, 8);
+    Evaluator evaluator;
+    auto e = evaluator.evaluate(model, settings);
+    const int last = int(e->constraints.size()) - 1;
+    // Some edits: values on the first side, on the last one - closed, for the file with a hole -
+    // after its functions were refined and their degree raised; the sides between as given.
+    setControlValues(model, *e, 0, 0.5, 1.5, 0.1, 1);
+    e = evaluator.evaluate(model, settings, Change::Interior);
+    refineScalars(model, *e, last);
+    e = evaluator.evaluate(model, settings, Change::Interior);
+    elevateScalars(model, *e, last);
+    e = evaluator.evaluate(model, settings, Change::Interior);
+    setControlValues(model, *e, last, 0.3, 0.8, -0.05, 0);
+    e = evaluator.evaluate(model, settings);
+
+    std::vector<Scalars> taken;
+    bool periodic = false;
+    for (const auto& c : e->constraints) {
+      taken.push_back(c.given ? c.scalars : Scalars{});
+      periodic = periodic || taken.back().periodic;
+    }
+    CHECK(periodic == (std::string(file) == "VShape_hole.mgbs"));
+    CHECK(!taken.front().empty());
+    CHECK(!taken.back().empty());
+    CHECK(taken.back().degree == 4);
+
+    // On the file as read: the same constraints, number for number, and the same patch.
+    PatchModel fresh = asRead;
+    Evaluator other;
+    auto f = other.evaluate(fresh, settings);
+    CHECK(setScalars(fresh, *f, taken) == Change::Interior);
+    CHECK(fresh.constraints == model.constraints);
+    CHECK(fresh.constraintStructure == model.constraintStructure);
+    CHECK(fresh == model);
+    f = other.evaluate(fresh, settings);
+    REQUIRE(f->surface.points.size() == e->surface.points.size());
+    double gap = 0;
+    for (std::size_t i = 0; i < f->surface.points.size(); ++i) gap = std::max(gap, (f->surface.points[i] - e->surface.points[i]).norm());
+    CHECK(gap == 0.0);
+    for (std::size_t side = 0; side < taken.size(); ++side) {
+      CHECK(f->constraints[side].given == e->constraints[side].given);
+      CHECK(f->constraints[side].scalars == e->constraints[side].scalars);
+    }
+
+    // What is refused leaves the model alone.
+    const PatchModel before = fresh;
+    const auto refused = [&](std::vector<Scalars> scalars, const char* why) {
+      CAPTURE(why);
+      CHECK_THROWS_AS(setScalars(fresh, *f, scalars), af::Error);
+      CHECK(fresh == before);
+    };
+    {
+      auto s = taken;
+      s.pop_back();
+      refused(s, "one entry too few");
+    }
+    {
+      auto s = taken;
+      s[0].knots.back() = 2.0;
+      refused(s, "knots not over [0, 1]");
+    }
+    {
+      auto s = taken;
+      s[0].alpha.pop_back();
+      refused(s, "a coefficient missing");
+    }
+    {
+      auto s = taken;
+      s[0].beta[1] = std::numeric_limits<double>::quiet_NaN();
+      refused(s, "a coefficient that is not a number");
+    }
+    {
+      auto s = taken;
+      s[0].knots[s[0].knots.size() / 2] = std::numeric_limits<double>::quiet_NaN();
+      refused(s, "a knot that is not a number");
+    }
+    {
+      auto s = taken;
+      s[0].periodic = !s[0].periodic;
+      refused(s, "periodic functions on an open side");
+    }
+    {
+      auto s = taken;
+      s[0].degree = 8;
+      s[0].knots.assign(18, 0.0);
+      for (std::size_t i = 9; i < 18; ++i) s[0].knots[i] = 1.0;
+      s[0].alpha.assign(9, 1.0);
+      s[0].beta.assign(9, 0.0);
+      refused(s, "a degree above the highest offered");
+    }
+    {
+      auto s = taken;
+      s[0].alpha.clear();
+      refused(s, "knots and a beta without an alpha");
+    }
+
+    // Nothing for any side: the ribbons as given, as after a reset.
+    CHECK(setScalars(fresh, *f, std::vector<Scalars>(taken.size())) == Change::Interior);
+    CHECK(fresh.constraints.empty());
+    CHECK(fresh.constraintStructure == 0);
+    CHECK(fresh == asRead);
+  }
+  // A patch type without constrained ribbons.
+  PatchModel loop = samples::load("cagd86.lop");
+  const auto e = Evaluator().evaluate(loop, defaults(loop));
+  CHECK_THROWS_AS(setScalars(loop, *e, {}), af::Error);
+}
