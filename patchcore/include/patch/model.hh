@@ -282,21 +282,6 @@ PatchModel load(std::string_view data, std::string_view format);
 /// True for the formats save() writes: "gbs", "mgbs", "ngbs".
 bool isSaveFormat(std::string_view format);
 
-/// What save() writes into an .ngbs file beside the model: the h-widths of
-/// the patch (see HWidths in evaluator.hh).
-struct SaveOptions {
-  /// The "h-splits" of every side, in ribbonIndex() order: its own h-widths,
-  /// {towards the previous side, towards the next side}, as fractions of
-  /// the neighbour's parameter range (Evaluation::hWidths).  A side without
-  /// an entry is written with 0 0, which stands for "automatic".
-  std::vector<std::array<double, 2>> hWidths;
-  /// The "auto h-split" line of the header: whether the widths are the
-  /// automatic ones, and the angle (degrees) and ratio they are made with
-  /// (Settings::hWidthAngle, hWidthRatio).
-  bool automaticHWidths = true;
-  double hWidthAngle = 30.0, hWidthRatio = 2.0;
-};
-
 /// The sides of `model` as a patch file of libcdgbs, the complete file
 /// contents; load() reads it as the same sides, number for number (the
 /// cross-degree of a side that has none, 0, is written as the one in effect,
@@ -312,9 +297,7 @@ struct SaveOptions {
 ///          of the side where there are none).  The sides are the direction
 ///          blends as they are, so the file holds the constraints as what
 ///          they are: changes to given ribbons.  No closed sides.  The
-///          h-splits of a side are its h-widths and the header has how they
-///          are made (`options`; 0 0 and "automatic, 30, 2" without).  The
-///          other settings of the header are those of libcdgbs's example;
+///          settings of the header are those of libcdgbs's example; h-splits,
 ///          "ribbon CPs", control vectors and interior control points are
 ///          not written (the control vectors of the viewer only show alpha
 ///          and beta).
@@ -326,7 +309,7 @@ struct SaveOptions {
 /// midpoint, an S-patch net, template points) is not written either.
 /// Throws af::Error with a message for the user if the format is unknown or
 /// cannot hold the model.
-std::string save(const PatchModel& model, std::string_view format, const SaveOptions& options = {});
+std::string save(const PatchModel& model, std::string_view format);
 
 /// The angle below which a corner counts as smooth, in degrees: the default
 /// and the largest that mergeSmoothCorners() is meant for.
