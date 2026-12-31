@@ -355,8 +355,12 @@ void Multisided::menuBar() {
     ImGui::SetItemTooltip("Apply a configuration saved here to what is shown (or drop the file onto the window).\n"
                           "What does not fit this patch is left out and listed in the Messages window.");
     ImGui::Separator();
-    // The picture is taken when this frame is complete.
-    if (ImGui::MenuItem("Save picture")) capture([](std::string png) { af::platform::saveFile("patch.png", png); });
+    // The picture is that of a later frame: this one still has the menu on it,
+    // and in the next the window that was active is not yet so again.
+    if (ImGui::MenuItem("Save picture")) {
+      pictureFrames_ = 2;
+      requestRedraw();
+    }
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("View")) {

@@ -678,6 +678,11 @@ void Multisided::inspectorChanged() {
 
 void Multisided::update() {
   applyTransparency();
+  // File > Save picture, two frames after the choice: the menu has closed.
+  if (pictureFrames_ > 0) {
+    if (--pictureFrames_ == 0) capture([](std::string png) { af::platform::saveFile("patch.png", png); });
+    else requestRedraw();
+  }
   // A camera that was set while a fit of the view was still to come (see holdCamera()).
   if (fitAge_ < 100) ++fitAge_;
   if (heldFrames_ > 0 && heldCamera_) {

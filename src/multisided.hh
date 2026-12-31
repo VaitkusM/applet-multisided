@@ -642,6 +642,8 @@ private:
   // was just opened): it is set again for a few frames, so that it is what stays.
   std::optional<af::Json> heldCamera_;
   int heldFrames_ = 0;
+  /// File > Save picture was chosen: update() asks for the picture of the frame this many frames on.
+  int pictureFrames_ = 0;
   int fitAge_ = 100;  // frames since the applet last asked for such a fit (fitMainView())
   void fitMainView() {
     fitView();
